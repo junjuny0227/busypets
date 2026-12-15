@@ -1,0 +1,50 @@
+{
+  "_note": "헤드리스 실행 c7: 서브에이전트를 띄우는 도구(tool_name collaborationspawn_agent). tool_input.message는 암호화된 값이라 줄였다. 홈 경로는 /Users/dev로 바꿨다.",
+  "agent": "codex",
+  "argv": [
+    "/Users/dev/agent-pet/spikes/probe/target/release/hooklog",
+    "--agent",
+    "codex"
+  ],
+  "env": {
+    "TERM": "xterm-256color"
+  },
+  "env_keys": [
+    "HOME",
+    "HOOKLOG_OUT",
+    "LANG",
+    "LOGNAME",
+    "OLDPWD",
+    "PATH",
+    "PWD",
+    "SHELL",
+    "SHLVL",
+    "TERM",
+    "USER",
+    "_",
+    "__CF_USER_TEXT_ENCODING"
+  ],
+  "input": {
+    "cwd": "/Users/dev/agent-pet/spikes/out/hook-lab",
+    "hook_event_name": "PreToolUse",
+    "model": "gpt-6.2-sol",
+    "permission_mode": "default",
+    "session_id": "01a27819-a510-78b3-ae02-1aef392e5b2a",
+    "tool_input": {
+      "message": "<암호화된 값, 생략>",
+      "task_name": "count_lines"
+    },
+    "tool_name": "collaborationspawn_agent",
+    "tool_use_id": "call_c4b90d004eab4a70b42c7055e9a38a4a",
+    "transcript_path": "/Users/dev/.codex/sessions/2026/12/15/rollout-2026-12-15T14-07-56-01a27819-a510-78b3-ae02-1aef392e5b2a.jsonl",
+    "turn_id": "01a27819-a934-7943-839e-d8e5a51540f8"
+  },
+  "isatty": {
+    "stderr": false,
+    "stdin": false,
+    "stdout": false
+  },
+  "ppid": 75414,
+  "ts_ms": 1797311283921,
+  "warned": false
+}

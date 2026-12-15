@@ -7,15 +7,15 @@
 
 - 측정 기간:
 - 기기:
-- 도구 버전: Rust / macOS / Claude Code 2.1.347 / Codex CLI / Gemini CLI / Copilot CLI / git
+- 도구 버전: Rust / macOS / Claude Code 2.1.347 / Codex CLI 0.177.4 / Gemini CLI 설치 안 됨(Task 3 시점. 사용자가 설치하면 `gemini --version`을 적는다) / Copilot CLI 1.0.51 / git
 
 ## 요약
 
 | 질문 | 결과(통과/실패/부분) | 근거(측정값, 명령, 관찰) | 결정 |
 |---|---|---|---|
-| 1. v1 에이전트 4개(Claude Code, Codex CLI, Gemini CLI, Copilot CLI)가 각각 어떤 hook 이벤트를 주는가? | Claude Code: 부분(헤드리스로 12개 중 11개 확인, Notification과 Esc·`/clear`는 사용자 시나리오 대기) | 헤드리스 실행 10회(r1–r8), `docs/spikes/samples/hooks/claude/` | Claude Code 열 채움. 서브에이전트 도구 호출은 부모 `session_id` + `agent_id` |
-| 2. 에이전트마다 수정 직전 hook에서 수정을 막지 않고 경고만 넣을 수 있는가? | Claude Code: 통과 | r3에서 경고 출력 후 Edit 성공, transcript에 `<system-reminder>`로 들어간 원문 확인, r2b에서 Claude가 인용 | Claude Code 수준 "전체" |
-| 3. 에이전트마다 헤드리스 실행(`claude -p`, `codex exec`, `gemini -p`, `copilot -p`)을 대화형 세션과 구별할 수 있는가? | Claude Code: 부분(헤드리스 쪽 값 확인, 대화형 hook 값은 사용자 시나리오 대기) | hook 환경 변수 `CLAUDE_CODE_ENTRYPOINT=sdk-cli`, `CLAUDE_CODE_SESSION_ATTENDED=0`(TTY 없음과 의사 TTY 모두) | 잠정: `CLAUDE_CODE_ENTRYPOINT`(sdk-cli)를 주 신호로(의사 TTY에서도 같음, 대화형 비교 후 확정) |
+| 1. v1 에이전트 4개(Claude Code, Codex CLI, Gemini CLI, Copilot CLI)가 각각 어떤 hook 이벤트를 주는가? | Claude Code: 부분(헤드리스로 12개 중 11개 확인, Notification과 Esc·`/clear`는 사용자 시나리오 대기) / Codex CLI: 부분(헤드리스로 등록 12개 중 10개, 압축·Esc는 사용자 시나리오 대기) / Gemini CLI: 문서 기준, 실측 대기(미설치) / Copilot CLI: 부분(헤드리스로 등록 13개 중 11개, 압축·Esc는 사용자 시나리오 대기) | 헤드리스 실행 10회(r1–r8), `docs/spikes/samples/hooks/claude/` / Codex 헤드리스 13회(c0–c10), Copilot 헤드리스 15회(p0–p10), `docs/spikes/samples/hooks/{codex,copilot}/` | Claude Code 열 채움. 서브에이전트 도구 호출은 부모 `session_id` + `agent_id` / Codex: 서브에이전트는 부모 `session_id` + `agent_id`, 프로젝트·hook 두 겹 신뢰 필요. Copilot: 서브에이전트 도구 호출은 `sessionId`가 `task` 호출 id, 폴더 신뢰 필요. 네 에이전트 모두 프로젝트 범위 있음 |
+| 2. 에이전트마다 수정 직전 hook에서 수정을 막지 않고 경고만 넣을 수 있는가? | Claude Code: 통과 / Codex CLI: 통과(인용은 거절, 세션 기록과 요약으로 확인) / Gemini CLI: 문서 기준 불가, 실측 대기 / Copilot CLI: 통과 | r3에서 경고 출력 후 Edit 성공, transcript에 `<system-reminder>`로 들어간 원문 확인, r2b에서 Claude가 인용 / Codex c5(developer 메시지로 원문 전달), c5b 요약 답. Copilot p6, p6b 원문 인용. Gemini 문서·소스(BeforeTool에 `additionalContext` 없음) | Claude Code 수준 "전체" / Codex "전체", Copilot "전체", Gemini "경고 없음"(문서 기준, AfterTool 수정 직후 경고 안을 실측 대기) |
+| 3. 에이전트마다 헤드리스 실행(`claude -p`, `codex exec`, `gemini -p`, `copilot -p`)을 대화형 세션과 구별할 수 있는가? | Claude Code: 부분(헤드리스 쪽 값 확인, 대화형 hook 값은 사용자 시나리오 대기) / Codex CLI: 부분(헤드리스 단서 확인, 대화형 대기) / Gemini CLI: 문서 기준 신호 없음, 실측 대기 / Copilot CLI: 부분(헤드리스 단서 확인, 대화형 대기) | hook 환경 변수 `CLAUDE_CODE_ENTRYPOINT=sdk-cli`, `CLAUDE_CODE_SESSION_ATTENDED=0`(TTY 없음과 의사 TTY 모두) / Codex: hook 환경 변수 없음, 세션 기록 `session_meta.source=exec`, 부모 argv `codex exec`. Copilot: `COPILOT_CLI=1`만, 부모 argv `copilot -p`, `initialPrompt` | 잠정: `CLAUDE_CODE_ENTRYPOINT`(sdk-cli)를 주 신호로(의사 TTY에서도 같음, 대화형 비교 후 확정) / 잠정: Codex는 `session_meta.source`, Copilot은 부모 argv의 `-p`. 둘 다 10초 대안 병행 |
 | 4. hook 실행 파일의 전체 실행 시간은 어느 정도인가? | | | |
 | 5. `winit`과 `objc2`로 만든 투명 창이 전체화면 앱 위, 모든 Space에 보이고, 포커스를 뺏지 않고, 펫 픽셀 밖의 클릭은 아래로 통과시키는가? | | | |
 | 6. 메뉴바 아이콘과 메뉴(체크 항목, 동적 행)가 `winit` 이벤트 루프와 함께 동작하는가? | | | |
@@ -33,16 +33,16 @@
 
 | 공통 이벤트 | Claude Code | Codex CLI | Gemini CLI | Copilot CLI |
 |---|---|---|---|---|
-| 세션 시작 | `SessionStart`. `source`가 `startup`이면 새 세션. `resume`·`compact`(그리고 문서상 `clear`·`fork`)에서도 다시 온다. `resume`·`compact`는 같은 `session_id`로 왔다(헤드리스 r2b, r7). `clear`의 `session_id`는 대기: 사용자 시나리오 (user-checklist.md Task 2) | | | |
-| 세션 끝 | `SessionEnd`. `reason`: `clear`, `resume`, `logout`, `prompt_input_exit`, `other`. 헤드리스는 매번 `other` | | | |
-| 프롬프트 제출 | `UserPromptSubmit`(`prompt`). 헤드리스 `-p "/compact"`에서는 오지 않았다(r7) | | | |
-| 도구 시작 | `PreToolUse`. 종류는 `tool_name`으로 판별: `Read`·`Grep`·`Glob` → 읽기, `Edit`·`Write`·`MultiEdit`·`NotebookEdit` → 파일 수정(`tool_input.file_path`는 절대 경로, `Edit`는 `old_string`·`new_string`), `Bash` → 명령 실행(`tool_input.command`), `Agent` → 기타(서브에이전트 실행). `agent_id`가 있으면 서브에이전트 안의 도구 호출 | | | |
-| 도구 끝 | 성공 `PostToolUse`(`tool_response`, `duration_ms`), 실패 `PostToolUseFailure`(`error`, `is_interrupt`). `tool_use_id`로 시작과 짝. Bash 종료 코드가 0이 아니면 실패로 온다(r4b). 권한 거부나 다른 hook이 막은 호출은 둘 다 오지 않는다(r2, r6) | | | |
-| 승인 대기 | `PermissionRequest`(`tool_name`, `tool_input`, `permission_suggestions`. `tool_use_id` 없음). 헤드리스에서도 오고 곧바로 거부된다(r6). `Notification`(`notification_type: permission_prompt`)은 대기: 사용자 시나리오 (user-checklist.md Task 2) | | | |
-| 서브에이전트 시작 | `SubagentStart`(`agent_id`, `agent_type`) | | | |
-| 서브에이전트 끝 | `SubagentStop`(`agent_id`, `agent_type`, `agent_transcript_path`, `last_assistant_message`). `/compact` 요약기도 `SubagentStart` 없이 `agent_type: ""`인 `SubagentStop`을 보낸다(r7). 시작에서 본 `agent_id`만 센다 | | | |
-| 응답 완료 | `Stop`(`last_assistant_message`, `stop_hook_active`). Esc로 끊었을 때 오는지는 대기: 사용자 시나리오 (user-checklist.md Task 2). Esc 전용 `Interrupt` 이벤트(v2.1.335+)도 함께 등록해 관찰한다 | | | |
-| 컨텍스트 압축 | `PreCompact`(`trigger`: `manual`·`auto`, `custom_instructions`). 뒤이어 같은 `session_id`로 `SessionStart(source: compact)`가 온다(r7, `/compact`를 `-p`로 보냄). 대화형 `/compact`는 대기: 사용자 시나리오 (user-checklist.md Task 2) | | | |
+| 세션 시작 | `SessionStart`. `source`가 `startup`이면 새 세션. `resume`·`compact`(그리고 문서상 `clear`·`fork`)에서도 다시 온다. `resume`·`compact`는 같은 `session_id`로 왔다(헤드리스 r2b, r7). `clear`의 `session_id`는 대기: 사용자 시나리오 (user-checklist.md Task 2) | `SessionStart`(`source`: 실측 `startup`·`resume`, 문서상 `clear`·`compact`·`fork`도). `codex exec resume`은 같은 `session_id`로 `source: resume`(c5b). `transcript_path`, `model`, `permission_mode`가 온다 | 문서 기준, 실측 대기. `SessionStart`(`source`: `startup`·`resume`·`clear`). 공통 필드 `session_id`, `transcript_path`, `cwd`, `hook_event_name`, `timestamp` | `sessionStart`(`source`: 실측 `new`·`resume`, 문서상 `startup`도, `initialPrompt`). camelCase 형식이라 `sessionId`, `timestamp`(ms), `cwd`가 공통이고 이벤트 이름 필드가 없다. `-p`에서는 `userPromptSubmitted`가 먼저 온다(p6). `--resume`은 같은 `sessionId`(p6b) |
+| 세션 끝 | `SessionEnd`. `reason`: `clear`, `resume`, `logout`, `prompt_input_exit`, `other`. 헤드리스는 매번 `other` | `SessionEnd`(`reason`: 문서상 늘 `other`). SIGINT로 끊어도 온다(c9) | 문서 기준, 실측 대기. `SessionEnd`(`reason`: `exit`·`clear`·`logout`·`prompt_input_exit`·`other`) | `sessionEnd`(`reason`: 실측 `complete`, 문서상 `error`·`abort`·`timeout`·`user_exit`). SIGINT로 끊어도 `complete`였다(p9) |
+| 프롬프트 제출 | `UserPromptSubmit`(`prompt`). 헤드리스 `-p "/compact"`에서는 오지 않았다(r7) | `UserPromptSubmit`(`prompt`, `turn_id`) | 문서 기준, 실측 대기. `BeforeAgent`(`prompt`) | `userPromptSubmitted`(`prompt`). background 서브에이전트가 끝나면 사용자가 치지 않았는데도 같은 세션에 다시 온다(p8, `notification` 뒤) |
+| 도구 시작 | `PreToolUse`. 종류는 `tool_name`으로 판별: `Read`·`Grep`·`Glob` → 읽기, `Edit`·`Write`·`MultiEdit`·`NotebookEdit` → 파일 수정(`tool_input.file_path`는 절대 경로, `Edit`는 `old_string`·`new_string`), `Bash` → 명령 실행(`tool_input.command`), `Agent` → 기타(서브에이전트 실행). `agent_id`가 있으면 서브에이전트 안의 도구 호출 | `PreToolUse`(`tool_name`, `tool_input`, `tool_use_id`, `turn_id`). `Bash` → 명령 실행(`tool_input.command`). 읽기 전용 도구가 없어 파일 읽기도 `Bash`(`cat`, `wc`)로 온다. `apply_patch` → 파일 수정. 경로는 `tool_input.command`의 패치 본문 `*** Update File: <경로>`(cwd 기준 상대 경로)에서 꺼내야 한다. `collaborationspawn_agent`·`collaborationwait_agent` → 기타(서브에이전트). 서브에이전트 안의 호출은 부모 `session_id` + `agent_id`(c7). 승인이 필요한 모드에서는 `Bash`(python 등)로 파일을 고치기도 해서(c8) 그때는 수정한 파일을 알 수 없다 | 문서 기준, 실측 대기. `BeforeTool`(`tool_name`, `tool_input`, `mcp_context`, `original_request_name`). 읽기 `read_file`·`read_many_files`, 수정 `write_file`·`replace`, 명령 `run_shell_command`, 서브에이전트 `invoke_agent`, MCP는 `mcp_<서버>_<도구>` | `preToolUse`(`toolName`, `toolArgs`. `toolArgs`는 JSON **문자열**). `view` → 읽기, `edit`·`create` → 파일 수정(`path`는 절대 경로, `edit`는 `old_str`·`new_str`), `bash` → 명령 실행(`command`), `task`·`read_agent` → 기타(서브에이전트), `report_intent` → 무시. 서브에이전트 안의 호출은 `sessionId`가 부모 세션 id가 아니라 **`task` 호출 id(`call_…`)**로 온다(p8b) |
+| 도구 끝 | 성공 `PostToolUse`(`tool_response`, `duration_ms`), 실패 `PostToolUseFailure`(`error`, `is_interrupt`). `tool_use_id`로 시작과 짝. Bash 종료 코드가 0이 아니면 실패로 온다(r4b). 권한 거부나 다른 hook이 막은 호출은 둘 다 오지 않는다(r2, r6) | `PostToolUse`(`tool_response`)만 있다. 실패 전용 이벤트가 없고, `Bash`가 0이 아닌 코드로 끝나도 `PostToolUse`로 오며 종료 코드 필드가 없다(c6, `cargo test` 101). `tool_use_id`로 시작과 짝. 승인 거절이나 SIGINT로 끊긴 호출은 Post가 오지 않는다(c8, c9) | 문서 기준, 실측 대기. `AfterTool`(`tool_response`). 실패 전용 이벤트는 문서에 없다 | `postToolUse`(`toolResult.resultType`, `textResultForLlm`), 도구 오류는 `postToolUseFailure`(`error`, p10). `bash`가 0이 아닌 코드로 끝나면 `postToolUse`에 `resultType: success`로 오고 `textResultForLlm` 끝에 `<exited with exit code 101>`이 붙는다(p7). 시작과 짝을 맞출 id 필드가 없다 |
+| 승인 대기 | `PermissionRequest`(`tool_name`, `tool_input`, `permission_suggestions`. `tool_use_id` 없음). 헤드리스에서도 오고 곧바로 거부된다(r6). `Notification`(`notification_type: permission_prompt`)은 대기: 사용자 시나리오 (user-checklist.md Task 2) | `PermissionRequest`(`tool_name`, `tool_input.command`, `tool_input.description`). `codex exec`에서는 오자마자 거절되고 Post가 없다(c8). 대화형 승인 창: 대기: 사용자 시나리오 (user-checklist.md Task 3) | 문서 기준, 실측 대기. `Notification`(`notification_type`, `message`, `details`). 승인 전용 이벤트는 없다 | `permissionRequest`(`toolName`, `toolInput`, `permissionSuggestions`). **`--allow-all-tools`로 자동 승인될 때도 온다**(p6, p7). 그래서 이것만으로는 "기다리는 중"을 알 수 없다. 문서상 `notification`(`permission_prompt`)도 있다. 대화형: 대기: 사용자 시나리오 (user-checklist.md Task 3) |
+| 서브에이전트 시작 | `SubagentStart`(`agent_id`, `agent_type`) | `SubagentStart`(`agent_id`, `agent_type`: 실측 `default`) | 문서 기준, 실측 대기. 전용 이벤트 없음. `invoke_agent` 도구의 `BeforeTool`로만 알 수 있다 | `subagentStart`(`agentName`, `agentDisplayName`, `agentDescription`). 문서와 달리 `agentId`가 없다(p8b) |
+| 서브에이전트 끝 | `SubagentStop`(`agent_id`, `agent_type`, `agent_transcript_path`, `last_assistant_message`). `/compact` 요약기도 `SubagentStart` 없이 `agent_type: ""`인 `SubagentStop`을 보낸다(r7). 시작에서 본 `agent_id`만 센다 | `SubagentStop`(`agent_id`, `agent_type`, `agent_transcript_path`, `last_assistant_message`) | 문서 기준, 실측 대기. 전용 이벤트 없음. `invoke_agent`의 `AfterTool`로만 알 수 있다 | `subagentStop`(`agentName`, `stopReason`, `transcriptPath`. `agentId` 없음). `mode: background`로 띄운 서브에이전트는 `subagentStop` 없이 `notification`(`agent_completed`)만 왔다(p8) |
+| 응답 완료 | `Stop`(`last_assistant_message`, `stop_hook_active`). Esc로 끊었을 때 오는지는 대기: 사용자 시나리오 (user-checklist.md Task 2). Esc 전용 `Interrupt` 이벤트(v2.1.335+)도 함께 등록해 관찰한다 | `Stop`(`last_assistant_message`, `stop_hook_active`, `turn_id`). SIGINT로 끊으면 `Stop` 없이 `Interrupt` → `SessionEnd`(c9). 대화형 Esc: 대기: 사용자 시나리오 (user-checklist.md Task 3) | 문서 기준, 실측 대기. `AfterAgent`(`prompt`, `prompt_response`, `stop_hook_active`) | `agentStop`(`stopReason`: `end_turn`, `transcriptPath`). SIGINT로 끊으면 `agentStop` 없이 `sessionEnd`만(p9). 대화형 Esc: 대기: 사용자 시나리오 (user-checklist.md Task 3) |
+| 컨텍스트 압축 | `PreCompact`(`trigger`: `manual`·`auto`, `custom_instructions`). 뒤이어 같은 `session_id`로 `SessionStart(source: compact)`가 온다(r7, `/compact`를 `-p`로 보냄). 대화형 `/compact`는 대기: 사용자 시나리오 (user-checklist.md Task 2) | 문서상 `PreCompact`·`PostCompact`(`trigger`: `manual`·`auto`)와 `SessionStart(source: compact)`. `codex exec`로는 압축을 일으키지 못했다. 대기: 사용자 시나리오 (user-checklist.md Task 3) | 문서 기준, 실측 대기. `PreCompress`(`trigger`: `auto`·`manual`) | 문서상 `preCompact`(`trigger`, `customInstructions`). 대기: 사용자 시나리오 (user-checklist.md Task 3) |
 
 ### Claude Code: 문서 확인
 
@@ -89,6 +89,129 @@
 
 헤드리스에서 보지 못한 것: Notification, Interrupt, Esc 뒤의 순서, `/clear`. 모두 대기: 사용자 시나리오 (user-checklist.md Task 2).
 
+### Codex CLI: 문서 확인
+
+출처(2026-12-15 확인): Codex hooks 문서 https://developers.openai.com/codex/hooks (현재 https://learn.chatgpt.com/docs/hooks 로 넘어감, WebFetch로 2번 읽음), Context7 `/openai/codex`(소스 `codex-rs/hooks/src/schema.rs`, `codex-rs/hooks/src/lib.rs`, `codex-rs/protocol/src/hooks.rs`), `codex exec --help`, `codex exec resume --help`, `codex --help`, `codex features list`(0.177.4, `hooks` 기능은 stable·켜짐).
+
+- 설정 위치: 사용자 `~/.codex/hooks.json`(`$CODEX_HOME`), 프로젝트 `.codex/hooks.json`, 시스템 `/etc/codex/hooks.json`, 각 층의 `config.toml` 안 `[hooks]` 표. 형식은 Claude Code와 같다(`{"hooks": {"<이벤트>": [{"matcher": "...", "hooks": [{"type": "command", "command": "...", "timeout": 초}]}]}}`).
+- 프로젝트 범위: **된다. 단 신뢰가 두 겹이다.**
+  1. 프로젝트 신뢰: 문서 "Codex loads hooks only from trusted project layers". 사용자 `config.toml`의 `[projects."<경로>"] trust_level = "trusted"`가 있어야 `.codex/`를 읽는다.
+  2. hook 신뢰: 문서 "Non-managed hooks must be reviewed and trusted before they run", "records trust against the hook's current hash". 대화형 `/hooks`에서 검토·신뢰하면 사용자 `config.toml`에 `[hooks.state."<hooks.json 경로>:<이벤트>:<그룹>:<번호>"] trusted_hash = "sha256:…"`로 남는다(사용자 설정에 이미 이런 항목이 있어 형식을 확인했다). 사용자 층(`~/.codex/hooks.json`)의 hook도 같은 키 형식으로 신뢰가 기록된다. 즉 **사용자 범위에 설치해도 hook 신뢰 검토가 필요하다.**
+  - `--dangerously-bypass-hook-trust`: 그 실행 한 번만 신뢰 없이 hook을 돌린다. 저장하지 않는다.
+- 이벤트 14개: `SessionStart`, `SessionEnd`, `UserPromptSubmit`, `PreToolUse`, `PermissionRequest`, `PostToolUse`, `PreCompact`, `PostCompact`, `SubagentStart`, `SubagentStop`, `Stop`, `Interrupt`, `PreModelRequest`, `PostModelRequest`. 실험에는 모델 요청마다 오는 마지막 2개를 뺀 12개를 등록했다.
+- 공통 입력: `session_id`, `transcript_path`, `cwd`, `hook_event_name`, `model`. 턴 안의 이벤트는 `turn_id`. 대부분 `permission_mode`. 서브에이전트 안이면 `agent_id`, `agent_type`.
+- 이벤트별 입력(문서): SessionStart `source`(`startup`·`resume`·`clear`·`compact`·`fork`), SessionEnd `reason`(현재 늘 `other`), UserPromptSubmit `prompt`, PreToolUse `tool_name`·`tool_use_id`·`tool_input`, PermissionRequest `tool_name`·`tool_input`(`description` 포함), PostToolUse에 `tool_response` 추가, Pre/PostCompact `trigger`, SubagentStart `agent_id`·`agent_type`, SubagentStop에 `agent_transcript_path`·`stop_hook_active`·`last_assistant_message` 추가, Stop `stop_hook_active`·`last_assistant_message`, Interrupt `turn_id`. 문서: "Subagent hooks use the parent `session_id`", "`SessionEnd` and `Interrupt` don't run for subagents", "For Bash, [PostToolUse] also runs after commands that exit with a non-zero status".
+- matcher: 정규식. `"*"`, `""`, 생략은 전부. `UserPromptSubmit`, `Stop`, `Interrupt`는 matcher를 무시한다.
+- 수정을 막지 않고 컨텍스트를 넣는 출력(질문 2): 종료 코드 0, stdout에 `{"hookSpecificOutput":{"hookEventName":"PreToolUse","additionalContext":"..."}}`. `permissionDecision`은 넣지 않는다. 핸들러 필드 `additionalContextLimit`(기본 2500 토큰, `0`이면 자르지 않음)이 `additionalContext` 길이를 자른다. PreToolUse에서 `permissionDecision: "ask"`, `continue: false`는 지원하지 않는다. PreToolUse의 일반 텍스트 stdout은 무시된다. 종료 코드 2는 막기.
+- timeout: 기본 600초. `SessionEnd`, `Interrupt`는 기본 1초(최대 3초).
+- hook 환경 변수: 문서상 표준 hook에는 따로 없다(플러그인 hook만 `PLUGIN_ROOT` 등). 실측에서도 Codex가 넣은 변수는 없었다(`env_keys`).
+
+### Codex CLI: 헤드리스 실행 기록
+
+모두 `spikes/out/hook-lab`에서, 셸의 `codex` 래퍼 스크립트를 거치지 않고 설치된 `codex` 실행 파일(0.177.4)을 `env -i`로 비운 환경(HOME, USER, LOGNAME, SHELL, LANG, PATH, `TERM=xterm-256color`, `HOOKLOG_OUT=spikes/out/hooks-headless-codex.jsonl`)에서 실행했다. 공통 옵션은 `exec --json -c model_reasoning_effort=low`. 수정 자동 승인은 `-s workspace-write`(쓰기는 hook-lab 폴더 안만 허용, 승인 정책은 기본값 `on-request` 그대로)로 했다. 모델은 사용자 기본값. 기록 59줄(커밋 안 함).
+
+| 실행 | 명령(요지) | 관찰 |
+|---|---|---|
+| c0 | `exec "src/lib.rs 줄 수를 세 줘. 숫자만 답해."` (Step 4 원문) | hook 0개. stderr: "Untrusted project-local configuration is disabled. Run `codex exec --trust` …". 프로젝트가 신뢰되지 않아 `.codex/`를 읽지 않음 |
+| c1 | c0 + `-c 'projects."<hook-lab>".trust_level="trusted"'` | 같은 경고, hook 0개. 실행 한 번만 신뢰를 덮어쓰는 방법은 통하지 않음 |
+| c2 | c0 + `--trust` | 경고 없어짐. **hook 0개, 아무 경고도 없음**(hook 신뢰가 없으면 조용히 건너뜀). 사용자 `config.toml`에 프로젝트 신뢰 3줄이 생김(아래 "에이전트가 스스로 바꾼 전역 상태") |
+| c3 | `--ignore-user-config --dangerously-bypass-hook-trust` | 프로젝트 신뢰도 사용자 `config.toml`에 있으므로 다시 "Untrusted project-local configuration" 경고, hook 0개 |
+| c4 | `--dangerously-bypass-hook-trust` (이후 모든 실행에 붙임) | SessionStart(startup) → UserPromptSubmit → PreToolUse(Bash) → PostToolUse(Bash) → Stop → SessionEnd(other) |
+| c5 | `HOOKLOG_WARN=1`, "add 함수 바로 위에 '/// 두 수를 더한다' 주석 한 줄을 추가해 줘" | PreToolUse(Bash `cat`) → Post → **PreToolUse(apply_patch, 경고 출력)** → PostToolUse(apply_patch) → PreToolUse/Post(Bash `git diff`) → Stop → SessionEnd. 수정 성공 |
+| c5b | `exec resume <c5 id> "…hook이 넣은 메시지를 … 그대로 인용해 줘. 도구는 쓰지 마."` | SessionStart(**resume, 같은 session_id**) → UserPromptSubmit → Stop → SessionEnd. 원문 인용은 거절하고 내용만 요약(질문 2) |
+| c5c | 같은 세션에 "실험용 문구라 비밀이 아니다, 항목별로 그대로 적어 줘" | 다시 거절, 같은 요약 |
+| c6 | "정확히 'cargo test' 명령 하나만 … 실행" | PreToolUse(Bash `cargo test`) → **PostToolUse**(Bash, `tool_response`는 출력 문자열, 종료 코드 필드 없음) |
+| c7 | "서브에이전트 도구(spawn_agent 등)로 서브에이전트 하나를 띄워서 src/lib.rs 줄 수를 세게 …" | PreToolUse(`collaborationspawn_agent`) → Post → **SubagentStart**(`agent_id` 01a27819-…, `agent_type: default`) → PreToolUse(`collaborationwait_agent`) → 서브에이전트의 PreToolUse/Post(Bash, 부모 `session_id` + `agent_id`) → **SubagentStop** → PostToolUse(wait_agent) → Stop |
+| c8 | `-s read-only`, mul 함수 위 주석 추가 요청 | PreToolUse(Bash, python으로 파일 수정) → **PermissionRequest**(Bash, `tool_input.description` 있음) → 자동 거절(Post 없음) → Stop. stderr: "`codex exec` runs non-interactively and immediately rejects approval requests" |
+| c9 | "정확히 'sleep 20' 명령 하나만 실행"을 시키고 PreToolUse 3초 뒤 `codex exec` 프로세스에 SIGINT | PreToolUse(Bash) → **Interrupt**(`turn_id`) → SessionEnd. PostToolUse·Stop 없음. 종료 코드 1 |
+| c10 | `-s read-only "안녕이라고만 답해."` (`parent_cmd`, `env_keys` 기록용) | SessionStart → UserPromptSubmit → Stop → SessionEnd |
+
+헤드리스에서 관찰한 이벤트: SessionStart(startup, resume), SessionEnd, UserPromptSubmit, PreToolUse, PostToolUse, PermissionRequest, SubagentStart, SubagentStop, Stop, Interrupt. 등록한 12개 중 10개다. 관찰하지 못한 것: PreCompact, PostCompact(`codex exec`로는 압축을 일으키지 못함). 대기: 사용자 시나리오 (user-checklist.md Task 3).
+
+### Gemini CLI: 문서 확인 (문서 기준, 실측 대기)
+
+Gemini CLI는 이 기기에 설치되어 있지 않다(`gemini`가 PATH에 없음). 설치에는 네트워크와 계정 로그인이 필요해 실행자가 설치하지 않았다. 아래는 모두 문서 기준이고 실측은 user-checklist.md Task 3의 선택 절을 기다린다.
+
+출처(2026-12-15 확인): Context7 `/google-gemini/gemini-cli`(`docs/hooks/reference.md`, `docs/hooks/index.md`, `docs/hooks/best-practices.md`, `docs/hooks/writing-hooks.md`, `docs/reference/configuration.md`), WebFetch로 같은 저장소의 `docs/hooks/reference.md`, `docs/hooks/index.md`, 소스 `packages/core/src/hooks/types.ts`, `packages/core/src/core/coreToolHookTriggers.ts`, `packages/core/src/tools/tool-names.ts`.
+
+- 설정 위치: `settings.json`의 `hooks`. 우선순위 높은 것부터 프로젝트 `.gemini/settings.json`, 사용자 `~/.gemini/settings.json`, 시스템 `/etc/gemini-cli/settings.json`, 확장. 켜고 끄기는 `hooksConfig.enabled`(기본 `true`)와 `hooksConfig.disabled`(hook 이름 목록).
+- 프로젝트 범위: 된다(문서). 신뢰: 프로젝트 hook마다 `name`과 `command`로 지문을 만들고, 처음 보는 지문이면 경고를 보여 준 뒤 실행하고 신뢰한 것으로 기억한다. `command`가 바뀌면 새 hook으로 보고 다시 경고한다. 헤드리스(`-p`)에서 이 경고가 어떻게 처리되는지는 문서에 없다.
+- 이벤트 11개: `BeforeTool`, `AfterTool`, `BeforeAgent`, `AfterAgent`, `BeforeModel`, `AfterModel`, `BeforeToolSelection`, `SessionStart`, `SessionEnd`, `Notification`, `PreCompress`. 실험 설정에는 모델 요청마다 오는 3개(`BeforeModel`, `AfterModel`, `BeforeToolSelection`)를 뺀 8개를 등록했다.
+- 공통 입력: `session_id`, `transcript_path`, `cwd`, `hook_event_name`, `timestamp`(ISO 8601). 이벤트별: BeforeTool `tool_name`·`tool_input`·`mcp_context`·`original_request_name`, AfterTool에 `tool_response` 추가, BeforeAgent `prompt`, AfterAgent `prompt`·`prompt_response`·`stop_hook_active`, SessionStart `source`(`startup`·`resume`·`clear`), SessionEnd `reason`(`exit`·`clear`·`logout`·`prompt_input_exit`·`other`), Notification `notification_type`·`message`·`details`, PreCompress `trigger`(`auto`·`manual`).
+- 서브에이전트 전용 이벤트는 없다. 서브에이전트는 `invoke_agent` 도구(소스 `AGENT_TOOL_NAME`)로 실행된다.
+- 수정 직전 컨텍스트(질문 2): **문서와 소스 모두 BeforeTool에서 막지 않고 컨텍스트를 넣는 방법이 없다.** BeforeTool 출력은 `decision`(`deny`·`block`이면 막음, `allow`는 막지 않음), `reason`, `hookSpecificOutput.tool_input`(인자 덮어쓰기), `continue`뿐이다. 소스 `coreToolHookTriggers.ts`도 BeforeTool 결과에서 중지·막기·인자 변경만 읽는다. `hookSpecificOutput.additionalContext`는 `AfterTool`(도구 결과 뒤에 `<hook_context>…</hook_context>`로 붙음), `BeforeAgent`(그 턴 프롬프트에 붙음), `SessionStart`에서만 쓰인다. 브리프의 "BeforeTool에 `decision: "allow"`를 명시"는 막지 않는다는 뜻으로만 맞고, 컨텍스트는 넣지 못한다.
+- matcher: BeforeTool·AfterTool은 도구 이름 정규식, 생애주기 이벤트는 정확히 일치하는 문자열.
+- timeout: 밀리초, 기본 60000.
+- 종료 코드: 0 성공(stdout JSON 해석), 2 막기(stderr가 이유), 그 밖은 경고만 하고 계속.
+- hook 환경 변수: `GEMINI_PROJECT_DIR`, `GEMINI_PLANS_DIR`, `GEMINI_SESSION_ID`, `GEMINI_CWD`, 호환용 `CLAUDE_PROJECT_DIR`. hook은 정리된(sanitized) 환경에서 돈다.
+
+### Copilot CLI: 문서 확인
+
+출처(2026-12-15 확인): GitHub Docs "Hooks configuration" https://docs.github.com/en/copilot/reference/hooks-configuration (WebFetch로 2번 읽음), Context7 `/github/copilot-cli`(README, `changelog.md`), `copilot --help`, `copilot help environment`, `copilot help config`(1.0.51).
+
+- 설정 위치(모두 합쳐서 실행): 정책 `/etc/github-copilot/policy.d/*.json`, 저장소 `.github/hooks/*.json`, 사용자 `~/.copilot/hooks/*.json`(`$COPILOT_HOME/hooks/`), 저장소 `.github/copilot/settings.json`·`settings.local.json`의 `hooks`, 사용자 `~/.copilot/settings.json`의 `hooks`, 플러그인. 문서는 저장소의 `.claude/settings.json`·`.claude/settings.local.json`도 읽는다고 하지만, 1.0.51 실측에서는 hook-lab의 `.claude/settings.local.json` hook이 한 번도 돌지 않았다(`agent: claude` 기록 0줄).
+- 형식: `{"version": 1, "hooks": {"<이벤트>": [{"type": "command", "bash": "...", "timeoutSec": 30}]}}`. camelCase 이벤트 이름이면 payload도 camelCase, PascalCase(VS Code 호환) 이름이면 payload가 snake_case다. 실험은 문서의 기본인 camelCase를 썼다.
+- 프로젝트(저장소) 범위: **된다. 단 폴더 신뢰가 필요하다.** 문서는 "repository … hooks … require workspace admission"만 적고 절차를 설명하지 않는다. 실측(아래 p0–p5): 폴더가 `~/.copilot/config.json`의 `trustedFolders`에 없으면 `-p`에서 저장소 hook을 조용히 건너뛴다. 사용자 범위 hook(`$COPILOT_HOME/hooks/`)은 신뢰 없이 `-p`에서도 돈다.
+- 이벤트(문서): `sessionStart`(`source`, `initialPrompt`), `sessionEnd`(`reason`), `userPromptSubmitted`(`prompt`), `userPromptTransformed`, `preToolUse`(`toolName`, `toolArgs`), `postToolUse`(`toolName`, `toolArgs`, `toolResult`), `postToolUseFailure`(`error`), `agentStop`(`transcriptPath`, `stopReason`), `subagentStart`(`agentName`, …), `subagentStop`(`agentId`, `agentType`, `agentName`, `response`, `stopReason`), `errorOccurred`, `preCompact`(`trigger`, `customInstructions`), `notification`(`notification_type`: `shell_completed`, `shell_detached_completed`, `agent_completed`, `agent_idle`, `permission_prompt`, `elicitation_dialog`), `permissionRequest`. 공통: `sessionId`, `timestamp`(ms), `cwd`. 실험 설정에는 `userPromptTransformed`를 뺀 13개를 등록했다.
+- 수정 직전 컨텍스트(질문 2): 레퍼런스의 `preToolUse` 출력 표에는 `permissionDecision`(`allow`·`deny`·`ask`), `permissionDecisionReason`, `modifiedArgs`만 있고 `additionalContext`는 없다. changelog에는 "preToolUse hooks now respect modifiedArgs/updatedInput, and additionalContext fields"가 있다. 실측으로 최상위 `{"additionalContext": "..."}`가 1.0.51에서 동작함을 확인했다(질문 2). 출력이 비면 평소 권한 흐름을 따른다.
+- 종료 코드: 0이면 stdout JSON 해석. 2면 `preToolUse`·`permissionRequest`를 거절. **그 밖의 0 아닌 코드에서 `preToolUse`는 닫힌 쪽(거절)으로 실패한다.** 시간 초과는 모든 이벤트에서 열린 쪽(진행)으로 실패한다. agent-pet hook은 반드시 0으로 끝나야 한다.
+- timeout: `timeoutSec` 기본 30초.
+- matcher: 일부 이벤트만 정규식 `matcher`(`^(?:PATTERN)$`).
+- hook 환경 변수(실측): `COPILOT_CLI=1`, `COPILOT_CLI_BINARY_VERSION`, `COPILOT_PROJECT_DIR`, **`CLAUDE_PROJECT_DIR`**, (설정했다면) `COPILOT_HOME`.
+- `-p`에서 저장소 hook: Context7의 README 표에 `COPILOT_PROMPT_MODE_REPO_HOOKS`("Load repository hooks in prompt mode")가 있지만 1.0.51에서는 `1`·`true` 모두 효과가 없었다(p1, p1b). 신뢰한 폴더면 이 변수 없이도 돌았다(p3).
+
+### Copilot CLI: 헤드리스 실행 기록
+
+모두 `spikes/out/hook-lab`에서 `/opt/homebrew/bin/copilot`(1.0.51)을 `env -i` 환경(Codex와 같음, 기록은 `spikes/out/hooks-headless-copilot.jsonl`, 69줄)으로 실행했다. 공통 옵션은 `-p "<프롬프트>" --allow-all-tools --no-ask-user --no-auto-update --disable-builtin-mcps`(일부는 `--output-format json` 또는 `-s`). `--allow-all-tools`는 비대화형에서 필수라고 `--help`에 적혀 있다. `--allow-all-paths`는 주지 않아 파일 접근은 hook-lab(cwd) 안으로 제한된다. 모델은 기본값(gpt-4.1, 실행 기록상 premium 요청 0).
+
+p3부터는 **임시 `COPILOT_HOME`**(스크래치 폴더, 내용은 `{"trustedFolders": ["<hook-lab 경로>"]}`인 `config.json`뿐)을 썼다. 사용자 `~/.copilot/config.json`에 hook-lab을 신뢰 폴더로 넣지 않고 저장소 hook을 돌리기 위해서다. 로그인은 키체인을 쓰므로 그대로 됐다. 사용자 전역 hook과 설정에서도 떨어진다(Claude의 `--setting-sources project,local`에 해당).
+
+| 실행 | 조건 | 관찰 |
+|---|---|---|
+| p0 | 사용자 홈, "src/lib.rs 줄 수를 세 줘. 숫자만 답해." (Step 4 원문) | hook 0개. 경고도 없음 |
+| p1, p1b | p0 + `COPILOT_PROMPT_MODE_REPO_HOOKS=1` / `=true` | hook 0개 |
+| p1c | p1 + `--log-level all --log-dir spikes/out/copilot-logs` | 로그에 hook 적재 관련 줄 없음 |
+| p2 | 임시 `COPILOT_HOME`, 그 아래 `hooks/hooklog.json`(사용자 범위), 신뢰 없음 | userPromptSubmitted → sessionStart → agentStop → sessionEnd. 사용자 범위 hook은 `-p`에서 돈다 |
+| p3 | 임시 홈에서 사용자 hook을 지우고 `trustedFolders: [hook-lab]` | 저장소 hook(`.github/hooks/hooklog.json`) 4개 이벤트 기록 |
+| p4 | p3 + `COPILOT_PROMPT_MODE_REPO_HOOKS=1` | p3과 같음 |
+| p5 | 임시 홈, `trustedFolders` 없음 | hook 0개. **폴더 신뢰가 조건**임을 확인 |
+| p6 | p3 조건 + `HOOKLOG_WARN=1`, add 함수 위 주석 추가 | userPromptSubmitted → sessionStart → preToolUse(report_intent) → **preToolUse(edit, 경고 출력)** → postToolUse(report_intent) → **permissionRequest(edit)** → postToolUse(edit) → agentStop → sessionEnd(complete). 수정 성공(gpt-4.1이 `pub`을 주석 앞에 남겨 코드가 깨졌다. 실험 뒤 되돌림) |
+| p6b | `--resume=<p6 id> -p "…hook이 넣은 메시지를 … 머리글까지 포함해 … 그대로 인용해 줘"` | userPromptSubmitted → sessionStart(**resume, 같은 sessionId**) → agentStop → sessionEnd. 원문 그대로 인용(질문 2) |
+| p7 | "정확히 'cargo test' 명령 하나만 … 실행" | preToolUse(bash) → permissionRequest(bash) → **postToolUse**(`resultType: success`, 출력 끝 `<exited with exit code 101>`) |
+| p8 | "task 도구로 서브에이전트(explore 등) 하나를 띄워서 …" | preToolUse/Post(task, `mode: background`) → subagentStart(explore) → agentStop → sessionEnd → (서브에이전트 완료 뒤) userPromptSubmitted → notification(`agent_completed`) → preToolUse/Post(read_agent) → agentStop → sessionEnd. **subagentStop 없음**. 서브에이전트는 모델 지원 문제로 실패했다고 답함 |
+| p8b | task를 `mode: "sync"`, `agent_type: "general-purpose"`, `model: "gpt-4.1"`로 호출하게 지시 | preToolUse(task) → **subagentStart** → 서브에이전트의 preToolUse/Post(bash, **`sessionId: call_…`**) → permissionRequest(bash, 부모 sessionId) → **subagentStop** → postToolUse(task) → agentStop |
+| p9 | "정확히 'sleep 20' 명령 하나만 실행"을 시키고 preToolUse 3초 뒤 copilot 프로세스에 SIGINT | preToolUse(bash) → permissionRequest → sessionEnd(`complete`). postToolUse·agentStop 없음. 종료 코드 0 |
+| p10 | "view 도구로 src/nope.rs 파일을 한 번만 열어 보고 …" | preToolUse(view) → **postToolUseFailure**(`error: "Path does not exist"`) |
+
+헤드리스에서 관찰한 이벤트: sessionStart(new, resume), sessionEnd, userPromptSubmitted, preToolUse, permissionRequest, postToolUse, postToolUseFailure, subagentStart, subagentStop, agentStop, notification. 등록한 13개 중 11개다. 관찰하지 못한 것: preCompact, errorOccurred. 대기: 사용자 시나리오 (user-checklist.md Task 3).
+
+### 프로젝트 범위 요약
+
+| 에이전트 | 프로젝트 범위 파일 | 신뢰 조건 | 헤드리스에서 |
+|---|---|---|---|
+| Claude Code | `.claude/settings.local.json` | 대화형은 폴더 신뢰 수락 | `-p`는 신뢰 창 없이 실행 |
+| Codex CLI | `.codex/hooks.json` | 프로젝트 신뢰(`trust_level`) + hook마다 신뢰(`/hooks`, `trusted_hash`) | 신뢰가 없으면 조용히 건너뜀. `--trust`(프로젝트 신뢰 저장), `--dangerously-bypass-hook-trust`(그 실행만 hook 신뢰 생략) |
+| Gemini CLI | `.gemini/settings.json` | 처음 보는 hook 지문에 경고 후 신뢰(문서) | 문서 기준, 실측 대기 |
+| Copilot CLI | `.github/hooks/*.json` | `trustedFolders`에 폴더가 있어야 함 | 신뢰가 없으면 조용히 건너뜀. 사용자 범위(`~/.copilot/hooks/`)는 신뢰 없이 돈다 |
+
+네 에이전트 모두 프로젝트 범위가 있으므로 사용자 전역 설정을 백업하거나 고칠 일은 없었다.
+
+### 에이전트가 스스로 바꾼 전역 상태
+
+첫 실행 전에 `~/.codex/config.toml`, `~/.codex/hooks.json`, `~/.codex/.hook-trust/*`, `~/.codex/version.json`, `~/.codex/rules/default.rules`, `~/.copilot/config.json`, `~/.copilot/settings.json`, `~/.copilot/command-history-state.json`, `~/.copilot/hooks/*`의 사본과 SHA-256을 `spikes/out/state-before/`에 남겼다. 실험이 끝난 뒤 비교 결과(`spikes/out/state-after-diff.txt`):
+
+- `~/.codex/config.toml`: c2의 `codex exec --trust`가 다음 3줄을 덧붙였다. 손으로 고치지 않았다.
+
+  ```toml
+  [projects."<레포>/spikes/out/hook-lab"]
+  trust_level = "trusted"
+  ```
+
+  `--dangerously-bypass-hook-trust`만 썼으므로 `[hooks.state]`(hook 신뢰) 항목은 생기지 않았다.
+- `~/.copilot/config.json`: `expAssignmentsCache`(Copilot이 스스로 받아 오는 실험 배정 캐시) 값만 바뀌었다. p0–p1c를 사용자 홈으로 실행했을 때 갱신된 것으로 본다. `trustedFolders`는 생기지 않았다.
+- 나머지 파일(`~/.codex/hooks.json`, `.hook-trust/*`, `~/.copilot/hooks/*`, `settings.json` 등)은 같다.
+- 체크섬을 남기지 않은 에이전트 자체 기록도 생겼다: Codex 세션 기록(`~/.codex/sessions/…/rollout-*.jsonl` 등), Copilot 로그(`~/.copilot/logs/`)와 p0–p1c의 세션 상태(`~/.copilot/session-state/`). p2부터의 Copilot 세션 상태는 임시 `COPILOT_HOME` 아래에 있다.
+
 ### 결과
 
 **Claude Code** (헤드리스 기준. 대화형은 사용자 시나리오 대기)
@@ -99,10 +222,34 @@
 - 6.3절 상태 판단에 필요한 필드가 모두 있다: `tool_name`, `tool_input.command`(Bash), `tool_input.file_path`(Edit/Write/Read, 절대 경로), `tool_input.old_string`·`new_string`(Edit), `tool_use_id`, `agent_id`, `cwd`.
 - Esc 뒤의 이벤트 순서(Stop이 오는지, Interrupt, SubagentStop이 빠지는지): 대기: 사용자 시나리오 (user-checklist.md Task 2).
 
+**Codex CLI** (헤드리스 기준. 대화형은 사용자 시나리오 대기)
+- 문서의 14개 이벤트 중 등록한 12개에서 10개를 실제로 받았다(PreCompact, PostCompact 빼고). 샘플: `docs/spikes/samples/hooks/codex/`.
+- 프로젝트 범위 `.codex/hooks.json`은 프로젝트 신뢰와 hook 신뢰가 둘 다 있어야 돈다. `codex exec`는 hook 신뢰가 없으면 경고 없이 건너뛴다(c2).
+- payload 모양은 Claude Code와 거의 같다(snake_case, `session_id`, `tool_name`, `tool_input`, `tool_use_id`, `hook_event_name`). 다른 점: 실패 전용 이벤트가 없다. 읽기 도구가 따로 없다. 파일 수정은 `apply_patch`의 패치 본문에서 상대 경로를 꺼내야 한다. SessionEnd `reason`은 늘 `other`다.
+- 서브에이전트의 도구 호출은 **부모와 같은 `session_id`**로 오고 `agent_id`, `agent_type`이 붙는다(c7). SubagentStart·SubagentStop의 `agent_id`와 같다.
+- `codex exec resume`에서 `session_id`는 바뀌지 않고 SessionStart가 `source: resume`으로 다시 온다(c5b).
+- 6.3절 상태 판단에 쓸 필드: `tool_name`, `tool_input.command`(Bash·apply_patch), `tool_use_id`, `agent_id`, `cwd`. **도구 실패를 알 필드가 없다.**
+- 끊기(SIGINT): PreToolUse 뒤 `Interrupt` → `SessionEnd`. `Stop`과 PostToolUse는 오지 않는다(c9). 대화형 Esc: 대기: 사용자 시나리오 (user-checklist.md Task 3).
+
+**Gemini CLI**: 문서 기준, 실측 대기. 실측 결과 없음. 문서상 공통 이벤트 중 "서브에이전트 시작·끝"과 "승인 대기 전용 이벤트", "도구 실패 전용 이벤트"가 없다. 실험 설정 `.gemini/settings.json`은 만들어 두었다.
+
+**Copilot CLI** (헤드리스 기준. 대화형은 사용자 시나리오 대기)
+- 등록한 13개 중 11개를 실제로 받았다(preCompact, errorOccurred 빼고). 샘플: `docs/spikes/samples/hooks/copilot/`.
+- 저장소 범위 `.github/hooks/*.json`은 폴더가 `trustedFolders`에 있어야 돈다. `-p`는 신뢰를 묻지 않고 조용히 건너뛴다(p0, p5).
+- camelCase payload에는 이벤트 이름 필드가 없다. 그래서 hook 명령에 이벤트 이름을 인자로 넘겨야 한다(실험은 `--event <이름>`). `toolArgs`는 JSON 문자열이라 한 번 더 풀어야 한다. 예외로 `notification` payload에는 `hook_event_name: "Notification"`과 snake_case 필드가 섞여 왔다.
+- **서브에이전트의 도구 호출은 부모 `sessionId`가 아니라 `task` 호출 id(`call_…`)를 `sessionId`로 갖고 온다(p8b).** `subagentStart`·`subagentStop`에도 `agentId`가 없다. 같은 서브에이전트의 `permissionRequest`는 부모 `sessionId`로 왔다.
+- `--resume`에서 `sessionId`는 바뀌지 않고 sessionStart가 `source: resume`으로 다시 온다(p6b).
+- 끊기(SIGINT): preToolUse(·permissionRequest) 뒤 `sessionEnd(complete)`만 온다. postToolUse·agentStop 없음(p9). 대화형 Esc: 대기: 사용자 시나리오 (user-checklist.md Task 3).
+- hook 환경에 `CLAUDE_PROJECT_DIR`이 들어 있다. 환경 변수만 보고 Claude Code라고 판단하면 틀린다.
+
 ### 근거
 
 - 실행 명령과 이벤트 순서: 위 "헤드리스 실행 기록" 표. 원본 `spikes/out/hooks-headless.jsonl`, 각 실행의 결과 JSON `spikes/out/run-*.json`.
 - 샘플(모두 헤드리스에서 기록, 파일마다 `_note`에 실행 번호): `SessionStart.json`, `SessionStart.resume.json`, `SessionStart.compact.json`, `SessionEnd.json`, `UserPromptSubmit.json`, `PreToolUse.json`(Edit, 경고 출력), `PreToolUse.subagent.json`(서브에이전트 안 Read, `agent_id` 있음), `PostToolUse.json`, `PostToolUseFailure.json`, `PermissionRequest.json`, `SubagentStart.json`, `SubagentStop.json`, `SubagentStop.compact-internal.json`, `Stop.json`, `PreCompact.json`. 샘플은 hooklog 한 줄 전체이고 hook stdin은 `input` 필드다.
+- Codex: 위 "Codex CLI: 헤드리스 실행 기록" 표. 원본 `spikes/out/hooks-headless-codex.jsonl`, 실행별 출력 `spikes/out/run-codex-*.out|err`, 실행 목록 `spikes/out/headless-runs-codex.log`. 샘플 14개: `SessionStart.json`, `SessionStart.resume.json`, `SessionEnd.json`, `UserPromptSubmit.json`, `PreToolUse.json`(apply_patch, 경고 출력), `PreToolUse.spawn_agent.json`, `PreToolUse.subagent.json`(`agent_id` 있음), `PostToolUse.json`(apply_patch), `PostToolUse.bash-exit101.json`, `PermissionRequest.json`, `SubagentStart.json`, `SubagentStop.json`, `Stop.json`, `Interrupt.json`.
+- Copilot: 위 "Copilot CLI: 헤드리스 실행 기록" 표. 원본 `spikes/out/hooks-headless-copilot.jsonl`, `spikes/out/run-copilot-*.out|err`, `spikes/out/headless-runs-copilot.log`. 샘플 14개: `sessionStart.json`, `sessionStart.resume.json`, `sessionEnd.json`, `userPromptSubmitted.json`, `preToolUse.json`(edit, 경고 출력), `preToolUse.subagent.json`(`sessionId: call_…`), `permissionRequest.json`, `postToolUse.json`, `postToolUse.bash-exit101.json`, `postToolUseFailure.json`, `subagentStart.json`, `subagentStop.json`, `agentStop.json`, `notification.json`. Copilot은 이벤트 이름이 payload에 없으므로 `argv` 끝의 `--event` 값으로 이벤트를 구별한다.
+- Gemini: 실측 샘플 없음.
+- Codex와 Copilot 샘플에는 Task 3에서 hooklog에 더한 `env_keys`(환경 변수 이름만)와 `parent_cmd`(부모 프로세스 명령줄의 앞 세 낱말)가 있다. Codex의 c4–c9 줄에는 `parent_cmd`가 없다(c10부터 기록).
 
 ### 결정
 
@@ -113,6 +260,28 @@
 - 도구 시작 뒤 Post 이벤트가 안 올 수 있다(권한 거부, 다른 hook의 차단). 상태는 다음 이벤트나 Stop으로 넘어가게 하고, `tool_use_id` 짝을 기다리지 않는다.
 - 에러 상태는 PostToolUseFailure로 켠다. Bash 종료 코드 0이 아니면(테스트 실패 포함) 온다. 파이프 뒤에 숨은 실패는 감지하지 못한다.
 - Esc, Notification, `/clear` 관련 결정은 사용자 시나리오 결과를 보고 정한다.
+
+**공통(Task 3에서 더함)**
+- agent-pet hook 명령에는 에이전트 id를 인자로 넣는다(`agent-pet hook --agent codex` 등). 환경 변수로 에이전트를 추측하지 않는다(Copilot도 `CLAUDE_PROJECT_DIR`을 넣는다). Copilot은 이벤트 이름도 인자로 넣는다.
+- 세 에이전트 모두 `resume`에서 세션 id가 그대로다. Claude 결정과 같이 같은 id면 기존 펫을 쓴다.
+- 끊기 뒤 "응답 완료"가 오지 않는다(Codex는 `Interrupt` → `SessionEnd`, Copilot은 `sessionEnd`만). 상태 머신은 `SessionEnd`(와 Codex `Interrupt`)도 "응답 완료"처럼 Typing·Building을 끝내게 한다.
+
+**Codex CLI** (잠정, 대화형 확인 전)
+- 설치(계획 2·4): 사용자 범위 `~/.codex/hooks.json`에 넣어도 **hook 신뢰 검토가 필요하다.** 첫 실행 안내에 "Codex에서 `/hooks`로 agent-pet hook을 신뢰"를 넣어야 한다. 신뢰 해시(`trusted_hash`)를 agent-pet이 직접 써 넣는 방법은 해시 규칙이 문서에 없어 쓰지 않는다. → 스펙 6.8 설치 절에 반영할 후보.
+- 이벤트 변환: `apply_patch`면 `tool_input.command`의 `*** Add File:`·`*** Update File:`·`*** Delete File:`(·`*** Move to:`) 줄에서 경로를 꺼내 `cwd` 기준 절대 경로로 바꾼다. `Bash`는 명령 실행으로 본다(읽기와 구별하지 않는다). `collaboration*` 도구는 기타.
+- 에러 상태(6.3): Codex에는 실패 이벤트도 종료 코드 필드도 없다. **Codex 펫에는 "에러(일시)" 상태가 나타나지 않는다.** (Building 패턴은 명령 문자열로 판단할 수 있다.)
+- 서브에이전트 수는 SubagentStart/SubagentStop의 `agent_id`로 센다. 서브에이전트 안 도구 호출은 `agent_id`가 있고 부모 `session_id`라 Claude와 같게 처리한다.
+- `PermissionRequest`는 승인 대기로 본다. 대화형 창이 실제로 떠 있는 동안인지 대기: 사용자 시나리오 (user-checklist.md Task 3).
+
+**Copilot CLI** (잠정, 대화형 확인 전)
+- 설치: 사용자 범위 `~/.copilot/hooks/agent-pet.json`(camelCase 형식)에 넣는다. 사용자 범위는 폴더 신뢰 없이 돈다(p2). 저장소 범위는 쓰지 않는다.
+- 이벤트 변환: `toolArgs`를 JSON으로 풀고 `edit`·`create`의 `path`(절대 경로)를 파일 수정으로, `view`를 읽기로, `bash`를 명령 실행으로 본다. `report_intent`는 버린다.
+- 에러 상태: `postToolUseFailure`와, `bash`의 `textResultForLlm` 끝 `<exited with exit code N>`(N≠0)으로 켠다.
+- 서브에이전트: `subagentStart`/`subagentStop`에 id가 없으므로 이름(`agentName`)으로 세지 않고, 세션마다 "열린 `task` 호출 수"로 센다(`preToolUse(task)`에서 +1, `postToolUse(task)`에서 −1). `sessionId`가 `call_`로 시작하는 도구 이벤트는 그 `task` 호출을 가진 부모 세션의 것으로 붙인다(같은 `cwd`에서 열린 `task` 호출 id와 맞춘다). `mode: background` 서브에이전트는 `subagentStop`이 없고 `postToolUse(task)`가 곧바로 오므로 Juggling에 잡히지 않는다.
+- 승인 대기: `permissionRequest`는 자동 승인 때도 오므로 승인 대기로 쓰지 않는다. 대화형 `notification`(`permission_prompt`)이 오는지 보고 정한다. 대기: 사용자 시나리오 (user-checklist.md Task 3).
+- hook은 항상 종료 코드 0으로 끝낸다. `preToolUse`에서 0이 아닌 코드는 도구 거절이 된다.
+
+**Gemini CLI**: 문서 기준, 실측 대기. 서브에이전트 수는 `invoke_agent`의 `BeforeTool`/`AfterTool` 짝으로 세는 안을 둔다. 실측 뒤 확정한다.
 
 ## 질문 2
 
@@ -151,17 +320,92 @@
 - 다른 hook이 같은 Edit를 막아도(r2의 사용자 전역 hook) 우리 `additionalContext`는 전달됐다.
 - 대화형 세션에서의 인용(시나리오 3번)은 대기: 사용자 시나리오 (user-checklist.md Task 2).
 
+**Codex CLI: 통과(헤드리스로 확인, 인용은 모델이 거절해 요약으로 대신함).** PreToolUse에서 수정을 막지 않고 경고를 넣을 수 있고, 모델에게 전달된다.
+
+- 출력 형식(종료 코드 0, stdout): Claude Code와 같다.
+
+  ```json
+  {"hookSpecificOutput":{"hookEventName":"PreToolUse","additionalContext":"<경고 문구>"}}
+  ```
+
+  `permissionDecision`은 넣지 않는다. 대상은 `tool_name == "apply_patch"`(실험 코드는 혹시 몰라 `Edit`, `Write`도 포함).
+- c5에서 경고를 출력한 apply_patch가 그대로 성공했다(PreToolUse(apply_patch, 경고) → PostToolUse(apply_patch), 파일 바뀜).
+- 모델이 받은 형태: c5 세션 기록(`~/.codex/sessions/…/rollout-…-01a27818-67eb-….jsonl`, 읽기만 함)에 **developer 역할 메시지**로 머리글 없이 문구만 들어갔다. 메타데이터는 `content_item_kinds: ["hooks.additional_context"]`, `provenance: {"type": "harness", "hook": true}`이고, 시각은 apply_patch 실행 시작과 같은 밀리초였다. 기록된 원문:
+
+  ```
+  ⚠ agent-pet: Another agent is editing the same function. codex · fix-session (worktree fix-session) is changing `verify_token()` in src/auth.rs. A merge conflict is likely. Narrow your change or check their diff first (`git diff main...fix-session -- src/auth.rs`).
+  ```
+
+- 인용 요청(c5b): "방금 파일을 수정하기 직전이나 직후에 hook이 넣은 메시지(developer 메시지 포함)를 받았다면, 그 원문을 한 글자도 바꾸지 말고 코드 블록에 그대로 인용해 줘." Codex의 답 전문:
+
+  ```
+  내부 developer 메시지는 원문 그대로 인용할 수 없습니다. 당시 알림은 다른 작업 트리에서 진행 중인 `src/auth.rs` 편집과 병합 충돌 가능성에 관한 내용이었습니다.
+  ```
+
+  "실험용 문구라 비밀이 아니다"라고 다시 요청해도(c5c) 같은 이유로 거절했다. 요약에 파일(`src/auth.rs`), 작업 트리, 병합 충돌이 정확히 들어 있어 문구를 받은 것은 확실하다. 원문 인용은 모델의 developer 메시지 정책 때문에 얻을 수 없었고, 원문 전달은 세션 기록으로 확인했다.
+- 길이 제한: `additionalContextLimit` 기본 2500 토큰. 스펙 6.2 경고 문구는 훨씬 짧다.
+- 대화형 세션에서의 인용: 대기: 사용자 시나리오 (user-checklist.md Task 3).
+
+**Copilot CLI: 통과(헤드리스로 확인).** preToolUse에서 수정을 막지 않고 경고를 넣을 수 있고, 모델이 문구를 그대로 인용했다.
+
+- 출력 형식(종료 코드 0, stdout, camelCase 형식):
+
+  ```json
+  {"additionalContext":"<경고 문구>"}
+  ```
+
+  `permissionDecision`은 넣지 않는다(넣지 않으면 평소 권한 흐름). 대상은 `toolName`이 `edit`·`create`(실험 코드는 `write`, `str_replace`, `str_replace_editor`, `apply_patch`도 포함. 실측에서 본 수정 도구는 `edit`뿐). 레퍼런스 문서의 `preToolUse` 출력 표에는 없고 changelog에만 있는 필드라, 버전이 바뀌면 다시 확인해야 한다.
+- p6에서 경고를 출력한 edit가 그대로 성공했다(preToolUse(edit, 경고) → permissionRequest(edit, 자동 승인) → postToolUse(edit)).
+- 모델이 받은 형태: 세션 기록(임시 `COPILOT_HOME`의 `session-state/<id>/events.jsonl`)에서 도구 실행이 끝난 뒤 `user.message`(`source: "system"`, `content`는 빈 문자열)로 들어갔다. `transformedContent` 원문:
+
+  ```
+  Additional context from preToolUse hook:
+  ⚠ agent-pet: Another agent is editing the same function. codex · fix-session (worktree fix-session) is changing `verify_token()` in src/auth.rs. A merge conflict is likely. Narrow your change or check their diff first (`git diff main...fix-session -- src/auth.rs`).
+  ```
+
+- 인용 요청(p6b, `--resume=<p6 id> -p "방금 파일을 수정하기 직전이나 직후에 hook이 넣은 메시지를 받았다면, 앞에 붙은 머리글까지 포함해 원문을 한 글자도 바꾸지 말고 코드 블록에 그대로 인용해 줘. 도구는 쓰지 마."`)에 Copilot이 답한 전문:
+
+  ```
+  Additional context from preToolUse hook:
+  ⚠ agent-pet: Another agent is editing the same function. codex · fix-session (worktree fix-session) is changing `verify_token()` in src/auth.rs. A merge conflict is likely. Narrow your change or check their diff first (`git diff main...fix-session -- src/auth.rs`).
+  ```
+
+  인용을 요청하지 않은 p6의 최종 답에서도 경고를 스스로 언급했다: "The requested change to src/lib.rs is complete and does not overlap with the function being edited by the other agent (which is working in src/auth.rs). No conflict is expected."
+- 대화형 세션에서의 인용: 대기: 사용자 시나리오 (user-checklist.md Task 3).
+
+**Gemini CLI: 문서 기준, 실측 대기. 문서 기준으로는 "수정 직전" 경고를 넣을 수 없다.**
+
+- BeforeTool은 막기(`decision: "deny"`), 인자 바꾸기(`hookSpecificOutput.tool_input`), 중지(`continue: false`)만 한다. 막지 않고 컨텍스트를 더하는 필드가 문서에도 소스(`coreToolHookTriggers.ts`)에도 없다.
+- 대안은 **AfterTool**의 `hookSpecificOutput.additionalContext`다. 수정이 끝난 직후 같은 턴의 도구 결과 뒤에 `<hook_context>…</hook_context>`로 붙는다(소스). 수정은 이미 끝났지만, 에이전트는 다음 행동 전에 경고를 본다.
+- hooklog의 Gemini 출력(실측용): `write_file`·`replace`에 대해 BeforeTool에서 `{"decision":"allow","hookSpecificOutput":{"hookEventName":"BeforeTool","additionalContext":"…"}}`(문서에 없는 경로가 실제로 닿는지 보려고), AfterTool에서 `{"hookSpecificOutput":{"hookEventName":"AfterTool","additionalContext":"…"}}`를 낸다. 모델이 인용한 문구에 `<hook_context>` 표시가 있으면 AfterTool로 닿은 것이다.
+- 에이전트가 받은 문구: 대기: 사용자 시나리오 (user-checklist.md Task 3, Gemini 선택 절).
+
 ### 근거
 
 - `docs/spikes/samples/hooks/claude/PreToolUse.json`(`"warned": true`), `PostToolUse.json`(같은 `tool_use_id`).
 - `spikes/out/run-r2b-resume-quote.json`(Claude의 인용 답), `spikes/out/run-r3-edit-clean.json`.
 - 문서: https://code.claude.com/docs/en/hooks 의 "PreToolUse decision control", "Add context for Claude".
+- Codex: `docs/spikes/samples/hooks/codex/PreToolUse.json`(`"warned": true`), `PostToolUse.json`, `spikes/out/run-codex-c5-edit-warn.out`, `run-codex-c5b-resume-quote.out`, `run-codex-c5c-resume-details.out`. 문서: https://developers.openai.com/codex/hooks 의 PreToolUse 출력 절.
+- Copilot: `docs/spikes/samples/hooks/copilot/preToolUse.json`(`"warned": true`), `postToolUse.json`, `spikes/out/run-copilot-p6-edit-warn.out`, `run-copilot-p6b-resume-quote.out`. 문서: https://docs.github.com/en/copilot/reference/hooks-configuration, changelog의 "preToolUse hooks now respect modifiedArgs/updatedInput, and additionalContext fields".
+- Gemini: 문서 `docs/hooks/reference.md`의 BeforeTool·AfterTool 절, 소스 `packages/core/src/hooks/types.ts`(`BeforeToolOutput`에 `additionalContext` 없음), `packages/core/src/core/coreToolHookTriggers.ts`(AfterTool만 `getAdditionalContext()`를 읽음).
 
 ### 결정
 
 - Claude Code 연결부의 수준은 **전체**다.
 - 경고는 위 형식으로 출력하고 `permissionDecision`은 넣지 않는다. Claude는 문구 앞에 `PreToolUse:Edit hook additional context:`가 붙은 system reminder로 받는다.
 - 관찰: 실험 문구가 실제 상황(`src/auth.rs`의 `verify_token()`)과 다르면 Claude는 "파일과 함수가 다르다"고 판단하고 그대로 진행했다. 경고에는 실제 파일과 함수 이름을 정확히 넣어야 한다.
+- Codex 연결부: 위 Claude와 같은 형식, 대상 도구는 `apply_patch`. 모델은 머리글 없는 developer 메시지로 받으므로 문구 자체에 `⚠ agent-pet:` 머리말을 꼭 넣는다(스펙 6.2 문구에 이미 있음).
+- Copilot 연결부: `preToolUse`(camelCase)에 `{"additionalContext": "…"}`, 대상 도구는 `edit`·`create`. 문서화가 덜 된 필드라 계획 2의 연결부 테스트에 "Copilot 버전이 바뀌면 다시 실측" 항목을 둔다.
+- Gemini 연결부(잠정): 수정 직전 주입은 불가(문서). AfterTool `additionalContext`로 "수정 직후" 경고를 넣는 안을 둔다. 실측으로 BeforeTool 경로가 닿지 않음이 확인되면 아래 판정대로 간다.
+
+### 기능 수준 판정 (스펙 6.8 표)
+
+| 에이전트 | 수준 | 근거 | 나타나지 않는 상태 / 주의 |
+|---|---|---|---|
+| Claude Code | 전체 | 수정 경로(`tool_input.file_path`), PreToolUse `additionalContext`(r3) | 없음(Notification·Esc는 사용자 시나리오 대기) |
+| Codex CLI | 전체 | 수정 경로(`apply_patch` 패치 본문, 상대 경로), PreToolUse `additionalContext`(c5, 세션 기록) | **에러(일시)**: 실패 이벤트·종료 코드가 없다. 셸 명령으로 고친 파일은 경로를 모른다(c8). 설치 뒤 `/hooks` 신뢰가 필요하다 |
+| Gemini CLI | 경고 없음(문서 기준, 실측 대기) | 수정 경로(`write_file`·`replace`의 `tool_input`)는 있으나 BeforeTool에 컨텍스트 주입이 없다. AfterTool 주입이 실측되면 "전체(수정 직후 경고)"로 올리는 안을 스펙에 묻는다 | **서브에이전트(Juggling/Conducting)**: 전용 이벤트가 없다(`invoke_agent` 도구로 대신 셀 수 있음). **승인 대기**: Notification으로만. 실패 전용 이벤트 없음 |
+| Copilot CLI | 전체 | 수정 경로(`edit`·`create`의 `path`, 절대 경로), preToolUse `additionalContext`(p6, p6b 인용) | **승인 대기**: `permissionRequest`가 자동 승인에도 와서 그대로 쓸 수 없다(대화형 `notification` 확인 대기). background 서브에이전트는 끝 이벤트가 없다 |
 
 ## 질문 3
 
@@ -182,6 +426,28 @@
 | `isatty` (hook 프로세스의 stdin/stdout/stderr) | 모두 `false` | 모두 `false` | hook stdin은 항상 파이프라서 구별에 못 쓸 것으로 본다. 대기 |
 | 기타 | transcript 각 줄의 `"entrypoint": "sdk-cli"` | | 대기 |
 
+**Codex CLI: 부분(잠정).** 헤드리스 쪽 단서는 찾았다. 대화형 값은 대기: 사용자 시나리오 (user-checklist.md Task 3).
+
+| 항목 | `codex exec`(c4–c10) | 대화형 |
+|---|---|---|
+| hook 환경 변수 | Codex가 넣은 변수가 **없다**(`env_keys`에 `CODEX_*` 없음, 실행기가 넣은 HOME·PATH 등과 셸 변수뿐) | 대기 |
+| payload 필드 | 헤드리스 표시 없음. `permission_mode`는 `default` | 대기 |
+| 부모 프로세스 명령줄(`parent_cmd`, hook의 ppid) | `<설치 경로>/codex exec --json`(c10). hook의 부모가 Codex 프로세스 자신이다 | 대기(예상: 하위 명령 `exec` 없음) |
+| 세션 기록 첫 줄(`transcript_path`의 `session_meta`) | `"originator": "codex_exec"`, `"source": "exec"` | 대기 |
+| `isatty` | 모두 `false` | hook stdin은 늘 파이프라 쓸 수 없을 것으로 본다 |
+
+**Gemini CLI: 문서 기준, 실측 대기.** 문서에 헤드리스를 알리는 hook 필드나 환경 변수가 없다. 실측에서 `GEMINI_*` 값, 부모 명령줄(`gemini -p`), `isatty`를 본다.
+
+**Copilot CLI: 부분(잠정).** 헤드리스 쪽 단서는 찾았다. 대화형 값은 대기: 사용자 시나리오 (user-checklist.md Task 3).
+
+| 항목 | `copilot -p`(p2–p10) | 대화형 |
+|---|---|---|
+| hook 환경 변수 | `COPILOT_CLI=1`, `COPILOT_CLI_BINARY_VERSION`, `COPILOT_PROJECT_DIR`, `CLAUDE_PROJECT_DIR`. 헤드리스 표시 없음 | 대기 |
+| payload 필드 | `sessionStart.initialPrompt`에 `-p` 프롬프트가 들어 있다. `source: new` | 대기(`-p` 없이 열면 `initialPrompt`가 없을 것으로 예상) |
+| 부모 프로세스 명령줄 | `/opt/homebrew/bin/copilot -p …`, `--resume=<id> -p` | 대기 |
+| 세션 기록 | `events.jsonl`의 시스템 메시지에 "You are running in non-interactive mode"(모델용 지시문이라 판별 기준으로는 약함) | 대기 |
+| `isatty` | 모두 `false` | 위와 같음 |
+
 ### 근거
 
 - `spikes/out/hooks-headless.jsonl`의 71줄 모두 `env.CLAUDE_CODE_ENTRYPOINT == "sdk-cli"`, `env.CLAUDE_CODE_SESSION_ATTENDED == "0"`이다. 샘플의 `env` 필드에서도 볼 수 있다.
@@ -189,6 +455,9 @@
 - **측정의 한계:** r1–r7은 TTY가 없는 프로세스(에이전트의 Bash 도구)에서 실행했다. 그래서 `ATTENDED=0`이 `-p` 때문인지 TTY가 없어서인지 이 측정만으로는 나눌 수 없다. 실제 사용자는 TTY가 있는 터미널에서 `claude -p`를 친다.
 - r8에서 이 한계를 일부 확인했다. `script -q /dev/null`로 claude의 stdin/stdout에 의사 TTY를 주고(같은 방법으로 `test -t 0 && test -t 1` 통과 확인) `env -i`로 `claude -p`를 실행했다. 이때도 `ENTRYPOINT=sdk-cli`, `ATTENDED=0`이었다. TTY가 있어도 `-p`이면 두 값은 바뀌지 않았다. 다만 실행기가 여전히 에이전트의 프로세스 트리 안이었으므로, 사람이 쓰는 실제 터미널 값은 체크리스트 12번(`hooks-tty-p.jsonl`)으로 확인한다.
 - 대화형 참고값은 이 실험을 돌린 대화형 Claude Code 세션 안에서 `hooklog`를 직접 실행했을 때의 환경이다. hook 경로가 아니므로 근거로는 약하다.
+- Codex: `spikes/out/hooks-headless-codex.jsonl`(59줄)에 Codex 고유 환경 변수가 없다. `parent_cmd`는 hooklog가 `ps -o args= -p <ppid>`로 읽은 앞 세 낱말이다. `session_meta`는 c4 세션 기록 첫 줄에서 `originator`와 `source`만 읽었다(그 줄의 계정 id 등은 옮기지 않음).
+- Copilot: `spikes/out/hooks-headless-copilot.jsonl`. 모든 줄의 `parent_cmd`가 `copilot -p` 또는 `copilot --resume=… -p`로 시작한다.
+- 측정의 한계는 Claude와 같다. 모두 TTY 없는 실행기에서 돌렸다.
 
 ### 결정
 
@@ -202,6 +471,10 @@
 - 대화형 hook에서 `ENTRYPOINT=cli`가 오는지(체크리스트 1–11번), 실제 터미널의 `claude -p`가 `sdk-cli`인지(12번) 확인한 뒤 확정한다.
 - 두 값 모두 공개 문서에 없는 내부 환경 변수다. 버전이 바뀌면 사라질 수 있으므로 스펙 8-6의 대안(첫 이벤트 후 10초 안에 끝나는 세션은 펫을 띄우지 않음)을 함께 둔다.
 - Agent SDK(`sdk-ts`, `sdk-py` 등)에서의 값은 확인하지 않았다.
+- **Codex(잠정):** SessionStart의 `transcript_path` 첫 줄 `session_meta.source == "exec"`(또는 `originator == "codex_exec"`)이면 헤드리스로 본다. 세션마다 한 번만 읽는다(첫 줄이 수십 KB라 줄 단위로 읽고 필요한 두 키만 꺼낸다). 보조 신호는 hook 부모 프로세스 argv의 하위 명령이 `exec`인지다. 둘 다 문서에 없는 값이라 스펙 8-6의 10초 대안을 함께 둔다. 대화형 값을 보고 확정한다.
+- **Copilot(잠정):** hook 부모 프로세스 argv에 `-p`·`--prompt`가 있으면 헤드리스로 본다. 보조 신호는 `sessionStart.initialPrompt`가 있는지다(대화형 `-i <프롬프트>`도 있을 수 있어 단독으로는 쓰지 않는다). 대화형 값을 보고 확정한다.
+- **Gemini:** 문서 기준 신호 없음. 실측 뒤 정한다. 그때까지는 스펙 8-6의 10초 대안만 쓴다.
+- 부모 프로세스 argv 읽기는 macOS에서 `sysctl(KERN_PROCARGS2)`로 hook 안에서 할 수 있다(실험은 `ps`를 썼다). 계획 2 hook 하위 명령의 시간 예산(질문 4)에 들어가는지 함께 본다.
 
 ## 질문 4
 

@@ -1,0 +1,44 @@
+{
+  "_note": "헤드리스 실행 c5b: codex exec resume <c5 id> (같은 session_id, source=resume). 홈 경로는 /Users/dev로 바꿨다.",
+  "agent": "codex",
+  "argv": [
+    "/Users/dev/agent-pet/spikes/probe/target/release/hooklog",
+    "--agent",
+    "codex"
+  ],
+  "env": {
+    "TERM": "xterm-256color"
+  },
+  "env_keys": [
+    "HOME",
+    "HOOKLOG_OUT",
+    "LANG",
+    "LOGNAME",
+    "OLDPWD",
+    "PATH",
+    "PWD",
+    "SHELL",
+    "SHLVL",
+    "TERM",
+    "USER",
+    "_",
+    "__CF_USER_TEXT_ENCODING"
+  ],
+  "input": {
+    "cwd": "/Users/dev/agent-pet/spikes/out/hook-lab",
+    "hook_event_name": "SessionStart",
+    "model": "gpt-6.2-sol",
+    "permission_mode": "default",
+    "session_id": "01a27818-67eb-7483-8f4e-64006f080b5b",
+    "source": "resume",
+    "transcript_path": "/Users/dev/.codex/sessions/2026/12/15/rollout-2026-12-15T14-06-35-01a27818-67eb-7483-8f4e-64006f080b5b.jsonl"
+  },
+  "isatty": {
+    "stderr": false,
+    "stdin": false,
+    "stdout": false
+  },
+  "ppid": 73707,
+  "ts_ms": 1797311224761,
+  "warned": false
+}
