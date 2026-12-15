@@ -26,6 +26,8 @@ fn serial() -> MutexGuard<'static, ()> {
 
 /// fixture가 기록된 실험 폴더.
 const LAB: &str = "/Users/dev/agent-pet/spikes/out/hook-lab";
+/// Antigravity fixture가 기록된 실험 폴더.
+const AGY_LAB: &str = "/Users/dev/Developer/junjuny0227/busypets/target/e2e/agy-conn-lab";
 
 const SRC: &str = "pub fn add(a: i32, b: i32) -> i32 {
     a + b
@@ -103,7 +105,9 @@ fn fixture_path(agent: &str, name: &str) -> PathBuf {
 /// fixture 기록을 읽어 `LAB`을 `cwd`로 바꾸고 `edit`로 고친 뒤 요청으로 만든다.
 fn req(agent: &str, name: &str, cwd: &Path, edit: impl FnOnce(&mut Value)) -> HookRequest {
     let text = std::fs::read_to_string(fixture_path(agent, name)).unwrap();
-    let text = text.replace(LAB, cwd.to_str().unwrap());
+    let text = text
+        .replace(LAB, cwd.to_str().unwrap())
+        .replace(AGY_LAB, cwd.to_str().unwrap());
     let mut rec: Value = serde_json::from_str(&text).unwrap();
     edit(&mut rec);
     let arg = |flag: &str| {
@@ -1165,4 +1169,136 @@ fn shutdown_stops_server() {
     assert!(started.elapsed() < Duration::from_secs(2));
     assert!(!socket.exists(), "socket removed");
     assert!(pet_ipc::send(&socket, &req, Duration::from_millis(200)).is_none());
+}
+
+const GREET_SRC: &str = "pub fn greet(name: &str) -> String {
+    format!(\"hi {name}\")
+}
+
+pub fn bye() -> &'static str {
+    \"bye\"
+}
+";
+const GREET_FN: &str = "pub fn greet(name: &str) -> String {
+    format!(\"hi {name}\")
+}";
+const GREET_BODY: &str = "    format!(\"hi {name}\")\n";
+const GREET_A: &str = "    format!(\"hello {name}\")\n";
+const AGY_B: &str = "cccccccc-0000-0000-0000-000000000003";
+const AGY_RESULT: &str = "Made 1 replacement in src/lib.rs starting at line 1 (+1/-1 lines).";
+
+/// antigravity 요청. 대화 id(`conversationId`, `rootConversationId`)를 `conv`로 바꾼다.
+fn agy(name: &str, cwd: &Path, conv: &str, f: impl FnOnce(&mut Value)) -> HookRequest {
+    req("antigravity", name, cwd, |r| {
+        r["input"]["conversationId"] = json!(conv);
+        r["input"]["rootConversationId"] = json!(conv);
+        f(r)
+    })
+}
+
+/// antigravity `edit_file` 요청(`Target`→`Replacement`, 대상은 `cwd/src/lib.rs`).
+fn agy_edit(name: &str, cwd: &Path, conv: &str, target: &str, replacement: &str) -> HookRequest {
+    let file = cwd.join("src/lib.rs");
+    agy(name, cwd, conv, |r| {
+        r["input"]["toolCall"]["args"] = json!({
+            "Path": file.to_str().unwrap(),
+            "Target": target,
+            "Replacement": replacement,
+        });
+        if r["input"]["hookEventName"] == "PostToolUse" {
+            r["input"]["result"] = json!(AGY_RESULT);
+        }
+    })
+}
+
+/// antigravity 세션이 `src/lib.rs`의 `target`을 `replacement`로 고친다(Pre, 파일 쓰기, Post).
+/// (Pre stdout, Post stdout)을 돌려준다.
+fn agy_edits(
+    e: &Engine,
+    cwd: &Path,
+    conv: &str,
+    target: &str,
+    replacement: &str,
+    at: u64,
+) -> (String, String) {
+    let pre = e.handle(
+        agy_edit("PreToolUse.json", cwd, conv, target, replacement),
+        at,
+    );
+    replace_in_file(&cwd.join("src/lib.rs"), target, replacement);
+    let post = e.handle(
+        agy_edit("PostToolUse.json", cwd, conv, target, replacement),
+        at + 1,
+    );
+    (pre.stdout, post.stdout)
+}
+
+fn overwrite_result(stdout: &str) -> String {
+    let v: Value = serde_json::from_str(stdout).unwrap_or_else(|e| panic!("{stdout:?}: {e}"));
+    v["overwriteResult"].as_str().unwrap().to_owned()
+}
+
+/// claude A가 worktree a에서 `greet`를 고치고, antigravity B가 worktree b에서 세션을 연 상태.
+fn a_edited_greet_b_started(e: &Engine, lab: &Lab) {
+    claude_start(e, &lab.a, CLAUDE_A, "cli", T0);
+    let a_pre = claude_edits(e, &lab.a, CLAUDE_A, "cli", GREET_BODY, GREET_A, T0 + 10);
+    assert_eq!(a_pre, "", "A edits first and gets no warning");
+    let start = e.handle(agy("SessionStart.json", &lab.b, AGY_B, |_| {}), T0 + 20);
+    assert_eq!(start.stdout, "");
+}
+
+#[test]
+fn antigravity_gets_warning_after_edit() {
+    let _g = serial();
+    let lab = lab_with(GREET_SRC);
+    let e = engine(AppConfig::default());
+    a_edited_greet_b_started(&e, &lab);
+
+    let replacement = "pub fn greet(name: &str) -> String {\n    format!(\"hey {name}\")\n}";
+    let (pre, post) = agy_edits(&e, &lab.b, AGY_B, GREET_FN, replacement, T0 + 30);
+    // 수정 직전 응답은 에이전트에게 보이지 않으므로 비운다.
+    assert_eq!(pre, "");
+    let text = overwrite_result(&post);
+    let (result, warning) = text.split_once("\n\n").unwrap();
+    assert_eq!(result, AGY_RESULT, "original result kept first");
+    assert!(
+        warning.starts_with("⚠ busypets: Another agent is editing the same function."),
+        "{warning}"
+    );
+    assert!(warning.contains("claude · "), "{warning}");
+    assert!(warning.contains("`greet()` in src/lib.rs"), "{warning}");
+
+    // 경고는 수정한 세션(B)에게만: A의 다음 수정 직전 응답은 비어 있다.
+    let a_again = claude_edits(&e, &lab.a, CLAUDE_A, "cli", "\"bye\"", "\"bye!\"", T0 + 40);
+    assert_eq!(a_again, "");
+
+    // 이벤트는 그대로 반영된다: B의 Touch로 2단계 충돌.
+    e.recompute(T0 + 50);
+    let snap = e.snapshot();
+    assert_eq!(levels(&snap), vec![2]);
+    let c = &snap.conflicts[0];
+    assert_eq!(c.function.as_deref(), Some("greet"));
+    assert_eq!(c.warned_at_ms, Some(T0 + 31));
+}
+
+#[test]
+fn post_edit_warning_respects_dedupe() {
+    let _g = serial();
+    let lab = lab_with(GREET_SRC);
+    let e = engine(AppConfig::default());
+    a_edited_greet_b_started(&e, &lab);
+
+    let v1 = "pub fn greet(name: &str) -> String {\n    format!(\"hey {name}\")\n}";
+    let v2 = "pub fn greet(name: &str) -> String {\n    format!(\"yo {name}\")\n}";
+    let v3 = "pub fn greet(name: &str) -> String {\n    format!(\"sup {name}\")\n}";
+    let (_, first) = agy_edits(&e, &lab.b, AGY_B, GREET_FN, v1, T0 + 30);
+    assert!(overwrite_result(&first).contains("`greet()`"), "{first}");
+
+    // 10분 안의 같은 쌍·파일·함수는 다시 경고하지 않는다.
+    let (pre, second) = agy_edits(&e, &lab.b, AGY_B, v1, v2, T0 + 60_000);
+    assert_eq!((pre.as_str(), second.as_str()), ("", ""));
+
+    // 10분이 지나면 다시 경고한다.
+    let (_, third) = agy_edits(&e, &lab.b, AGY_B, v2, v3, T0 + 31 + 600_000);
+    assert!(overwrite_result(&third).contains("`greet()`"), "{third}");
 }

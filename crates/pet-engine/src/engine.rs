@@ -2,6 +2,8 @@
 //!
 //! 스레드 구조(`crate::start_with`):
 //! - 연결 스레드(`pet_ipc::Server`): `handle`. 수정 직전 요청은 캐시만 보고 곧바로 답한다.
+//!   `Capability::PostEditWarning` 연결부(Antigravity)는 수정 직전 대신 수정이 끝난 요청에 같은 규칙으로
+//!   캐시만 보고 경고를 답한다(그 이벤트도 아래처럼 큐에 넣는다).
 //!   그 밖의 요청은 에이전트 pid만 정하고(hook을 띄운 셸이 살아 있을 때 `ps`) 이벤트 큐에 넣은 뒤
 //!   빈 응답을 곧바로 준다. 수정 직전 요청의 상태 반영도 같은 큐에 넣는다.
 //! - 이벤트 스레드 하나: 큐를 도착 순서(FIFO)로 처리한다. 헤드리스 판별, 레포 정보(git),
@@ -94,6 +96,13 @@ const SHELLS: [&str; 5] = ["sh", "bash", "zsh", "dash", "fish"];
 
 /// cwd별 레포 정보를 다시 조회하는 간격(`pet_git::RepoCache`와 같다).
 const REPO_CACHE_MS: u64 = 5_000;
+
+/// 경고를 판단하는 때: 수정 직전(`Capability::Full`) 또는 수정이 끝난 뒤(`Capability::PostEditWarning`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum EditPoint {
+    Before,
+    After,
+}
 
 /// 이벤트 큐의 일 하나.
 enum Job {
@@ -209,6 +218,28 @@ impl State {
             self.aliases.insert(ev.key.clone(), routed.clone());
         }
         Some(routed)
+    }
+
+    /// 이 이벤트의 세션에 경고할 수 있으면 (수정하는 세션, 레포 정보 캐시, 무시 규칙).
+    /// 이벤트가 갈 세션(별칭이면 그 세션)이 아직 반영되지 않았으면(앞선 이벤트가 큐에 있음)
+    /// 누가 수정하는지 확실하지 않으므로 None. 헤드리스이거나 경고를 껐어도 None. 캐시만 본다.
+    fn warn_context(
+        &self,
+        ev: &CommonEvent,
+    ) -> Option<(SessionKey, Option<RepoInfo>, IgnoreRules)> {
+        let editor = self.canonical(&ev.key);
+        if !self.is_live(&editor)
+            || self.is_headless(&ev.key, Some(&editor))
+            || !self.app.conflict_warnings
+        {
+            return None;
+        }
+        let repo = self
+            .cwd_repo
+            .get(&ev.cwd)
+            .cloned()
+            .or_else(|| self.session_repo.get(&editor).cloned().flatten());
+        Some((editor, repo, self.ignore.clone()))
     }
 
     fn is_live(&self, key: &SessionKey) -> bool {
@@ -504,7 +535,8 @@ impl Engine {
     /// hook 요청 하나를 처리한다. 모르는 에이전트나 쓰지 않는 이벤트는 빈 응답이다.
     ///
     /// 수정 직전 요청만 경고를 답하고(캐시만 본다), 그 밖의 요청은 에이전트 pid를 정한 뒤
-    /// 이벤트 큐에 넣고 곧바로 빈 응답을 준다.
+    /// 이벤트 큐에 넣고 곧바로 빈 응답을 준다. `Capability::PostEditWarning`이면 수정 직전 요청은
+    /// 빈 응답이고, 성공한 수정이 끝난 요청에 경고를 답한다(캐시만 본다).
     pub fn handle(&self, req: HookRequest, now_ms: u64) -> HookReply {
         let Some(ci) = self
             .connectors
@@ -524,6 +556,12 @@ impl Engine {
             self.publish();
             return reply;
         }
+        // 수정 뒤 경고는 큐를 기다리지 않고 캐시만 보고 정한다. 이벤트 반영은 아래 큐에서 순서대로 한다.
+        let reply = if conn.capability() == Capability::PostEditWarning {
+            self.post_edit(conn, &req, &ev, now_ms)
+        } else {
+            HookReply::empty()
+        };
         // 에이전트 pid는 hook을 띄운 셸이 살아 있을 때 정해야 하므로 큐에 넣기 전에 한다(처음 한 번).
         let pid = self.agent_pid(conn, &req, &ev.key);
         ev.ppid = pid.or(req.ppid);
@@ -534,7 +572,7 @@ impl Engine {
             pid,
             now_ms,
         });
-        HookReply::empty()
+        reply
     }
 
     /// 지금까지 큐에 들어간 이벤트가 모두 반영될 때까지 기다린다(이벤트 스레드가 멈췄으면 바로 돌아온다).
@@ -1161,39 +1199,71 @@ impl Engine {
             let st = lock(&self.state);
             ev.ppid = st.agent_pid.get(&ev.key).copied().or(req.ppid);
             ev.interactive = st.known_interactive(&ev.key).flatten();
-            // 이 이벤트가 갈 세션(별칭이면 그 세션). 아직 반영되지 않은 세션(앞선 이벤트가 큐에 있음)이면
-            // 누가 수정하는지 확실하지 않으므로 경고하지 않는다.
-            let editor = st.canonical(&ev.key);
-            let headless = st.is_headless(&ev.key, Some(&editor));
             match &ev.kind {
                 EventKind::ToolStart(tool)
-                    if st.is_live(&editor)
-                        && !headless
-                        && st.app.conflict_warnings
-                        && conn.capability() == Capability::Full
-                        && tool.kind == ToolKind::Edit =>
+                    if conn.capability() == Capability::Full && tool.kind == ToolKind::Edit =>
                 {
-                    let repo = st
-                        .cwd_repo
-                        .get(&ev.cwd)
-                        .cloned()
-                        .or_else(|| st.session_repo.get(&editor).cloned().flatten());
-                    Some((editor, tool.clone(), repo, st.ignore.clone()))
+                    st.warn_context(&ev).map(|c| (c, tool.clone()))
                 }
                 _ => None,
             }
         };
         let reply = match found {
-            Some((editor, tool, repo, ignore)) => {
-                self.pre_edit_reply(conn, req, &ev, editor, tool, repo, ignore, now_ms)
-            }
+            Some(((editor, repo, ignore), tool)) => self.warn_reply(
+                conn,
+                req,
+                &ev,
+                editor,
+                tool,
+                repo,
+                ignore,
+                EditPoint::Before,
+                now_ms,
+            ),
             None => HookReply::empty(),
         };
         (reply, ev)
     }
 
+    /// 수정이 끝난 요청(`Capability::PostEditWarning`): 방금 끝난 성공한 수정으로 수정 직전 경로와 같은
+    /// 규칙(수정한 세션에게만, 2단계 이상 또는 같은 worktree, 10분 중복 억제)으로 경고를 정한다.
+    /// 캐시된 Touch와 tree-sitter 캐시만 보고 git, tree-sitter, `ps`를 부르지 않는다. Tracker 반영은 하지 않는다.
+    fn post_edit(
+        &self,
+        conn: &dyn Connector,
+        req: &HookRequest,
+        ev: &CommonEvent,
+        now_ms: u64,
+    ) -> HookReply {
+        let EventKind::ToolEnd {
+            tool: Some(tool),
+            ok: true,
+        } = &ev.kind
+        else {
+            return HookReply::empty();
+        };
+        if tool.kind != ToolKind::Edit {
+            return HookReply::empty();
+        }
+        let Some((editor, repo, ignore)) = lock(&self.state).warn_context(ev) else {
+            return HookReply::empty();
+        };
+        self.warn_reply(
+            conn,
+            req,
+            ev,
+            editor,
+            tool.clone(),
+            repo,
+            ignore,
+            EditPoint::After,
+            now_ms,
+        )
+    }
+
+    /// 경고 판단(캐시만): 수정 대상의 Touch를 만들고 다른 세션의 캐시된 Touch와 비교한다.
     #[allow(clippy::too_many_arguments)]
-    fn pre_edit_reply(
+    fn warn_reply(
         &self,
         conn: &dyn Connector,
         req: &HookRequest,
@@ -1202,6 +1272,7 @@ impl Engine {
         tool: ToolInfo,
         repo: Option<RepoInfo>,
         ignore: IgnoreRules,
+        point: EditPoint,
         now_ms: u64,
     ) -> HookReply {
         // 레포 정보가 아직 없으면 git 없이 파일만 읽어 구한다.
@@ -1224,16 +1295,28 @@ impl Engine {
             }
             let path = r.root.join(&rel);
             let content = std::fs::read_to_string(&path).ok();
-            let lines = match (&content, tool.edit.as_ref()) {
-                (Some(c), Some(e)) if !e.whole_file => {
-                    e.old_text.as_deref().and_then(|o| locate_lines(c, o))
+            let edit = tool.edit.as_ref().filter(|e| !e.whole_file);
+            // 수정 직전에는 지금 파일에서 바꿀 글(old), 수정 뒤에는 바뀐 글(new)의 줄.
+            let lines = match (&content, edit) {
+                (Some(c), Some(e)) => match point {
+                    EditPoint::Before => e.old_text.as_deref(),
+                    EditPoint::After => e.new_text.as_deref(),
                 }
+                .and_then(|t| locate_lines(c, t)),
                 _ => None,
             };
             // 캐시가 없거나 파일이 캐시와 다르면 함수 None(1단계)으로 본다.
-            let function = match (&content, lines) {
-                (Some(c), Some(l)) => lock(&self.functions).function_at(&path, c, l),
-                _ => None,
+            let function = {
+                let cache = lock(&self.functions);
+                let now = match (&content, lines) {
+                    (Some(c), Some(l)) => cache.function_at(&path, c, l),
+                    _ => None,
+                };
+                // 수정 뒤에는 캐시가 보통 수정 전 내용이다: 그 내용에서 바꾼 글(old)의 함수를 쓴다.
+                now.or_else(|| match (point, edit.and_then(|e| e.old_text.as_deref())) {
+                    (EditPoint::After, Some(old)) => cache.function_of_text(&path, old),
+                    _ => None,
+                })
             };
             targets.push(Touch {
                 key: editor.clone(),
