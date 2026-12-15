@@ -2,7 +2,7 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 
 use pet_core::event::{AgentId, CommonEvent, EventKind, SessionKey, ToolInfo, ToolKind};
-use pet_core::session::{PetState, SessionInfo, Tracker, TrackerConfig};
+use pet_core::session::{ENDED_COLOR_MEMORY, PetState, SessionInfo, Tracker, TrackerConfig};
 
 fn key(agent: AgentId, id: &str) -> SessionKey {
     SessionKey {
@@ -214,12 +214,18 @@ fn interrupt_ends_turn_without_done() {
         c("A", 1, EventKind::Interrupt),
     ]);
     assert_eq!(state(&t), PetState::Idle);
-    // 열린 도구가 닫혔으므로 open_tool_ms(30분)가 아니라 idle_ms(120초)가 적용된다.
     t.tick(1, &alive);
     assert_eq!(state(&t), PetState::Idle);
-    t.apply(&c("A", 2, EventKind::PromptSubmit));
+    // 열린 도구를 건드리지 않는 SubagentStart로 조용한 시간을 다시 잰다. Interrupt가 도구를
+    // 닫았다면 idle_ms(120초) 뒤 서브에이전트 수가 지워지고, 열려 있었다면 open_tool_ms(30분)가
+    // 적용되어 1로 남는다.
+    t.apply(&c("A", 2, sub_start(Some("a1"))));
+    t.tick(120_001, &alive);
+    assert_eq!(only(&t).subagents, 1);
     t.tick(120_002, &alive);
-    assert_eq!(state(&t), PetState::Idle);
+    let s = only(&t);
+    assert_eq!(s.subagents, 0);
+    assert_eq!(s.state, PetState::Idle);
 }
 
 #[test]
@@ -588,4 +594,109 @@ fn session_info_serializes() {
     let json = serde_json::to_string(&t.sessions()).unwrap();
     let back: Vec<SessionInfo> = serde_json::from_str(&json).unwrap();
     assert_eq!(back, t.sessions());
+}
+
+#[test]
+fn apply_returns_key_for_normal_event() {
+    let mut t = tracker();
+    let a = key(AgentId::Claude, "A");
+    assert_eq!(
+        t.apply(&c("A", 0, session_start("startup"))),
+        Some(a.clone())
+    );
+    assert_eq!(
+        t.apply(&c("A", 1, EventKind::PromptSubmit)),
+        Some(a.clone())
+    );
+    // 펫을 지우는 SessionEnd도 받은 세션의 키를 돌려준다.
+    assert_eq!(
+        t.apply(&c("A", 2, EventKind::SessionEnd { reason: None })),
+        Some(a)
+    );
+    assert!(t.sessions().is_empty());
+}
+
+#[test]
+fn apply_returns_parent_for_attached_call() {
+    let mut t = run(&[
+        copilot("P", 0, session_start("new")),
+        copilot("P", 1, sub_start(None)),
+    ]);
+    let p = key(AgentId::Copilot, "P");
+    // 처음 붙일 때와 별칭으로 다시 찾을 때 모두 부모 키.
+    assert_eq!(t.apply(&call(2, exec("cargo test"))), Some(p.clone()));
+    // 같은 시각에 아무것도 바꾸지 않는 이벤트도 보낸 곳을 알려 준다.
+    assert_eq!(t.apply(&call(2, end(true))), Some(p));
+}
+
+#[test]
+fn apply_returns_old_key_after_clear_rekey() {
+    let with_ppid = |id: &str, at: u64, kind: EventKind| {
+        let mut e = c(id, at, kind);
+        e.ppid = Some(7);
+        e
+    };
+    let mut t = run(&[
+        with_ppid("A", 0, session_start("startup")),
+        with_ppid(
+            "A",
+            0,
+            EventKind::SessionEnd {
+                reason: Some("clear".to_string()),
+            },
+        ),
+    ]);
+    let a = key(AgentId::Claude, "A");
+    assert_eq!(
+        t.apply(&with_ppid("B", 50, session_start("clear"))),
+        Some(a.clone())
+    );
+    assert_eq!(
+        t.apply(&with_ppid("B", 60, EventKind::PromptSubmit)),
+        Some(a)
+    );
+}
+
+#[test]
+fn apply_returns_none_when_dropped() {
+    let mut t = run(&[copilot("P", 0, session_start("new"))]);
+    // 붙일 부모가 없는 call_….
+    assert_eq!(t.apply(&call(1, exec("cargo test"))), None);
+    // 모르는 키의 SessionEnd.
+    assert_eq!(
+        t.apply(&c("X", 2, EventKind::SessionEnd { reason: None })),
+        None
+    );
+    assert_eq!(t.sessions().len(), 1);
+}
+
+/// A, B, C(0, 1, 2) 뒤에 X(3)를 띄우고 끝낸 뒤 C를 끝낸다. 그 뒤 키 `newer`개를 띄웠다
+/// 끝내고 X를 다시 띄워 X의 색을 돌려준다. 기억하면 3, 잊으면 가장 작은 빈 번호 2.
+fn color_after_endings(newer: usize) -> u8 {
+    let mut t = run(&[
+        c("A", 0, session_start("startup")),
+        c("B", 0, session_start("startup")),
+        c("C", 0, session_start("startup")),
+        c("X", 0, session_start("startup")),
+        c("X", 1, EventKind::SessionEnd { reason: None }),
+        c("C", 2, EventKind::SessionEnd { reason: None }),
+    ]);
+    // C가 끝난 것도 X 뒤에 끝난 키로 센다.
+    for i in 0..newer - 1 {
+        let id = format!("K{i}");
+        t.apply(&c(&id, 3, session_start("startup")));
+        t.apply(&c(&id, 4, EventKind::SessionEnd { reason: None }));
+    }
+    t.apply(&c("X", 5, session_start("startup")));
+    t.sessions()
+        .into_iter()
+        .find(|s| s.key.id == "X")
+        .unwrap()
+        .color
+}
+
+#[test]
+fn color_memory_bounded() {
+    assert_eq!(color_after_endings(ENDED_COLOR_MEMORY - 1), 3);
+    assert_eq!(color_after_endings(ENDED_COLOR_MEMORY), 2);
 }

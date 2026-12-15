@@ -3,7 +3,7 @@
 //! 기본 활동 상태(Idle/Thinking/Typing/Building)와 겹치는 표시(서브에이전트 수, 승인 대기,
 //! 일시 상태, 충돌 단계)를 따로 저장하고, 읽을 때 우선순위로 고른다.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
@@ -13,6 +13,14 @@ use crate::event::{AgentId, CommonEvent, EventKind, SessionKey, ToolKind};
 
 /// 색 팔레트 크기(0 초록 … 7 빨강).
 const PALETTE: u8 = 8;
+
+/// 끝난 세션의 색을 기억하는 개수.
+///
+/// "같은 키는 앱이 도는 동안 같은 색"은 다시 돌아올 만한 최근 세션에만 지킨다. 며칠씩 도는
+/// 앱에서 끝난 키의 색을 모두 기억하면 맵이 끝없이 커지므로, 끝난 순서로 최근 이만큼만
+/// 남기고 그보다 오래 전에 끝난 키는 잊는다. 잊은 키가 다시 오면 새 펫처럼 가장 작은 빈
+/// 번호를 받는다. 살아 있는 세션의 색은 개수와 상관없이 늘 기억한다.
+pub const ENDED_COLOR_MEMORY: usize = 64;
 
 /// 화면에 보이는 펫 상태.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -195,6 +203,8 @@ pub struct Tracker {
     aliases: HashMap<SessionKey, (SessionKey, AliasKind)>,
     /// 끝난 세션까지 기억하는 색 번호.
     colors: HashMap<SessionKey, u8>,
+    /// 끝난 세션 키, 오래된 순. 길이는 `ENDED_COLOR_MEMORY` 이하.
+    ended: VecDeque<SessionKey>,
     seq: u64,
 }
 
@@ -205,15 +215,16 @@ impl Tracker {
             sessions: BTreeMap::new(),
             aliases: HashMap::new(),
             colors: HashMap::new(),
+            ended: VecDeque::new(),
             seq: 0,
         }
     }
 
-    pub fn apply(&mut self, ev: &CommonEvent) {
+    /// 이벤트를 넣고, 넣은 세션의 키(별칭·`/clear` 이어 붙이기를 거친 뒤 화면에 보이는 키)를
+    /// 돌려준다. 이 이벤트로 세션이 지워져도 그 키를 돌려준다. 버린 이벤트면 None.
+    pub fn apply(&mut self, ev: &CommonEvent) -> Option<SessionKey> {
         self.expire_clears(ev.at_ms);
-        let Some(target) = self.route(ev) else {
-            return;
-        };
+        let target = self.route(ev)?;
         self.seq += 1;
         let seq = self.seq;
         let transient_ms = self.config.transient_ms;
@@ -339,6 +350,7 @@ impl Tracker {
         } else if anon_drained {
             self.drop_aliases(&target, Some(AliasKind::Attach));
         }
+        Some(target)
     }
 
     pub fn tick(&mut self, now_ms: u64, alive: &dyn Fn(u32) -> bool) {
@@ -482,6 +494,8 @@ impl Tracker {
                 }),
         };
         self.colors.insert(ev.key.clone(), color);
+        // 다시 살아난 키는 끝난 목록에서 뺀다(살아 있는 동안 잊지 않는다).
+        self.ended.retain(|k| k != &ev.key);
         self.sessions.insert(
             ev.key.clone(),
             Session {
@@ -525,7 +539,15 @@ impl Tracker {
     }
 
     fn remove(&mut self, key: &SessionKey) {
-        self.sessions.remove(key);
+        if self.sessions.remove(key).is_some() {
+            self.ended.retain(|k| k != key);
+            self.ended.push_back(key.clone());
+            while self.ended.len() > ENDED_COLOR_MEMORY {
+                if let Some(old) = self.ended.pop_front() {
+                    self.colors.remove(&old);
+                }
+            }
+        }
         self.drop_aliases(key, None);
     }
 
