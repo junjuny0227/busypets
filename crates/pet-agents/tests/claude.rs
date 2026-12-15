@@ -320,6 +320,20 @@ fn install_is_idempotent() {
 }
 
 #[test]
+fn reinstall_keeps_first_backup() {
+    let home = tempfile::tempdir().unwrap();
+    let original = write_settings(home.path(), &foreign_settings());
+    let c = ClaudeConnector;
+    c.install(home.path(), Path::new("/Old/busypets")).unwrap();
+    // 앱을 옮겨 다시 설치하면 파일은 바뀌지만, 백업은 우리 항목이 없던 처음 원본으로 남는다
+    c.install(home.path(), Path::new("/New/busypets")).unwrap();
+    let backup = home.path().join(".claude/settings.json.busypets.bak");
+    assert_eq!(fs::read_to_string(&backup).unwrap(), original);
+    c.uninstall(home.path()).unwrap();
+    assert_eq!(fs::read_to_string(&backup).unwrap(), original);
+}
+
+#[test]
 fn uninstall_removes_only_ours() {
     let home = tempfile::tempdir().unwrap();
     write_settings(home.path(), &foreign_settings());

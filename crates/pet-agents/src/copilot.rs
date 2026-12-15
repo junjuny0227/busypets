@@ -14,6 +14,7 @@ use serde_json::{Map, Value, json};
 use crate::config_merge;
 use crate::connector::{AgentError, Capability, Connector, on_path};
 use crate::hook_cmd;
+use crate::payload::{abs, owned, str_field};
 
 /// 설치하는 이벤트 8개(camelCase 이름 → camelCase payload).
 pub const COPILOT_EVENTS: [&str; 8] = [
@@ -70,24 +71,6 @@ fn has_marker(doc: &Value) -> bool {
                 .filter_map(Value::as_array)
                 .any(|hs| hs.iter().any(config_merge::is_ours))
         })
-}
-
-fn str_field<'a>(v: &'a Value, key: &str) -> Option<&'a str> {
-    v.get(key)?.as_str()
-}
-
-fn owned(v: &Value, key: &str) -> Option<String> {
-    str_field(v, key).map(str::to_owned)
-}
-
-/// 절대 경로로. 상대 경로면 cwd와 합친다.
-fn abs(cwd: &Path, p: &str) -> PathBuf {
-    let p = Path::new(p);
-    if p.is_absolute() {
-        p.to_path_buf()
-    } else {
-        cwd.join(p)
-    }
 }
 
 /// `toolArgs`는 JSON 문자열이라 한 번 더 푼다. 객체로 온 경우(`postToolUseFailure`)도 받는다.
@@ -221,11 +204,15 @@ impl Connector for CopilotConnector {
     }
 
     /// 표식이 든 우리 파일만 지운다. 같은 이름이라도 표식이 없으면 남긴다.
+    /// 파일이 있는데 읽거나 풀 수 없으면 항목이 남았을 수 있으므로 성공으로 보고하지 않고 오류를 돌려준다.
     fn uninstall(&self, home: &Path) -> Result<(), AgentError> {
-        if !self.has_entries(home) {
+        let path = Self::hooks_path(home);
+        let Some((_, doc)) = config_merge::read_config(&path)? else {
+            return Ok(());
+        };
+        if !has_marker(&doc) {
             return Ok(());
         }
-        let path = Self::hooks_path(home);
         match fs::remove_file(&path) {
             Ok(()) => Ok(()),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),

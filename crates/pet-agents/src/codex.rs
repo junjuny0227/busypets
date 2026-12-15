@@ -13,6 +13,7 @@ use serde_json::{Value, json};
 use crate::config_merge::{self, HookGroup};
 use crate::connector::{AgentError, Capability, Connector, on_path};
 use crate::hook_cmd;
+use crate::payload::{self, abs, owned, str_field};
 
 /// 설치하는 이벤트 10개와 matcher 유무(UserPromptSubmit, Stop, Interrupt는 matcher 없음).
 /// hook마다 사용자 신뢰가 필요하므로 v1 상태에 쓰지 않는 PreCompact·PostCompact는 넣지 않는다.
@@ -49,32 +50,10 @@ impl CodexConnector {
 
     fn groups(exe: &Path) -> Vec<HookGroup> {
         let command = hook_cmd(exe, AgentId::Codex, None);
-        CODEX_EVENTS
-            .iter()
-            .map(|&(event, has_matcher)| HookGroup {
-                event: event.to_owned(),
-                matcher: has_matcher.then(|| "*".to_owned()),
-                handler: json!({ "type": "command", "command": command }),
-            })
-            .collect()
-    }
-}
-
-fn str_field<'a>(v: &'a Value, key: &str) -> Option<&'a str> {
-    v.get(key)?.as_str()
-}
-
-fn owned(v: &Value, key: &str) -> Option<String> {
-    str_field(v, key).map(str::to_owned)
-}
-
-/// 절대 경로로. 상대 경로면 cwd와 합친다.
-fn abs(cwd: &Path, p: &str) -> PathBuf {
-    let p = Path::new(p);
-    if p.is_absolute() {
-        p.to_path_buf()
-    } else {
-        cwd.join(p)
+        payload::groups_for(
+            &CODEX_EVENTS,
+            &json!({ "type": "command", "command": command }),
+        )
     }
 }
 
@@ -364,16 +343,7 @@ impl Connector for CodexConnector {
     /// Claude와 같은 형식. 모델은 머리글 없는 developer 메시지로 받으므로 문구가
     /// `⚠ busypets:`로 시작해야 한다(질문 2 c5·c-i3, Task 5 문구가 그렇다).
     fn warning_stdout(&self, text: &str, _req: &HookRequest) -> String {
-        if text.is_empty() {
-            return String::new();
-        }
-        json!({
-            "hookSpecificOutput": {
-                "hookEventName": "PreToolUse",
-                "additionalContext": text,
-            }
-        })
-        .to_string()
+        payload::pre_tool_use_context(text)
     }
 
     fn post_install_note(&self) -> Option<&'static str> {

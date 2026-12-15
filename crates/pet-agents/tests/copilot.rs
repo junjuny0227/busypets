@@ -374,6 +374,38 @@ fn uninstall_removes_only_ours() {
 }
 
 #[test]
+fn uninstall_errors_on_unreadable_file() {
+    let home = tempfile::tempdir().unwrap();
+    let c = CopilotConnector;
+    // 표식이 들었지만 JSON이 깨진 파일: 지웠다고 보고하지 않고 오류를 돌려주며 파일은 남긴다
+    let broken = format!("{{\"version\":1,\"hooks\":{{\"agentStop\":[\"{HOOK_MARKER}\"");
+    fs::create_dir_all(hooks_dir(home.path())).unwrap();
+    fs::write(our_file(home.path()), &broken).unwrap();
+    assert!(c.uninstall(home.path()).is_err());
+    assert_eq!(fs::read_to_string(our_file(home.path())).unwrap(), broken);
+
+    // 경로가 디렉터리라 읽을 수 없는 경우도 오류다
+    fs::remove_file(our_file(home.path())).unwrap();
+    fs::create_dir(our_file(home.path())).unwrap();
+    assert!(c.uninstall(home.path()).is_err());
+    assert!(our_file(home.path()).is_dir());
+}
+
+#[test]
+fn reinstall_keeps_first_backup() {
+    let home = tempfile::tempdir().unwrap();
+    let c = CopilotConnector;
+    let original =
+        "{\"version\":1,\"hooks\":{\"agentStop\":[{\"type\":\"command\",\"bash\":\"say hi\"}]}}";
+    fs::create_dir_all(hooks_dir(home.path())).unwrap();
+    fs::write(our_file(home.path()), original).unwrap();
+    c.install(home.path(), Path::new("/Old/busypets")).unwrap();
+    c.install(home.path(), Path::new("/New/busypets")).unwrap();
+    let backup = hooks_dir(home.path()).join("busypets.json.busypets.bak");
+    assert_eq!(fs::read_to_string(backup).unwrap(), original);
+}
+
+#[test]
 fn has_entries_ignores_path() {
     let home = tempfile::tempdir().unwrap();
     let c = CopilotConnector;

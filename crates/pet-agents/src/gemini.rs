@@ -15,6 +15,7 @@ use serde_json::{Value, json};
 use crate::config_merge::{self, HookGroup};
 use crate::connector::{AgentError, Capability, Connector, on_path};
 use crate::hook_cmd;
+use crate::payload::{self, abs, owned, str_field};
 
 /// 설치하는 이벤트 8개와 matcher 유무(도구 이벤트만 matcher, 생애주기 이벤트의 matcher는 정확히
 /// 일치하는 문자열이라 넣지 않는다). 모델 요청마다 오는 BeforeModel·AfterModel·BeforeToolSelection은 넣지 않는다.
@@ -46,32 +47,10 @@ impl GeminiConnector {
     /// Gemini는 hook 지문을 `name` + `command`로 만든다.
     fn groups(exe: &Path) -> Vec<HookGroup> {
         let command = hook_cmd(exe, AgentId::Gemini, None);
-        GEMINI_EVENTS
-            .iter()
-            .map(|&(event, has_matcher)| HookGroup {
-                event: event.to_owned(),
-                matcher: has_matcher.then(|| "*".to_owned()),
-                handler: json!({ "name": "busypets", "type": "command", "command": command }),
-            })
-            .collect()
-    }
-}
-
-fn str_field<'a>(v: &'a Value, key: &str) -> Option<&'a str> {
-    v.get(key)?.as_str()
-}
-
-fn owned(v: &Value, key: &str) -> Option<String> {
-    str_field(v, key).map(str::to_owned)
-}
-
-/// 절대 경로로. 상대 경로면 cwd와 합친다.
-fn abs(cwd: &Path, p: &str) -> PathBuf {
-    let p = Path::new(p);
-    if p.is_absolute() {
-        p.to_path_buf()
-    } else {
-        cwd.join(p)
+        payload::groups_for(
+            &GEMINI_EVENTS,
+            &json!({ "name": "busypets", "type": "command", "command": command }),
+        )
     }
 }
 

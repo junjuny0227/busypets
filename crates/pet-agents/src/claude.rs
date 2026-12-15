@@ -11,6 +11,7 @@ use serde_json::{Value, json};
 use crate::config_merge::{self, HookGroup};
 use crate::connector::{AgentError, Capability, Connector, on_path};
 use crate::hook_cmd;
+use crate::payload::{self, abs, owned, str_field};
 
 /// 설치하는 이벤트 13개와 matcher 유무(UserPromptSubmit, Stop, Interrupt는 matcher 없음).
 pub const CLAUDE_EVENTS: [(&str, bool); 13] = [
@@ -41,32 +42,10 @@ impl ClaudeConnector {
 
     fn groups(exe: &Path) -> Vec<HookGroup> {
         let command = hook_cmd(exe, AgentId::Claude, None);
-        CLAUDE_EVENTS
-            .iter()
-            .map(|&(event, has_matcher)| HookGroup {
-                event: event.to_owned(),
-                matcher: has_matcher.then(|| "*".to_owned()),
-                handler: json!({ "type": "command", "command": command }),
-            })
-            .collect()
-    }
-}
-
-fn str_field<'a>(v: &'a Value, key: &str) -> Option<&'a str> {
-    v.get(key)?.as_str()
-}
-
-fn owned(v: &Value, key: &str) -> Option<String> {
-    str_field(v, key).map(str::to_owned)
-}
-
-/// 절대 경로로. 상대 경로면 cwd와 합친다.
-fn abs(cwd: &Path, p: &str) -> PathBuf {
-    let p = Path::new(p);
-    if p.is_absolute() {
-        p.to_path_buf()
-    } else {
-        cwd.join(p)
+        payload::groups_for(
+            &CLAUDE_EVENTS,
+            &json!({ "type": "command", "command": command }),
+        )
     }
 }
 
@@ -252,16 +231,7 @@ impl Connector for ClaudeConnector {
 
     /// 수정을 막지 않고 컨텍스트만 넣는다(질문 2).
     fn warning_stdout(&self, text: &str, _req: &HookRequest) -> String {
-        if text.is_empty() {
-            return String::new();
-        }
-        json!({
-            "hookSpecificOutput": {
-                "hookEventName": "PreToolUse",
-                "additionalContext": text,
-            }
-        })
-        .to_string()
+        payload::pre_tool_use_context(text)
     }
 
     fn post_install_note(&self) -> Option<&'static str> {

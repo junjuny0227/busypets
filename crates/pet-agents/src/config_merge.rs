@@ -7,6 +7,7 @@
 
 use std::collections::HashMap;
 use std::fs;
+use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use serde_json::{Map, Value};
@@ -217,7 +218,8 @@ pub fn backup_path(path: &Path) -> PathBuf {
     PathBuf::from(s)
 }
 
-/// `after`가 `before`와 다를 때만 쓴다. 쓰기 전에 원본(있으면)을 `<파일>.busypets.bak`으로 백업한다.
+/// `after`가 `before`와 다를 때만 쓴다. 쓰기 전에 원본(있으면)을 `<파일>.busypets.bak`으로 백업한다
+/// (백업이 이미 있으면 그대로 둔다).
 /// 썼으면 true.
 pub fn write_if_changed(
     path: &Path,
@@ -232,8 +234,22 @@ pub fn write_if_changed(
         fs::create_dir_all(parent).map_err(|e| AgentError::io(parent, e))?;
     }
     if let Some(bytes) = original {
+        // 백업은 처음 한 번만 만든다. 이미 있으면 그것이 busypets가 처음 고치기 전의 사용자 원본이므로
+        // 덮어쓰지 않는다(다시 설치하면 원본에 이미 우리 항목이 들어 있어 사용자 원본을 잃는다).
         let bak = backup_path(path);
-        fs::write(&bak, bytes).map_err(|e| AgentError::io(&bak, e))?;
+        match fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&bak)
+        {
+            // 쓰다 실패하면 반쪽 백업이 다음 설치를 막지 않게 지운다.
+            Ok(mut f) => f.write_all(bytes).map_err(|e| {
+                let _ = fs::remove_file(&bak);
+                AgentError::io(&bak, e)
+            })?,
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(e) => return Err(AgentError::io(&bak, e)),
+        }
     }
     let mut text = serde_json::to_string_pretty(after)
         .map_err(|e| AgentError::invalid(path, e.to_string()))?;

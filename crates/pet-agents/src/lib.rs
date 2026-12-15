@@ -6,6 +6,7 @@ pub mod config_merge;
 pub mod connector;
 pub mod copilot;
 pub mod gemini;
+mod payload;
 
 use std::path::Path;
 
