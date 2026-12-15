@@ -1,0 +1,831 @@
+{
+ "frames": [
+  {
+   "filename": "think-bubble 0",
+   "frame": {
+    "x": 0,
+    "y": 0,
+    "w": 56,
+    "h": 48
+   },
+   "rotated": false,
+   "trimmed": false,
+   "spriteSourceSize": {
+    "x": 0,
+    "y": 0,
+    "w": 56,
+    "h": 48
+   },
+   "sourceSize": {
+    "w": 56,
+    "h": 48
+   },
+   "duration": 83
+  },
+  {
+   "filename": "think-bubble 1",
+   "frame": {
+    "x": 56,
+    "y": 0,
+    "w": 56,
+    "h": 48
+   },
+   "rotated": false,
+   "trimmed": false,
+   "spriteSourceSize": {
+    "x": 0,
+    "y": 0,
+    "w": 56,
+    "h": 48
+   },
+   "sourceSize": {
+    "w": 56,
+    "h": 48
+   },
+   "duration": 83
+  },
+  {
+   "filename": "think-bubble 2",
+   "frame": {
+    "x": 112,
+    "y": 0,
+    "w": 56,
+    "h": 48
+   },
+   "rotated": false,
+   "trimmed": false,
+   "spriteSourceSize": {
+    "x": 0,
+    "y": 0,
+    "w": 56,
+    "h": 48
+   },
+   "sourceSize": {
+    "w": 56,
+    "h": 48
+   },
+   "duration": 83
+  },
+  {
+   "filename": "think-bubble 3",
+   "frame": {
+    "x": 168,
+    "y": 0,
+    "w": 56,
+    "h": 48
+   },
+   "rotated": false,
+   "trimmed": false,
+   "spriteSourceSize": {
+    "x": 0,
+    "y": 0,
+    "w": 56,
+    "h": 48
+   },
+   "sourceSize": {
+    "w": 56,
+    "h": 48
+   },
+   "duration": 83
+  },
+  {
+   "filename": "think-bubble 4",
+   "frame": {
+    "x": 224,
+    "y": 0,
+    "w": 56,
+    "h": 48
+   },
+   "rotated": false,
+   "trimmed": false,
+   "spriteSourceSize": {
+    "x": 0,
+    "y": 0,
+    "w": 56,
+    "h": 48
+   },
+   "sourceSize": {
+    "w": 56,
+    "h": 48
+   },
+   "duration": 83
+  },
+  {
+   "filename": "think-bubble 5",
+   "frame": {
+    "x": 280,
+    "y": 0,
+    "w": 56,
+    "h": 48
+   },
+   "rotated": false,
+   "trimmed": false,
+   "spriteSourceSize": {
+    "x": 0,
+    "y": 0,
+    "w": 56,
+    "h": 48
+   },
+   "sourceSize": {
+    "w": 56,
+    "h": 48
+   },
+   "duration": 83
+  },
+  {
+   "filename": "think-bubble 6",
+   "frame": {
+    "x": 0,
+    "y": 48,
+    "w": 56,
+    "h": 48
+   },
+   "rotated": false,
+   "trimmed": false,
+   "spriteSourceSize": {
+    "x": 0,
+    "y": 0,
+    "w": 56,
+    "h": 48
+   },
+   "sourceSize": {
+    "w": 56,
+    "h": 48
+   },
+   "duration": 83
+  },
+  {
+   "filename": "think-bubble 7",
+   "frame": {
+    "x": 56,
+    "y": 48,
+    "w": 56,
+    "h": 48
+   },
+   "rotated": false,
+   "trimmed": false,
+   "spriteSourceSize": {
+    "x": 0,
+    "y": 0,
+    "w": 56,
+    "h": 48
+   },
+   "sourceSize": {
+    "w": 56,
+    "h": 48
+   },
+   "duration": 83
+  },
+  {
+   "filename": "think-bubble 8",
+   "frame": {
+    "x": 112,
+    "y": 48,
+    "w": 56,
+    "h": 48
+   },
+   "rotated": false,
+   "trimmed": false,
+   "spriteSourceSize": {
+    "x": 0,
+    "y": 0,
+    "w": 56,
+    "h": 48
+   },
+   "sourceSize": {
+    "w": 56,
+    "h": 48
+   },
+   "duration": 83
+  },
+  {
+   "filename": "think-bubble 9",
+   "frame": {
+    "x": 168,
+    "y": 48,
+    "w": 56,
+    "h": 48
+   },
+   "rotated": false,
+   "trimmed": false,
+   "spriteSourceSize": {
+    "x": 0,
+    "y": 0,
+    "w": 56,
+    "h": 48
+   },
+   "sourceSize": {
+    "w": 56,
+    "h": 48
+   },
+   "duration": 83
+  },
+  {
+   "filename": "think-bubble 10",
+   "frame": {
+    "x": 224,
+    "y": 48,
+    "w": 56,
+    "h": 48
+   },
+   "rotated": false,
+   "trimmed": false,
+   "spriteSourceSize": {
+    "x": 0,
+    "y": 0,
+    "w": 56,
+    "h": 48
+   },
+   "sourceSize": {
+    "w": 56,
+    "h": 48
+   },
+   "duration": 83
+  },
+  {
+   "filename": "think-bubble 11",
+   "frame": {
+    "x": 280,
+    "y": 48,
+    "w": 56,
+    "h": 48
+   },
+   "rotated": false,
+   "trimmed": false,
+   "spriteSourceSize": {
+    "x": 0,
+    "y": 0,
+    "w": 56,
+    "h": 48
+   },
+   "sourceSize": {
+    "w": 56,
+    "h": 48
+   },
+   "duration": 83
+  },
+  {
+   "filename": "think-bubble 12",
+   "frame": {
+    "x": 0,
+    "y": 96,
+    "w": 56,
+    "h": 48
+   },
+   "rotated": false,
+   "trimmed": false,
+   "spriteSourceSize": {
+    "x": 0,
+    "y": 0,
+    "w": 56,
+    "h": 48
+   },
+   "sourceSize": {
+    "w": 56,
+    "h": 48
+   },
+   "duration": 83
+  },
+  {
+   "filename": "think-bubble 13",
+   "frame": {
+    "x": 56,
+    "y": 96,
+    "w": 56,
+    "h": 48
+   },
+   "rotated": false,
+   "trimmed": false,
+   "spriteSourceSize": {
+    "x": 0,
+    "y": 0,
+    "w": 56,
+    "h": 48
+   },
+   "sourceSize": {
+    "w": 56,
+    "h": 48
+   },
+   "duration": 83
+  },
+  {
+   "filename": "think-bubble 14",
+   "frame": {
+    "x": 112,
+    "y": 96,
+    "w": 56,
+    "h": 48
+   },
+   "rotated": false,
+   "trimmed": false,
+   "spriteSourceSize": {
+    "x": 0,
+    "y": 0,
+    "w": 56,
+    "h": 48
+   },
+   "sourceSize": {
+    "w": 56,
+    "h": 48
+   },
+   "duration": 83
+  },
+  {
+   "filename": "think-bubble 15",
+   "frame": {
+    "x": 168,
+    "y": 96,
+    "w": 56,
+    "h": 48
+   },
+   "rotated": false,
+   "trimmed": false,
+   "spriteSourceSize": {
+    "x": 0,
+    "y": 0,
+    "w": 56,
+    "h": 48
+   },
+   "sourceSize": {
+    "w": 56,
+    "h": 48
+   },
+   "duration": 83
+  },
+  {
+   "filename": "think-bubble 16",
+   "frame": {
+    "x": 224,
+    "y": 96,
+    "w": 56,
+    "h": 48
+   },
+   "rotated": false,
+   "trimmed": false,
+   "spriteSourceSize": {
+    "x": 0,
+    "y": 0,
+    "w": 56,
+    "h": 48
+   },
+   "sourceSize": {
+    "w": 56,
+    "h": 48
+   },
+   "duration": 83
+  },
+  {
+   "filename": "think-bubble 17",
+   "frame": {
+    "x": 280,
+    "y": 96,
+    "w": 56,
+    "h": 48
+   },
+   "rotated": false,
+   "trimmed": false,
+   "spriteSourceSize": {
+    "x": 0,
+    "y": 0,
+    "w": 56,
+    "h": 48
+   },
+   "sourceSize": {
+    "w": 56,
+    "h": 48
+   },
+   "duration": 83
+  },
+  {
+   "filename": "think-bubble 18",
+   "frame": {
+    "x": 0,
+    "y": 144,
+    "w": 56,
+    "h": 48
+   },
+   "rotated": false,
+   "trimmed": false,
+   "spriteSourceSize": {
+    "x": 0,
+    "y": 0,
+    "w": 56,
+    "h": 48
+   },
+   "sourceSize": {
+    "w": 56,
+    "h": 48
+   },
+   "duration": 83
+  },
+  {
+   "filename": "think-bubble 19",
+   "frame": {
+    "x": 56,
+    "y": 144,
+    "w": 56,
+    "h": 48
+   },
+   "rotated": false,
+   "trimmed": false,
+   "spriteSourceSize": {
+    "x": 0,
+    "y": 0,
+    "w": 56,
+    "h": 48
+   },
+   "sourceSize": {
+    "w": 56,
+    "h": 48
+   },
+   "duration": 83
+  },
+  {
+   "filename": "think-bubble 20",
+   "frame": {
+    "x": 112,
+    "y": 144,
+    "w": 56,
+    "h": 48
+   },
+   "rotated": false,
+   "trimmed": false,
+   "spriteSourceSize": {
+    "x": 0,
+    "y": 0,
+    "w": 56,
+    "h": 48
+   },
+   "sourceSize": {
+    "w": 56,
+    "h": 48
+   },
+   "duration": 83
+  },
+  {
+   "filename": "think-bubble 21",
+   "frame": {
+    "x": 168,
+    "y": 144,
+    "w": 56,
+    "h": 48
+   },
+   "rotated": false,
+   "trimmed": false,
+   "spriteSourceSize": {
+    "x": 0,
+    "y": 0,
+    "w": 56,
+    "h": 48
+   },
+   "sourceSize": {
+    "w": 56,
+    "h": 48
+   },
+   "duration": 83
+  },
+  {
+   "filename": "think-bubble 22",
+   "frame": {
+    "x": 224,
+    "y": 144,
+    "w": 56,
+    "h": 48
+   },
+   "rotated": false,
+   "trimmed": false,
+   "spriteSourceSize": {
+    "x": 0,
+    "y": 0,
+    "w": 56,
+    "h": 48
+   },
+   "sourceSize": {
+    "w": 56,
+    "h": 48
+   },
+   "duration": 83
+  },
+  {
+   "filename": "think-bubble 23",
+   "frame": {
+    "x": 280,
+    "y": 144,
+    "w": 56,
+    "h": 48
+   },
+   "rotated": false,
+   "trimmed": false,
+   "spriteSourceSize": {
+    "x": 0,
+    "y": 0,
+    "w": 56,
+    "h": 48
+   },
+   "sourceSize": {
+    "w": 56,
+    "h": 48
+   },
+   "duration": 83
+  },
+  {
+   "filename": "think-bubble 24",
+   "frame": {
+    "x": 0,
+    "y": 192,
+    "w": 56,
+    "h": 48
+   },
+   "rotated": false,
+   "trimmed": false,
+   "spriteSourceSize": {
+    "x": 0,
+    "y": 0,
+    "w": 56,
+    "h": 48
+   },
+   "sourceSize": {
+    "w": 56,
+    "h": 48
+   },
+   "duration": 83
+  },
+  {
+   "filename": "think-bubble 25",
+   "frame": {
+    "x": 56,
+    "y": 192,
+    "w": 56,
+    "h": 48
+   },
+   "rotated": false,
+   "trimmed": false,
+   "spriteSourceSize": {
+    "x": 0,
+    "y": 0,
+    "w": 56,
+    "h": 48
+   },
+   "sourceSize": {
+    "w": 56,
+    "h": 48
+   },
+   "duration": 83
+  },
+  {
+   "filename": "think-bubble 26",
+   "frame": {
+    "x": 112,
+    "y": 192,
+    "w": 56,
+    "h": 48
+   },
+   "rotated": false,
+   "trimmed": false,
+   "spriteSourceSize": {
+    "x": 0,
+    "y": 0,
+    "w": 56,
+    "h": 48
+   },
+   "sourceSize": {
+    "w": 56,
+    "h": 48
+   },
+   "duration": 83
+  },
+  {
+   "filename": "think-bubble 27",
+   "frame": {
+    "x": 168,
+    "y": 192,
+    "w": 56,
+    "h": 48
+   },
+   "rotated": false,
+   "trimmed": false,
+   "spriteSourceSize": {
+    "x": 0,
+    "y": 0,
+    "w": 56,
+    "h": 48
+   },
+   "sourceSize": {
+    "w": 56,
+    "h": 48
+   },
+   "duration": 83
+  },
+  {
+   "filename": "think-bubble 28",
+   "frame": {
+    "x": 224,
+    "y": 192,
+    "w": 56,
+    "h": 48
+   },
+   "rotated": false,
+   "trimmed": false,
+   "spriteSourceSize": {
+    "x": 0,
+    "y": 0,
+    "w": 56,
+    "h": 48
+   },
+   "sourceSize": {
+    "w": 56,
+    "h": 48
+   },
+   "duration": 83
+  },
+  {
+   "filename": "think-bubble 29",
+   "frame": {
+    "x": 280,
+    "y": 192,
+    "w": 56,
+    "h": 48
+   },
+   "rotated": false,
+   "trimmed": false,
+   "spriteSourceSize": {
+    "x": 0,
+    "y": 0,
+    "w": 56,
+    "h": 48
+   },
+   "sourceSize": {
+    "w": 56,
+    "h": 48
+   },
+   "duration": 83
+  },
+  {
+   "filename": "think-bubble 30",
+   "frame": {
+    "x": 0,
+    "y": 240,
+    "w": 56,
+    "h": 48
+   },
+   "rotated": false,
+   "trimmed": false,
+   "spriteSourceSize": {
+    "x": 0,
+    "y": 0,
+    "w": 56,
+    "h": 48
+   },
+   "sourceSize": {
+    "w": 56,
+    "h": 48
+   },
+   "duration": 83
+  },
+  {
+   "filename": "think-bubble 31",
+   "frame": {
+    "x": 56,
+    "y": 240,
+    "w": 56,
+    "h": 48
+   },
+   "rotated": false,
+   "trimmed": false,
+   "spriteSourceSize": {
+    "x": 0,
+    "y": 0,
+    "w": 56,
+    "h": 48
+   },
+   "sourceSize": {
+    "w": 56,
+    "h": 48
+   },
+   "duration": 83
+  },
+  {
+   "filename": "think-bubble 32",
+   "frame": {
+    "x": 112,
+    "y": 240,
+    "w": 56,
+    "h": 48
+   },
+   "rotated": false,
+   "trimmed": false,
+   "spriteSourceSize": {
+    "x": 0,
+    "y": 0,
+    "w": 56,
+    "h": 48
+   },
+   "sourceSize": {
+    "w": 56,
+    "h": 48
+   },
+   "duration": 83
+  },
+  {
+   "filename": "think-bubble 33",
+   "frame": {
+    "x": 168,
+    "y": 240,
+    "w": 56,
+    "h": 48
+   },
+   "rotated": false,
+   "trimmed": false,
+   "spriteSourceSize": {
+    "x": 0,
+    "y": 0,
+    "w": 56,
+    "h": 48
+   },
+   "sourceSize": {
+    "w": 56,
+    "h": 48
+   },
+   "duration": 83
+  },
+  {
+   "filename": "think-bubble 34",
+   "frame": {
+    "x": 224,
+    "y": 240,
+    "w": 56,
+    "h": 48
+   },
+   "rotated": false,
+   "trimmed": false,
+   "spriteSourceSize": {
+    "x": 0,
+    "y": 0,
+    "w": 56,
+    "h": 48
+   },
+   "sourceSize": {
+    "w": 56,
+    "h": 48
+   },
+   "duration": 83
+  },
+  {
+   "filename": "think-bubble 35",
+   "frame": {
+    "x": 280,
+    "y": 240,
+    "w": 56,
+    "h": 48
+   },
+   "rotated": false,
+   "trimmed": false,
+   "spriteSourceSize": {
+    "x": 0,
+    "y": 0,
+    "w": 56,
+    "h": 48
+   },
+   "sourceSize": {
+    "w": 56,
+    "h": 48
+   },
+   "duration": 83
+  }
+ ],
+ "meta": {
+  "app": "https://github.com/patch-gg/pixelfx",
+  "version": "1",
+  "image": "think-bubble.png",
+  "format": "RGBA8888",
+  "size": {
+   "w": 336,
+   "h": 288
+  },
+  "scale": "1",
+  "frameTags": [
+   {
+    "name": "think-bubble",
+    "from": 0,
+    "to": 35,
+    "direction": "forward"
+   }
+  ],
+  "pixelfx": {
+   "id": "busypets/think-bubble",
+   "name": "Think bubble",
+   "fps": 12,
+   "loop": true,
+   "frames": 36,
+   "frameSize": [
+    56,
+    48
+   ],
+   "pivot": [
+    10,
+    44
+   ],
+   "columns": 6
+  }
+ }
+}
