@@ -1,0 +1,65 @@
+{
+  "_note": "대화형 실행(Task 3i): /compact. preCompact(manual)만 오고 압축이 끝난 것(약 3분 46초 뒤)을 알리는 이벤트, sessionStart(compact), agentStop은 없었다. 홈 경로는 /Users/dev로 바꿨다.",
+  "agent": "copilot",
+  "argv": [
+    "/Users/dev/agent-pet/spikes/probe/target/release/hooklog",
+    "--agent",
+    "copilot",
+    "--event",
+    "preCompact"
+  ],
+  "env": {
+    "CLAUDE_PROJECT_DIR": "/Users/dev/agent-pet/spikes/out/hook-lab",
+    "COPILOT_CLI": "1",
+    "COPILOT_CLI_BINARY_VERSION": "1.0.51",
+    "COPILOT_HOME": "/Users/dev/.copilot-lab-home",
+    "COPILOT_LOADER_PID": "27212",
+    "COPILOT_PROJECT_DIR": "/Users/dev/agent-pet/spikes/out/hook-lab",
+    "COPILOT_RUN_APP": "1",
+    "TERM": "xterm-256color"
+  },
+  "env_keys": [
+    "CLAUDE_PROJECT_DIR",
+    "COLUMNS",
+    "COPILOT_CLI",
+    "COPILOT_CLI_BINARY_VERSION",
+    "COPILOT_HOME",
+    "COPILOT_LOADER_PID",
+    "COPILOT_PROJECT_DIR",
+    "COPILOT_RUN_APP",
+    "GIT_CONFIG_COUNT",
+    "GIT_CONFIG_KEY_0",
+    "GIT_CONFIG_VALUE_0",
+    "HOME",
+    "HOOKLOG_OUT",
+    "HOOKLOG_WARN",
+    "LANG",
+    "LINES",
+    "LOGNAME",
+    "PATH",
+    "PWD",
+    "SHELL",
+    "SHLVL",
+    "TERM",
+    "USER",
+    "_",
+    "__CF_USER_TEXT_ENCODING"
+  ],
+  "input": {
+    "customInstructions": "",
+    "cwd": "/Users/dev/agent-pet/spikes/out/hook-lab",
+    "sessionId": "f58072fb-6ddb-4f63-9a1e-132ed652017a",
+    "timestamp": 1797326010807,
+    "transcriptPath": "/Users/dev/.copilot-lab-home/session-state/f58072fb-6ddb-4f63-9a1e-132ed652017a/events.jsonl",
+    "trigger": "manual"
+  },
+  "isatty": {
+    "stderr": false,
+    "stdin": false,
+    "stdout": false
+  },
+  "parent_cmd": "/opt/homebrew/Caskroom/copilot-cli/1.0.51/copilot --no-auto-update --continue",
+  "ppid": 27213,
+  "ts_ms": 1797326010823,
+  "warned": false
+}

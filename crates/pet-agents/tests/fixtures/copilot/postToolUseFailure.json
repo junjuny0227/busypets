@@ -1,0 +1,60 @@
+{
+  "_note": "헤드리스 실행 p10: view 도구로 없는 파일. 홈 경로는 /Users/dev로 바꿨다.",
+  "agent": "copilot",
+  "argv": [
+    "/Users/dev/agent-pet/spikes/probe/target/release/hooklog",
+    "--agent",
+    "copilot",
+    "--event",
+    "postToolUseFailure"
+  ],
+  "env": {
+    "CLAUDE_PROJECT_DIR": "/Users/dev/agent-pet/spikes/out/hook-lab",
+    "COPILOT_CLI": "1",
+    "COPILOT_CLI_BINARY_VERSION": "1.0.51",
+    "COPILOT_HOME": "/Users/dev/.copilot-lab-home",
+    "COPILOT_PROJECT_DIR": "/Users/dev/agent-pet/spikes/out/hook-lab",
+    "TERM": "xterm-256color"
+  },
+  "env_keys": [
+    "CLAUDE_PROJECT_DIR",
+    "COPILOT_CLI",
+    "COPILOT_CLI_BINARY_VERSION",
+    "COPILOT_HOME",
+    "COPILOT_PROJECT_DIR",
+    "GIT_CONFIG_COUNT",
+    "GIT_CONFIG_KEY_0",
+    "GIT_CONFIG_VALUE_0",
+    "HOME",
+    "HOOKLOG_OUT",
+    "LANG",
+    "LOGNAME",
+    "PATH",
+    "PWD",
+    "SHELL",
+    "SHLVL",
+    "TERM",
+    "USER",
+    "_",
+    "__CF_USER_TEXT_ENCODING"
+  ],
+  "input": {
+    "cwd": "/Users/dev/agent-pet/spikes/out/hook-lab",
+    "error": "Path does not exist",
+    "sessionId": "2b874372-9bf0-48f9-aa14-7dea3605eb77",
+    "timestamp": 1797311617851,
+    "toolArgs": {
+      "path": "/Users/dev/agent-pet/spikes/out/hook-lab/src/nope.rs"
+    },
+    "toolName": "view"
+  },
+  "isatty": {
+    "stderr": false,
+    "stdin": false,
+    "stdout": false
+  },
+  "parent_cmd": "/opt/homebrew/bin/copilot -p view",
+  "ppid": 83657,
+  "ts_ms": 1797311617857,
+  "warned": false
+}

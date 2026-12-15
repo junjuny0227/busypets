@@ -4,6 +4,7 @@ pub mod claude;
 pub mod codex;
 pub mod config_merge;
 pub mod connector;
+pub mod copilot;
 
 use std::path::Path;
 
@@ -35,5 +36,6 @@ pub fn all_connectors() -> Vec<Box<dyn Connector>> {
     vec![
         Box::new(claude::ClaudeConnector),
         Box::new(codex::CodexConnector),
+        Box::new(copilot::CopilotConnector),
     ]
 }

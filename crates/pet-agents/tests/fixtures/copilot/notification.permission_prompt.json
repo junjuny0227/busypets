@@ -1,0 +1,66 @@
+{
+  "_note": "대화형 실행(Task 3i) 2번: 승인 창이 뜬 직후(permissionRequest 11ms 뒤) 온 notification. 승인 창이 뜨지 않고 자동 허용된 permissionRequest(5b번 서브에이전트 wc)에는 이 이벤트가 없었다. 이벤트 이름 필드가 PascalCase, 나머지가 snake_case로 섞여 온다. 홈 경로는 /Users/dev로 바꿨다.",
+  "agent": "copilot",
+  "argv": [
+    "/Users/dev/agent-pet/spikes/probe/target/release/hooklog",
+    "--agent",
+    "copilot",
+    "--event",
+    "notification"
+  ],
+  "env": {
+    "CLAUDE_PROJECT_DIR": "/Users/dev/agent-pet/spikes/out/hook-lab",
+    "COPILOT_CLI": "1",
+    "COPILOT_CLI_BINARY_VERSION": "1.0.51",
+    "COPILOT_HOME": "/Users/dev/.copilot-lab-home",
+    "COPILOT_LOADER_PID": "14689",
+    "COPILOT_PROJECT_DIR": "/Users/dev/agent-pet/spikes/out/hook-lab",
+    "COPILOT_RUN_APP": "1",
+    "TERM": "xterm-256color"
+  },
+  "env_keys": [
+    "CLAUDE_PROJECT_DIR",
+    "COLUMNS",
+    "COPILOT_CLI",
+    "COPILOT_CLI_BINARY_VERSION",
+    "COPILOT_HOME",
+    "COPILOT_LOADER_PID",
+    "COPILOT_PROJECT_DIR",
+    "COPILOT_RUN_APP",
+    "GIT_CONFIG_COUNT",
+    "GIT_CONFIG_KEY_0",
+    "GIT_CONFIG_VALUE_0",
+    "HOME",
+    "HOOKLOG_OUT",
+    "HOOKLOG_WARN",
+    "LANG",
+    "LINES",
+    "LOGNAME",
+    "PATH",
+    "PWD",
+    "SHELL",
+    "SHLVL",
+    "TERM",
+    "USER",
+    "_",
+    "__CF_USER_TEXT_ENCODING"
+  ],
+  "input": {
+    "cwd": "/Users/dev/agent-pet/spikes/out/hook-lab",
+    "hook_event_name": "Notification",
+    "message": "Edit file: /Users/dev/agent-pet/spikes/out/hook-lab/src/lib.rs",
+    "notification_type": "permission_prompt",
+    "sessionId": "f58072fb-6ddb-4f63-9a1e-132ed652017a",
+    "timestamp": 1797323113847,
+    "title": "Permission needed"
+  },
+  "isatty": {
+    "stderr": false,
+    "stdin": false,
+    "stdout": false
+  },
+  "parent_cmd": "/opt/homebrew/Caskroom/copilot-cli/1.0.51/copilot --no-auto-update",
+  "ppid": 14718,
+  "ts_ms": 1797323113856,
+  "warned": false
+}
