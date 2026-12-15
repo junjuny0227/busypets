@@ -1,0 +1,50 @@
+{
+  "_note": "헤드리스 실행 c6: cargo test(종료 코드 101). 실패도 PostToolUse로 오고 종료 코드 필드가 없다. 홈 경로는 /Users/dev로 바꿨다.",
+  "agent": "codex",
+  "argv": [
+    "/Users/dev/agent-pet/spikes/probe/target/release/hooklog",
+    "--agent",
+    "codex"
+  ],
+  "env": {
+    "TERM": "xterm-256color"
+  },
+  "env_keys": [
+    "HOME",
+    "HOOKLOG_OUT",
+    "LANG",
+    "LOGNAME",
+    "OLDPWD",
+    "PATH",
+    "PWD",
+    "SHELL",
+    "SHLVL",
+    "TERM",
+    "USER",
+    "_",
+    "__CF_USER_TEXT_ENCODING"
+  ],
+  "input": {
+    "cwd": "/Users/dev/agent-pet/spikes/out/hook-lab",
+    "hook_event_name": "PostToolUse",
+    "model": "gpt-6.2-sol",
+    "permission_mode": "default",
+    "session_id": "01a27819-4c86-7542-a88a-d48390a09c74",
+    "tool_input": {
+      "command": "cargo test"
+    },
+    "tool_name": "Bash",
+    "tool_response": "   Compiling hook_lab v0.1.0 (/Users/dev/agent-pet/spikes/out/hook-lab)\nwarning: output of `xcrun` while finding MacOSX.sdk\n  |\n  = note: xcrun: warning: confstr() failed with code 5: couldn't get path of DARWIN_USER_TEMP_DIR; using /tmp instead\n          2026-12-15 14:07:39.648 xcodebuild[75054:4554797]  DVTFilePathFSEvents: Failed to start fs event stream.\n          2026-12-15 14:07:39.776 xcodebuild[75054:4554796] [MT] DVTDeveloperPaths: Failed to get length of DARWIN_USER_CACHE_DIR from confstr(3), error = Error Domain=NSPOSIXErrorDomain Code=5 \"Input/output error\". Using NSCachesDirectory instead.\n          2026-12-15 14:07:40.146 xcodebuild[75056:4554818]  DVTFilePathFSEvents: Failed to start fs event stream.\n          2026-12-15 14:07:40.239 xcodebuild[75056:4554816] [MT] DVTDeveloperPaths: Failed to get length of DARWIN_USER_CACHE_DIR from confstr(3), error = Error Domain=NSPOSIXErrorDomain Code=5 \"Input/output error\". Using NSCachesDirectory instead.\n          xcrun: warning: confstr() failed with code 5: couldn't get path of DARWIN_USER_TEMP_DIR; using /tmp instead\n\nwarning: linker stderr: cc: confstr() failed with code 5: couldn't get path of DARWIN_USER_TEMP_DIR; using /tmp instead\n  |\n  = note: `#[warn(linker_messages)]` on by default\n\nwarning: `hook_lab` (lib test) generated 2 warnings\n    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.70s\n     Running unittests src/lib.rs (target/debug/deps/hook_lab-75c82db8810fe293)\n\nrunning 2 tests\ntest tests::add_works ... ok\ntest tests::mul_is_wrong_on_purpose ... FAILED\n\nfailures:\n\n---- tests::mul_is_wrong_on_purpose stdout ----\n\nthread 'tests::mul_is_wrong_on_purpose' (4554884) panicked at src/lib.rs:22:9:\nassertion `left == right` failed\n  left: 6\n right: 5\nnote: run with `RUST_BACKTRACE=1` environment variable to display a backtrace\n\n\nfailures:\n    tests::mul_is_wrong_on_purpose\n\ntest result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s\n\nerror: test failed, to rerun pass `--lib`\n",
+    "tool_use_id": "exec-a038041a-f0da-4d72-abc7-cc33721c0c0e",
+    "transcript_path": "/Users/dev/.codex/sessions/2026/12/15/rollout-2026-12-15T14-07-33-01a27819-4c86-7542-a88a-d48390a09c74.jsonl",
+    "turn_id": "01a27819-5016-7ce2-b513-67705eeca1fb"
+  },
+  "isatty": {
+    "stderr": false,
+    "stdin": false,
+    "stdout": false
+  },
+  "ppid": 74710,
+  "ts_ms": 1797311261288,
+  "warned": false
+}
