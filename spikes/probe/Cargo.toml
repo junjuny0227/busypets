@@ -9,6 +9,12 @@ serde_json = "1.0.157"
 winit = "0.30.13"
 tray-icon = { version = "0.28.0", default-features = false }
 png = "0.18.1"
+tree-sitter = "0.27.3"
+tree-sitter-rust = "0.24.2"
+tree-sitter-typescript = "0.23.2"
+tree-sitter-javascript = "0.25.0"
+tree-sitter-python = "0.25.0"
+tree-sitter-go = "0.25.0"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6.5"

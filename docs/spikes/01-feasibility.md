@@ -21,7 +21,7 @@
 | 6. 메뉴바 아이콘과 메뉴(체크 항목, 동적 행)가 `winit` 이벤트 루프와 함께 동작하는가? | 부분(아이콘 생성만 자동 확인. 메뉴 열기·체크·`tick N` 갱신은 대기: 사용자 체크리스트 (user-checklist.md Task 5)) | `tray-icon` 0.28.0을 `StartCause::Init`에서 생성, 메뉴바 캡처에 아이콘 확인 | 잠정: `tray-icon` 사용(NSStatusItem 직접 구현은 필요 없음) |
 | 7. 펫 7마리를 그릴 때 CPU와 메모리가 예산 안에 드는가? | 부분(렌더 CPU 통과. footprint는 기본 malloc에서 53MB로 초과, `MallocLargeCache=0`일 때 31MB. 팔레트: 계획 방식은 실패, 대안 통과) | 펫 7마리 12fps, 펫마다 CALayer + 시트 IOSurface(`surfaces`): CPU 평균 0.42%(배율 1)·0.78%(배율 2), physical footprint 31MB(`MallocLargeCache=0`, 기본이면 53MB). 띠 전체 그리기 5.4%·19.1%. 구운 시트 정확 일치 치환은 일치 0%, color 층 치환 + 색별 glow는 pixelfx 시트와 6색 모두 바이트 단위로 같음 | 그리기는 `surfaces`(펫마다 CALayer, `contentsRect`만 바꿈), 메모리는 footprint로 판정. 계획 4에서 실제 로드 경로(상태 전환 때 시트를 다시 올리는 것 포함)로 footprint를 다시 재서 기본 malloc에서 50MB 아래인지 확인한다. 먼저 큰 임시 버퍼를 없앤다(PNG를 IOSurface에 바로 풀기, 버퍼 재사용). `LSEnvironment`의 `MallocLargeCache=0`은 효과가 확인될 때만 쓴다. 팔레트: 색 픽셀만 치환하고 glow는 따로 굽기 |
 | 8. 서명하지 않은(ad-hoc) `.app`을 `.dmg`로 받았을 때 "그래도 열기" 뒤에 hook이 앱 안의 실행 파일을 문제없이 부르는가? | 부분(자동 확인만. "그래도 열기", Translocation 실측, 승인 전후 hook, 로그인 항목은 대기: 사용자 체크리스트 (user-checklist.md Task 7)) | `spikes/bundle.sh`: `Signature=adhoc`, `codesign --verify --deep --strict` 통과, dmg(UDZO) 안에 앱과 `Applications` 바로가기. `spctl --assess --type execute`는 격리 표시가 없어도 `rejected`(Gatekeeper가 막을 것으로 예상). 번들 안 `probe_app hook`은 종료 코드 0, 출력 0바이트. `open`으로 띄운 앱의 로그 `translocation=false sec_translocate=false`, `sm=NotFound` | 대기: 사용자 체크리스트 (user-checklist.md Task 7). 잠정: Translocation은 경로 문자열 `/AppTranslocation/`와 `SecTranslocateIsTranslocatedURL`(dlsym)을 함께 기록해 비교한 뒤 정한다 |
-| 9. tree-sitter로 Rust, TS/JS, Python, Go의 "바뀐 줄을 감싸는 함수"를 찾을 수 있는가? | | | |
+| 9. tree-sitter로 Rust, TS/JS, Python, Go의 "바뀐 줄을 감싸는 함수"를 찾을 수 있는가? | 통과 | 5개 fixture 32개 경우 모두 일치(`sh spikes/check-enclosing.sh`). 미커밋 변경 2개 worktree에서 `git merge-tree` 충돌 1개 검출, index·status 불변. Repot(파일 388개)에서 `conflict merge` 10회 중앙값 69.6ms, 최대 95.5ms(기준 500ms). 1,149줄 파일 `enclosing` 약 5ms | tree-sitter 0.27.3 + 임시 `GIT_INDEX_FILE` 스냅샷 + `merge-tree --write-tree`로 간다. 이름은 `Type::method`(Rust), `Class.method`(TS/JS/Python/Go). 익명 클로저는 바깥 이름 있는 함수로 보고한다. 계산이 500ms보다 훨씬 짧아 3단계를 주기 계산에서 빼지 않는다 |
 
 ## 질문 1
 
@@ -760,9 +760,33 @@ p3부터는 **임시 `COPILOT_HOME`**(스크래치 폴더, 내용은 `{"trustedF
 
 ### 결과
 
+**통과.** 세 항목 모두 기준을 넘었다.
+
+| 항목 | 결과 |
+|---|---|
+| 4개 언어 함수 찾기 | fixture 5개(rs, ts, js, py, go)의 32개 경우가 모두 기대값과 같다 |
+| 미커밋 충돌 검출 | worktree 두 개에서 같은 줄을 서로 다르게 고친 채(커밋 없음, 새 파일 포함) `conflicts: 1`, `calc.rs`. 두 worktree의 index sha256과 `git status --porcelain`이 실행 전후로 같다 |
+| 시간 | Repot 복제본(추적 파일 388개)에서 파일 3개씩 고친 worktree 2개로 `conflict merge` 10회: 중앙값 69.6ms, 최대 95.5ms, 최소 67.6ms. 1,149줄 파일 `enclosing`은 프로세스 전체 약 5ms(중앙값 4.8ms, 최대 5.3ms, 20회) |
+
 ### 근거
 
+- crate 버전(`spikes/probe/Cargo.toml`): `tree-sitter` 0.27.3, `tree-sitter-rust` 0.24.2, `tree-sitter-typescript` 0.23.2(TS와 TSX), `tree-sitter-javascript` 0.25.0, `tree-sitter-python` 0.25.0, `tree-sitter-go` 0.25.0. 문법 crate는 `tree-sitter-language` 0.1.9를 거쳐 `LANGUAGE.into()`로 쓴다. `Parser::set_language(&LANGUAGE.into())`가 그대로 동작했고 ABI 오류는 없었다.
+- 실험 파일: `spikes/probe/src/bin/conflict.rs`, `spikes/probe/fixtures/enclosing/sample.{rs,ts,js,py,go}`, `spikes/merge-lab.sh`, `spikes/check-enclosing.sh`. 각 fixture 첫 줄에 `expect: 4-4=add 13-13=Foo.bar …` 형식으로 기대값을 적고 `conflict check <fixture>`가 모든 경우를 PASS/FAIL로 낸다. 전체는 `sh spikes/check-enclosing.sh`(`ALL PASS`, 종료 코드 0).
+- 출력 형식: `conflict enclosing <파일> <a-b>` → `<이름> <시작>-<끝>`(1-based) 또는 `none` 또는 `unsupported`.
+- 이름 규칙: Rust impl 안의 함수는 `Foo::bar`, TS/JS/Python/Go 메서드는 `Foo.bar`. 함수 안의 이름 있는 함수는 가장 안쪽이 이긴다(예: Python 안쪽 `def`).
+- 익명 클로저(Rust `|x| ..`, JS `xs.map((x) => ..)` 콜백, Python `lambda`, Go `func(..)` 리터럴): `<closure>`로 쓰지 않고 바깥의 이름 있는 함수를 보고한다. 에이전트 두 명이 같은 함수 안에서 일하는지가 필요한 값이라, 콜백 안 수정도 바깥 함수와 같은 키로 모이는 쪽이 충돌을 놓치지 않는다. 전부 fixture에서 `outer`(또는 `Foo.bar`)로 나왔다.
+- TS/JS 화살표 함수 `const arrow = (n) => {..}`는 변수 이름 `arrow`(범위 17-19, 화살표 함수 노드)로 나온다. `{ key: () => {} }`는 키, 클래스 필드는 필드 이름을 쓴다. 이름 있는 화살표 함수가 다른 함수 안에 있으면 그 이름이 이긴다.
+- 지원하지 않는 확장자(`README.md`)는 `unsupported`.
+- `conflict merge` 절차: 각 worktree의 실제 index를 임시 파일로 복사 → `GIT_INDEX_FILE=<임시>`로 `git add -A`, `git write-tree`, `git commit-tree <트리> -p HEAD` → 임시 index 삭제. 두 worktree HEAD의 `git merge-base` → `git merge-tree --write-tree --name-only --merge-base <base> <A> <B>`. 충돌 시 종료 코드 1이고 첫 줄이 트리, 이어서 충돌 파일 이름이 나온다. 출력 예(merge-lab): `clean: false`, `conflicts: 1`, `calc.rs`, `ms: total=73.8 snapshot=52.9 merge-tree=20.9`, `unchanged A: index-sha256=true status=true`, `unchanged B: …=true`.
+- 시간 분해(Repot): 스냅샷(복사, add -A, write-tree, commit-tree 두 번)이 약 55–65ms, `merge-tree`가 약 11–15ms(최대 31ms). 대부분 `git add -A`가 차지한다.
+- Repot 원본은 `git clone --local` 복제본(`spikes/out/repot-clone`)에서만 건드렸다. 원본 `git status`에는 실험 전부터 있던 `.DS_Store`만 있고 원본 worktree 목록은 그대로다.
+
 ### 결정
+
+- 충돌 감지 3단계는 `conflict merge` 방식(임시 index 스냅샷 + `merge-tree --write-tree`)으로 구현한다. 사용자의 index와 작업 파일을 건드리지 않는다. 다만 `commit-tree`가 저장소 공유 객체 DB에 임시 객체(느슨한 객체)를 남기므로, 주기 계산에서는 `git gc`가 정리하게 두거나 객체 수를 점검한다.
+- 함수 이름 키는 `Type::method`(Rust), `Class.method`(그 밖의 언어)로 한다. 익명 클로저는 바깥 이름 있는 함수로 올린다.
+- 한 번 계산이 기준 500ms의 약 1/5(최대 95.5ms)이다. 파일 388개 레포에서 쟀으므로 훨씬 큰 모노레포는 `git add -A` 비용이 커진다. 3단계를 주기 계산에서 빼지 않고, 스펙 6.4절에 큰 레포의 시간 상한을 두고 넘으면 PostToolUse 때만 계산하는 대안을 남긴다.
+- 한계: 함수 이름 키는 같은 이름의 오버로드, `impl Trait for X`의 여러 블록, 같은 이름의 중첩 함수를 구별하지 못한다. 줄 범위는 충돌 파일의 hunk에서 얻어야 하는데 이 실험에서는 줄 범위를 직접 넣었다.
 
 ## 스펙 변경
 
