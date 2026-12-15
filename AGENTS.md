@@ -22,6 +22,15 @@
 
 아직 실행하지 않은 명령은 unverified다. 해당 Task에서 처음 실행해 exit 0을 보면 `verified (exit 0, <날짜>)`로 바꾼다.
 
+계획 2부터 쓰는 명령(레포 루트에서 실행):
+
+| 명령 | 상태 | 생기는 시점 |
+|---|---|---|
+| `cargo test --workspace` | verified (exit 0, 2026-12-15) | 계획 2 Task 1 |
+| `cargo clippy --workspace --all-targets -- -D warnings` | verified (exit 0, 2026-12-15) | 계획 2 Task 1 |
+| `cargo fmt --check` | verified (exit 0, 2026-12-15) | 계획 2 Task 1 |
+| `sh scripts/check-core-deps.sh` (`pet-core` 직접 의존성 검사) | verified (exit 0, 2026-12-15) | 계획 2 Task 1 |
+
 아래는 모두 **계획 1에서만 사용**한 명령이다. `spikes/`는 계획 1 마지막 Task에서 지웠으므로 지금은 실행할 수 없다. 원본은 `git show eff3f4f:spikes/<경로>`로 본다(`docs/spikes/01-feasibility.md` "실험 환경").
 
 | 명령 | 상태 | 생기는 시점 |
@@ -43,6 +52,7 @@
 - 에이전트의 사용자 전역 설정(`~/.claude/`, `~/.codex/`, `~/.gemini/`, `~/.copilot/`)을 수정하지 않는다. 테스트는 임시 home(`tempfile`)에만 설치한다. hook 실험은 실험 폴더의 프로젝트 범위 설정에만 등록한다(계획 1은 `spikes/out/hook-lab/`, 계획 2는 `target/e2e/hook-lab/`).
 - 예외는 계획에 "(사용자)"로 표시하고 이 예외를 적어 둔 단계뿐이다: 계획 2 Task 10·12 Step 0, Task 11 Step 5, Task 14 Step 5의 신뢰 기록 정리, 계획 4에서 `/Applications`의 앱으로 에이전트를 연결하는 확인 단계(Task 10 Step 5, Task 12 Step 2). 이때는 ① 바꿀 파일, 바꿀 내용, 되돌리는 방법을 사용자에게 보여 주고 ② 사용자가 그 단계에 명시적으로 동의한 뒤에만 ③ 원본을 `<파일>.busypets-probe.bak`으로 백업하고(파일이 없었으면 없었다고 적는다) ④ 끝나면 되돌리고 `cmp`로 원본과 같은지 확인하고(원래 없던 파일은 지운다) ⑤ 결과를 그 계획의 "변경 기록"에 적는다. 동의하지 않으면 그 단계를 건너뛰고 계획에 적힌 대안을 쓴다.
 - 관리자 권한(`sudo`)을 쓰지 않는다.
+- `pet-core`는 `serde`, `serde_json`, `regex` 외의 의존성을 두지 않고, 파일·프로세스·시간 조회를 하지 않는다(현재 시각은 `now_ms: u64` 인자로 받는다). `sh scripts/check-core-deps.sh`가 의존성 규칙을 검사한다.
 - 측정 출력(`spikes/out/` 등)은 커밋하지 않는다. 커밋하는 샘플(`docs/spikes/samples/`)은 홈 경로를 `/Users/dev`로 바꾼다.
 - `.superpowers/`는 git이 무시하는 작업 폴더다. 커밋하지 않고 지우지 않는다.
 

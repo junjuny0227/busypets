@@ -1,0 +1,11 @@
+[package]
+name = "pet-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+# 규칙: serde, serde_json, regex 외의 의존성을 두지 않는다(scripts/check-core-deps.sh).
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+regex.workspace = true
