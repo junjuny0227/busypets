@@ -1,0 +1,56 @@
+{
+  "_note": "headless(claude -p) 실행 r4b-cargo-test-raw에서 기록. hooklog 한 줄 그대로이며 stdin payload는 input 필드다. 레포 경로는 /Users/dev/agent-pet으로 바꿨고, TERM_PROGRAM은 실험 실행기가 넣은 값이라 지웠다.",
+  "agent": "claude",
+  "argv": [
+    "/Users/dev/agent-pet/spikes/probe/target/release/hooklog",
+    "--agent",
+    "claude"
+  ],
+  "env": {
+    "CLAUDE_CODE_CHILD_NOTES_DIR": "/private/tmp/claude-501/-Users-dev-agent-pet-spikes-out-hook-lab/5c3e290b-880c-4509-886a-677eff82bd9e/started",
+    "CLAUDE_CODE_CHILD_SESSION": "1",
+    "CLAUDE_CODE_ENTRYPOINT": "sdk-cli",
+    "CLAUDE_CODE_MESSAGING_SOCKET": "/tmp/cc-socks/48045.sock",
+    "CLAUDE_CODE_MESSAGING_TOKEN": "<redacted>",
+    "CLAUDE_CODE_SESSION_ATTENDED": "0",
+    "CLAUDE_CODE_SESSION_ID": "5c3e290b-880c-4509-886a-677eff82bd9e",
+    "CLAUDE_CODE_STARTER_READS_FOLDER_SETTINGS": "0",
+    "CLAUDE_EFFORT": "medium",
+    "CLAUDE_PID": "48045",
+    "CLAUDE_PROJECT_DIR": "/Users/dev/agent-pet/spikes/out/hook-lab",
+    "TERM": "xterm-256color",
+    "TERM_PROGRAM": "<실행기가 넣은 값>"
+  },
+  "input": {
+    "context_window": {
+      "context_window_size": 1000000
+    },
+    "cwd": "/Users/dev/agent-pet/spikes/out/hook-lab",
+    "duration_ms": 230,
+    "effort": {
+      "level": "medium"
+    },
+    "error": "Exit code 101\n    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.00s\n     Running unittests src/lib.rs (target/debug/deps/hook_lab-75c82db8810fe293)\n\nrunning 2 tests\ntest tests::add_works ... ok\ntest tests::mul_is_wrong_on_purpose ... FAILED\n\nfailures:\n\n---- tests::mul_is_wrong_on_purpose stdout ----\n\nthread 'tests::mul_is_wrong_on_purpose' (4451119) panicked at src/lib.rs:21:9:\nassertion `left == right` failed\n  left: 6\n right: 5\nnote: run with `RUST_BACKTRACE=1` environment variable to display a backtrace\n\n\nfailures:\n    tests::mul_is_wrong_on_purpose\n\ntest result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s\n\nerror: test failed, to rerun pass `--lib`",
+    "hook_event_name": "PostToolUseFailure",
+    "is_interrupt": false,
+    "model": "claude-sonnet-5-5",
+    "permission_mode": "default",
+    "prompt_id": "59b2b495-f996-4b7c-86e6-6d02744623d0",
+    "session_id": "5c3e290b-880c-4509-886a-677eff82bd9e",
+    "tool_input": {
+      "command": "cargo test",
+      "description": "Run the test suite"
+    },
+    "tool_name": "Bash",
+    "tool_use_id": "toolu_01962s3bQFsc1qsFVsi5zuA1",
+    "transcript_path": "/Users/dev/.claude/projects/-Users-dev-agent-pet-spikes-out-hook-lab/5c3e290b-880c-4509-886a-677eff82bd9e.jsonl"
+  },
+  "isatty": {
+    "stderr": false,
+    "stdin": false,
+    "stdout": false
+  },
+  "ppid": 48045,
+  "ts_ms": 1797310094933,
+  "warned": false
+}
