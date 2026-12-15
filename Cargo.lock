@@ -58,6 +58,7 @@ dependencies = [
  "pet-agents",
  "pet-core",
  "pet-engine",
+ "pet-git",
  "pet-ipc",
  "serde_json",
  "tempfile",

@@ -219,6 +219,59 @@ fn hook_with_hung_app_is_silent_within_budget() {
 }
 
 #[test]
+fn hook_with_open_stdin_is_silent_within_budget() {
+    let (data, home) = (short_dir(), short_dir());
+    // 앱이 떠 있어도 읽다 만 입력은 보내지 않는다.
+    let server = Server::bind(&socket_path(data.path())).unwrap();
+    std::thread::spawn(move || {
+        server.serve(|_| HookReply {
+            stdout: "should not be printed".into(),
+        })
+    });
+    warm_up();
+    let mut cmd = Command::new(EXE);
+    cmd.args(["hook", "--agent", "claude"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    isolate(&mut cmd, data.path(), home.path());
+    let started = Instant::now();
+    let mut child = cmd.spawn().unwrap();
+    // 쓰다 만 JSON을 보내고 stdin을 닫지 않는다.
+    let mut stdin = child.stdin.take().unwrap();
+    stdin.write_all(b"{\"session_id\":").unwrap();
+    let status = loop {
+        if let Some(status) = child.try_wait().unwrap() {
+            break status;
+        }
+        if started.elapsed() > WAIT {
+            let _ = child.kill();
+            panic!("hook kept waiting for stdin");
+        }
+        std::thread::sleep(Duration::from_millis(2));
+    };
+    let took = started.elapsed();
+    drop(stdin);
+    let (mut out, mut err) = (String::new(), String::new());
+    child
+        .stdout
+        .take()
+        .unwrap()
+        .read_to_string(&mut out)
+        .unwrap();
+    child
+        .stderr
+        .take()
+        .unwrap()
+        .read_to_string(&mut err)
+        .unwrap();
+    assert_eq!(status.code(), Some(0));
+    assert_eq!(out, "");
+    assert_eq!(err, "");
+    assert!(took < Duration::from_millis(200), "took {took:?}");
+}
+
+#[test]
 fn hook_with_closed_stdout_exits_zero() {
     let (data, home) = (short_dir(), short_dir());
     let server = Server::bind(&socket_path(data.path())).unwrap();
@@ -294,6 +347,87 @@ fn serve_then_hook_round_trip() {
         claude.len() == 1 && claude[0]["info"]["visible"] == true
     });
     assert_eq!(snap["sessions"].as_array().unwrap().len(), 1);
+}
+
+#[test]
+fn serve_survives_closed_stdout() {
+    let (data, home) = (short_dir(), short_dir());
+    let mut cmd = Command::new(EXE);
+    cmd.arg("serve")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
+    isolate(&mut cmd, data.path(), home.path());
+    let child = cmd.spawn().unwrap();
+    let (tx, lines) = channel();
+    let mut serve = Serve { child, lines };
+    drop(tx);
+    // 읽는 쪽을 닫아 첫 snapshot 쓰기부터 EPIPE가 나게 한다.
+    drop(serve.child.stdout.take());
+    let socket = socket_path(data.path());
+    let deadline = Instant::now() + WAIT;
+    while !socket.exists() {
+        assert!(Instant::now() < deadline, "serve did not create the socket");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    hook_cmd(data.path(), home.path(), &["--agent", "claude"])
+        .env("CLAUDE_CODE_ENTRYPOINT", "cli")
+        .write_stdin(fixture_input("claude", "SessionStart", home.path()))
+        .assert()
+        .code(0)
+        .stdout("");
+    // stdout이 없어도 엔진은 계속 돌고 snapshot.json은 계속 갱신된다.
+    let file = data.path().join("snapshot.json");
+    loop {
+        assert!(
+            serve.child.try_wait().unwrap().is_none(),
+            "serve exited after a stdout error"
+        );
+        let snap: Option<Value> = std::fs::read(&file)
+            .ok()
+            .and_then(|b| serde_json::from_slice(&b).ok());
+        if snap.is_some_and(|s| sessions_of(&s, "claude").len() == 1) {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "snapshot.json never showed the session"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(serve.child.try_wait().unwrap().is_none());
+    assert!(socket.exists());
+}
+
+#[test]
+fn status_reports_merge_check() {
+    let (data, home) = (short_dir(), short_dir());
+    let status = |path: Option<&Path>| {
+        let mut cmd = cargo_bin_cmd!("busypets");
+        cmd.arg("status")
+            .env("BUSYPETS_DATA_DIR", data.path())
+            .env("HOME", home.path())
+            .timeout(WAIT);
+        if let Some(path) = path {
+            cmd.env("PATH", path);
+        }
+        let out = cmd.assert().success().get_output().stdout.clone();
+        String::from_utf8(out).unwrap()
+    };
+    let expected = if pet_git::merge_supported() {
+        "merge check (level 3): available"
+    } else {
+        "merge check (level 3): unavailable"
+    };
+    let text = status(None);
+    assert!(text.contains(expected), "{text}");
+    // git을 찾을 수 없으면 쓸 수 없다고 알린다.
+    let empty = short_dir();
+    let text = status(Some(empty.path()));
+    assert!(
+        text.contains("merge check (level 3): unavailable"),
+        "{text}"
+    );
 }
 
 #[test]

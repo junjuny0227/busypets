@@ -75,8 +75,16 @@ fn serve() -> ExitCode {
         "{APP_NAME} serve: listening on {}",
         handle.socket_path().display()
     );
-    let snapshots = handle.engine().subscribe();
+    let engine = handle.engine();
+    eprintln!(
+        "{APP_NAME} serve: {}",
+        merge_check_line(engine.merge_available())
+    );
+    let snapshots = engine.subscribe();
+    drop(engine);
     let mut last: Option<Snapshot> = None;
+    // stdout 쓰기가 한 번 실패하면(읽는 쪽이 닫힘 등) 더는 쓰지 않고 계속 돈다.
+    let mut printing = true;
     for snap in snapshots {
         if last.as_ref() == Some(&snap) {
             continue;
@@ -85,20 +93,29 @@ fn serve() -> ExitCode {
             continue;
         };
         line.push('\n');
-        let mut out = std::io::stdout().lock();
-        if out
-            .write_all(line.as_bytes())
-            .and_then(|_| out.flush())
-            .is_err()
-        {
-            // 읽는 쪽이 없어졌다.
-            break;
-        }
         write_snapshot_file(&data, &line);
         last = Some(snap);
+        if printing {
+            let mut out = std::io::stdout().lock();
+            printing = out
+                .write_all(line.as_bytes())
+                .and_then(|_| out.flush())
+                .is_ok();
+        }
     }
+    // 구독이 끊기면(엔진이 멈춤) 스레드와 소켓을 정리하고 끝낸다.
     handle.shutdown();
     ExitCode::SUCCESS
+}
+
+/// 3단계(머지) 확인을 쓸 수 있는지. git이 없거나 오래되면 2단계까지만 낸다.
+fn merge_check_line(available: bool) -> String {
+    if available {
+        "merge check (level 3): available".to_string()
+    } else {
+        // 하한은 pet-git `MIN_GIT`과 같다(`merge-tree --write-tree --merge-base`).
+        "merge check (level 3): unavailable (needs git 2.40 or newer on PATH)".to_string()
+    }
 }
 
 fn write_snapshot_file(data: &Path, line: &str) {
@@ -123,6 +140,7 @@ fn status() -> ExitCode {
     out += &format!("data dir: {}\n", data.display());
     out += &format!("socket: {}\n", socket.display());
     out += &format!("app: {}\n", if running { "running" } else { "not running" });
+    out += &format!("{}\n", merge_check_line(pet_git::merge_supported()));
     out += &format!("agents (hooks for {}):\n", exe.display());
     for connector in pet_agents::all_connectors() {
         out += &format!(
