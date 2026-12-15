@@ -11,7 +11,7 @@
 ## 현재 상태와 다음 할 일
 
 - 계획 1(실현 가능성 실험)은 끝났다. 결과는 `docs/spikes/01-feasibility.md`, 스펙은 그 결과로 고쳤다.
-- 계획 2(Core)는 브랜치 `feat/core`에서 코드 Task 1–14와 리뷰 수정까지 끝났다(2026-12-16, `cargo test --workspace` 213개 통과). 남은 것은 "(사용자)" 단계뿐이다: Task 10·12 Step 0, Task 11 Step 5(Gemini 미설치), Task 14 Step 5(실제 에이전트 확인). 이 단계들 없이 Codex·Copilot·Gemini 연결부는 실측 전 값(Codex `transcript-head`는 손으로 만든 fixture, Gemini는 문서 기준)으로 만들었다. 계획 2를 `main`에 합치는 것은 사용자가 정한다.
+- 계획 2(Core)는 브랜치 `feat/core`에서 코드 Task 1–14와 리뷰 수정까지 끝났다(2026-12-16, `cargo test --workspace` 213개 통과). Task 14 Step 5(Claude·Codex 대화형 실측)는 통과했다(2026-12-16, 계획 2 "변경 기록"). 남은 "(사용자)" 단계는 Task 10·12 Step 0과 Task 11 Step 5다. Codex `transcript-head`는 손으로 만든 fixture이고 Copilot은 실측 전 값이다. Gemini CLI는 종료되고 Antigravity CLI로 바뀌었으므로(2026-12-16 확인) Gemini 연결부는 다시 정해야 한다. 밖에서 되돌린 수정이 충돌을 풀지 않는 문제(스펙 §6.4 "되돌리기")가 열려 있다. 계획 2를 `main`에 합치는 것은 사용자가 정한다.
 - 계획 3(아트, `feat/art`)은 계획 2와 병행할 수 있다. 계획 4는 2와 3이 합쳐진 뒤, 계획 5는 4 뒤다.
 - 계획 4는 펫 클릭이 포커스를 뺏는 문제를 푸는 Task 6(차단)을 통과해야 이어 갈 수 있다.
 - 정식 이름은 `busypets`다(2026-12-15 결정): 실행 파일·패키지 `busypets`, 번들 ID `io.github.junjuny0227.busypets`, 저장소 `junjuny0227/busypets`, 환경 변수 접두사 `BUSYPETS_`. 저장소는 `junjuny0227/busypets`(로컬 `~/Developer/junjuny0227/busypets`)이고, 이전 로컬 저장소 `agent-pet`의 기록을 합쳐 가져왔다. 스펙 파일 이름 `2026-12-15-agent-pet-design.md`는 기존 참조 때문에 그대로 둔다. 계획 1 결과 문서와 샘플의 `agent-pet`은 당시 기록이라 바꾸지 않는다.
