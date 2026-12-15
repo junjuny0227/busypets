@@ -1,0 +1,39 @@
+{
+  "_note": "headless(claude -p) 실행 r5-subagents(+r7 compact)에서 기록. hooklog 한 줄 그대로이며 stdin payload는 input 필드다. 레포 경로는 /Users/dev/agent-pet으로 바꿨고, TERM_PROGRAM은 실험 실행기가 넣은 값이라 지웠다.",
+  "agent": "claude",
+  "argv": [
+    "/Users/dev/agent-pet/spikes/probe/target/release/hooklog",
+    "--agent",
+    "claude"
+  ],
+  "env": {
+    "CLAUDE_CODE_CHILD_NOTES_DIR": "/private/tmp/claude-501/-Users-dev-agent-pet-spikes-out-hook-lab/3cd8cab4-ade6-4218-aa57-c033a2149bef/started",
+    "CLAUDE_CODE_CHILD_SESSION": "1",
+    "CLAUDE_CODE_ENTRYPOINT": "sdk-cli",
+    "CLAUDE_CODE_MESSAGING_SOCKET": "/tmp/cc-socks/48330.sock",
+    "CLAUDE_CODE_MESSAGING_TOKEN": "<redacted>",
+    "CLAUDE_CODE_SESSION_ATTENDED": "0",
+    "CLAUDE_CODE_SESSION_ID": "3cd8cab4-ade6-4218-aa57-c033a2149bef",
+    "CLAUDE_CODE_STARTER_READS_FOLDER_SETTINGS": "0",
+    "CLAUDE_ENV_FILE": "/Users/dev/.claude/session-env/3cd8cab4-ade6-4218-aa57-c033a2149bef/sessionstart-hook-0.sh",
+    "CLAUDE_PID": "48330",
+    "CLAUDE_PROJECT_DIR": "/Users/dev/agent-pet/spikes/out/hook-lab",
+    "TERM": "xterm-256color",
+    "TERM_PROGRAM": "<실행기가 넣은 값>"
+  },
+  "input": {
+    "cwd": "/Users/dev/agent-pet/spikes/out/hook-lab",
+    "hook_event_name": "SessionStart",
+    "session_id": "3cd8cab4-ade6-4218-aa57-c033a2149bef",
+    "source": "startup",
+    "transcript_path": "/Users/dev/.claude/projects/-Users-dev-agent-pet-spikes-out-hook-lab/3cd8cab4-ade6-4218-aa57-c033a2149bef.jsonl"
+  },
+  "isatty": {
+    "stderr": false,
+    "stdin": false,
+    "stdout": false
+  },
+  "ppid": 48330,
+  "ts_ms": 1797310106155,
+  "warned": false
+}
