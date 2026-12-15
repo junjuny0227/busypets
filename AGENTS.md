@@ -14,8 +14,8 @@
 - 다음은 계획 2(Core)다. 브랜치 `feat/core`를 `main`에서 만든다(계획 1 결과는 `main`에 합쳤다).
 - 계획 3(아트, `feat/art`)은 계획 2와 병행할 수 있다. 계획 4는 2와 3이 합쳐진 뒤, 계획 5는 4 뒤다.
 - 계획 4는 펫 클릭이 포커스를 뺏는 문제를 푸는 Task 6(차단)을 통과해야 이어 갈 수 있다.
-- 정식 이름은 `busypets`다(2026-12-15 결정): 실행 파일·패키지 `busypets`, 번들 ID `io.github.junjuny0227.busypets`, 저장소 `junjuny0227/busypets`, 환경 변수 접두사 `BUSYPETS_`. 스펙 파일 이름과 로컬 폴더 이름 `agent-pet`은 기존 참조 때문에 그대로 둔다. 계획 1 결과 문서와 샘플의 `agent-pet`은 당시 기록이라 바꾸지 않는다.
-- 사용자가 아직 정하지 않은 것: 저장소 라이선스. 계획 5를 시작하기 전에 묻는다.
+- 정식 이름은 `busypets`다(2026-12-15 결정): 실행 파일·패키지 `busypets`, 번들 ID `io.github.junjuny0227.busypets`, 저장소 `junjuny0227/busypets`, 환경 변수 접두사 `BUSYPETS_`. 저장소는 `junjuny0227/busypets`(로컬 `~/Developer/junjuny0227/busypets`)이고, 이전 로컬 저장소 `agent-pet`의 기록을 합쳐 가져왔다. 스펙 파일 이름 `2026-12-15-agent-pet-design.md`는 기존 참조 때문에 그대로 둔다. 계획 1 결과 문서와 샘플의 `agent-pet`은 당시 기록이라 바꾸지 않는다.
+- 저장소 라이선스는 MIT다(루트 `LICENSE`, 2026-12-15). 사용자가 정할 것으로 남은 항목은 없다.
 - 각 계획을 시작하기 전에 그 계획의 Global Constraints, Review Focus, 끝의 "변경 기록"을 읽는다.
 
 ## 빌드와 테스트
