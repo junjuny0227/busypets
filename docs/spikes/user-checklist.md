@@ -15,6 +15,8 @@
   > trust_level = "trusted"
   > ```
 
+  실제 줄은 `grep -n 'hook-lab' ~/.codex/config.toml`로 찾는다.
+
   Codex 시나리오(Task 3)에도 이 항목이 필요하다. 끝날 때 실행자가 이 항목을 남길지 지울지 묻는다.
 - 결과는 절마다 따로 돌려줘도 되고, 한꺼번에 줘도 된다. `spikes/out` 아래 로그는 실행자가 직접 읽는다.
 - 대화형 세션은 사용자의 전역 hook이 켜진 채로 돈다. 전역 hook이 어떤 동작을 막을 수 있다. 그러면 에이전트가 다시 시도하게 한다.
@@ -26,7 +28,8 @@
 ### 준비 (레포 루트에서)
 
 ```sh
-cd "$(git rev-parse --show-toplevel)"   # 이미 레포 루트라면 생략
+cd <agent-pet 레포 경로>   # 새 터미널을 열고 agent-pet 레포 루트로 이동
+test -f spikes/hook-lab.sh && echo OK
 cargo build --release --manifest-path spikes/probe/Cargo.toml
 sh spikes/hook-lab.sh
 rm -f spikes/out/hooks.jsonl
@@ -79,7 +82,8 @@ cd spikes/out/hook-lab && HOOKLOG_WARN=1 claude
 ### 준비 (레포 루트에서, 한 번만)
 
 ```sh
-cd "$(git rev-parse --show-toplevel)"
+cd <agent-pet 레포 경로>   # agent-pet 레포 루트로 이동(hook-lab 폴더 안이 아니어야 한다)
+test -f spikes/hook-lab.sh && echo OK
 cargo build --release --manifest-path spikes/probe/Cargo.toml
 sh spikes/hook-lab.sh
 rm -f spikes/out/hooks.jsonl
@@ -210,7 +214,8 @@ cargo run --release --manifest-path spikes/probe/Cargo.toml --bin overlay
 2. 항목 5: 기본 실행과 `--panel` 실행 각각에서 포커스를 뺏었는지(예/아니오).
 3. 항목 6: 열린 메뉴에서 `tick N`이 바로 갱신됐는지, 다시 열 때만 갱신됐는지.
 4. 항목 8: 원이 Dock 위에 보였는지, Dock에 가려졌는지(자동 가리기 켬·끔 각각).
-5. `종료`로 끝냈다면 터미널 마지막 줄 `winit CursorMoved count: hittest off=… on=…`.
+5. `--panel`로 실행 중 `종료`했을 때 crash 여부.
+6. `종료`로 끝냈다면 터미널 마지막 줄 `winit CursorMoved count: hittest off=… on=…`.
 
 ## Task 6 — 슬라임 7마리 오버레이 보기
 
@@ -250,7 +255,7 @@ cargo run --release --manifest-path spikes/probe/Cargo.toml --bin overlay -- --p
 
 목적: 질문 8을 실제 다운로드 조건에서 확인한다. ad-hoc 서명한 앱을 격리 표시(quarantine)가 붙은 dmg로 받았을 때 다음을 본다. (1) Gatekeeper가 어떻게 막고 "그래도 열기"로 어떻게 풀리는지. (2) dmg에서 바로 열면 App Translocation 경로에서 도는지, 앱이 그것을 알아채는지. (3) 승인 전후에 hook 명령(`/Applications/ProbeAgentPet.app/Contents/MacOS/probe_app hook`)이 도는지. (4) 로그인 항목을 `SMAppService`와 LaunchAgent 중 무엇으로 할지.
 
-실행자가 자동으로 확인한 것: ad-hoc 서명(`Signature=adhoc`), `codesign --verify --deep --strict` 통과, dmg 안에 앱과 `Applications` 바로가기가 있음, 격리 표시가 없어도 `spctl --assess` 결과는 `rejected`, 번들 안의 `probe_app hook`은 종료 코드 0이고 출력이 없음, `open`으로 띄운 앱이 로그에 `translocation=false sec_translocate_exe=false sec_translocate_bundle=false`를 적음. 격리 표시가 붙은 앱을 실제로 열어 보는 것, 시스템 설정 클릭, 로그아웃은 사람만 할 수 있다.
+실행자가 자동으로 확인한 것: ad-hoc 서명(`Signature=adhoc`), `codesign --verify --deep --strict` 통과, dmg 안에 앱과 `Applications` 바로가기가 있음, 격리 표시가 없어도 `spctl --assess` 결과는 `rejected`, 번들 안의 `probe_app hook`은 종료 코드 0이고 출력이 없음, (`sec_translocate_bundle`을 추가하기 전 빌드로) `open`으로 띄운 앱이 로그에 `translocation=false sec_translocate=false`를 적음. 새 빌드는 `hook` 하위 명령만 실행해 봤고, 앱을 띄워 새 `sec_translocate_exe`/`sec_translocate_bundle` 줄을 본 적은 없음. 격리 표시가 붙은 앱을 실제로 열어 보는 것, 시스템 설정 클릭, 로그아웃은 사람만 할 수 있다.
 
 ### 로그와 메뉴
 
@@ -272,7 +277,7 @@ tail -F ~/Library/Logs/agentpet-probe/probe-app.log
 ### 준비 (레포 루트에서. 실행자가 하거나 사용자가 직접)
 
 ```sh
-cd <agent-pet 레포 루트>
+cd <agent-pet 레포 경로>   # agent-pet 레포 루트
 cargo build --release --manifest-path spikes/probe/Cargo.toml
 sh spikes/bundle.sh
 cp spikes/out/ProbeAgentPet.dmg ~/Downloads/ && xattr -w com.apple.quarantine "0083;$(printf %x $(date +%s));Safari;" ~/Downloads/ProbeAgentPet.dmg
@@ -306,12 +311,12 @@ ls -d /Applications/ProbeAgentPet.app 2>/dev/null && echo "이전 실험 사본�
    - 승인한 뒤 3번 명령을 다시 실행해 결과를 적는다. 기대값: 출력 없음, `0`, 로그에 `hook event=- bytes=2 exe=/Applications/…` 한 줄.
    - hook-lab의 Claude Code PreToolUse hook을 이 실행 파일로 바꾸고(나머지 이벤트는 그대로 hooklog), 대화형 세션에서 도구를 쓰게 한다:
      ```sh
-     cd <agent-pet 레포 루트>
+     cd <agent-pet 레포 경로>   # agent-pet 레포 루트
      PROBE_APP_HOOK=1 sh spikes/hook-lab.sh
      grep -n '"PreToolUse"' spikes/out/hook-lab/.claude/settings.local.json   # …/probe_app hook 이 보여야 한다
      cd spikes/out/hook-lab && claude
      ```
-     세션에 `src/lib.rs를 읽고 한 줄로 요약해 줘`를 보낸다. 로그에 `hook event=PreToolUse … exe=/Applications/ProbeAgentPet.app/Contents/MacOS/probe_app` 줄이 찍히는지 본다. `/exit`로 끝낸 뒤 hook-lab 설정을 되돌린다: `cd <agent-pet 레포 루트> && sh spikes/hook-lab.sh`
+     세션에 `src/lib.rs를 읽고 한 줄로 요약해 줘`를 보낸다. 로그에 `hook event=PreToolUse … exe=/Applications/ProbeAgentPet.app/Contents/MacOS/probe_app` 줄이 찍히는지 본다. `/exit`로 끝낸 뒤 hook-lab 설정을 되돌린다: `cd <agent-pet 레포 경로> && sh spikes/hook-lab.sh`
 5. **로그인 항목을 확인한다.** `/Applications`에서 띄운 앱의 메뉴로 한다.
    - **SMAppService**:
      1. `로그인 항목 켜기 (SMAppService)`를 누른다. 로그의 `menu sm-on register=… status=…` 줄, 메뉴 상태 행, 뜨는 macOS 알림 문구를 적는다.
