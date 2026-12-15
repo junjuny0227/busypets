@@ -568,6 +568,21 @@ fn stop_reasons() {
             ok: false
         })
     );
+    // 백그라운드 작업이 남아 있어도(fullyIdle false) 취소·에러는 버리지 않는다
+    let mut req = fixture_request(&fx("Stop.not-idle.json"));
+    req.payload["terminationReason"] = json!("USER_CANCELED");
+    assert_eq!(
+        AntigravityConnector.parse(&req, NOW).map(|e| e.kind),
+        Some(EventKind::Interrupt)
+    );
+    req.payload["terminationReason"] = json!("ERROR");
+    assert_eq!(
+        AntigravityConnector.parse(&req, NOW).map(|e| e.kind),
+        Some(EventKind::ToolEnd {
+            tool: None,
+            ok: false
+        })
+    );
     let mut req = fixture_request(&fx("Stop.json"));
     for reason in ["MAX_INVOCATIONS", "TERMINAL_STEP_TYPE", "INJECTED_RESPONSE"] {
         req.payload["terminationReason"] = json!(reason);
@@ -597,6 +612,59 @@ fn failed_tools_end_not_ok() {
         AntigravityConnector.parse(&req, NOW).map(|e| e.kind),
         Some(EventKind::ToolEnd { ok: false, .. })
     ));
+}
+
+/// 표식 없는 `busypets` 키는 사용자 것이므로 덮어쓰지 않고 거절한다.
+#[test]
+fn install_refuses_foreign_busypets_key() {
+    let home = tempfile::tempdir().unwrap();
+    let c = AntigravityConnector;
+    let mut doc = foreign_hooks();
+    doc[HOOK_NAME] = json!({ "Stop": [{ "type": "command", "command": "say done" }] });
+    let text = write_hooks(home.path(), &doc);
+    assert!(matches!(
+        c.install(home.path(), Path::new("/New/busypets")),
+        Err(AgentError::InvalidConfig { .. })
+    ));
+    assert_eq!(fs::read_to_string(hooks_path(home.path())).unwrap(), text);
+    assert!(
+        !home
+            .path()
+            .join(".gemini/config/hooks.json.busypets.bak")
+            .exists()
+    );
+}
+
+/// 사용자가 끈 우리 hook(`"enabled": false`)은 다시 설치해도 꺼진 채 둔다.
+#[test]
+fn install_keeps_enabled_flag() {
+    let home = tempfile::tempdir().unwrap();
+    let c = AntigravityConnector;
+    write_hooks(home.path(), &foreign_hooks());
+    c.install(home.path(), Path::new("/Old/busypets")).unwrap();
+    let mut doc = read_hooks(home.path());
+    doc[HOOK_NAME]["enabled"] = json!(false);
+    write_hooks(home.path(), &doc);
+    let new = Path::new("/New/busypets");
+    assert!(!c.is_installed(home.path(), new));
+
+    c.install(home.path(), new).unwrap();
+    let doc = read_hooks(home.path());
+    assert_eq!(doc[HOOK_NAME]["enabled"], json!(false));
+    assert_eq!(
+        commands(&doc, "Stop"),
+        vec![hook_cmd(new, AgentId::Antigravity, None)]
+    );
+    assert!(c.is_installed(home.path(), new));
+    assert!(c.has_entries(home.path()));
+
+    // 다시 설치해도 바뀌지 않는다
+    let before = fs::read(hooks_path(home.path())).unwrap();
+    c.install(home.path(), new).unwrap();
+    assert_eq!(fs::read(hooks_path(home.path())).unwrap(), before);
+
+    c.uninstall(home.path()).unwrap();
+    assert_eq!(read_hooks(home.path()), foreign_hooks());
 }
 
 #[test]

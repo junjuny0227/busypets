@@ -16,10 +16,10 @@
 //! | PreToolUse | ToolStart(`edit_file`·`write_file`은 Edit, `read_file`은 Read, `run_command`는 Exec) |
 //! | PostToolUse | ToolEnd(`error`가 있거나 `run_command`의 종료 코드가 0이 아니면 ok:false) |
 //! | Stop(서브에이전트) | SubagentStop(id = 서브에이전트 `conversationId`) |
-//! | Stop(루트, `fullyIdle` false) | 무시(서브에이전트·백그라운드 작업이 돌고 있고 끝나면 다시 PreInvocation이 온다) |
-//! | Stop(루트, `terminationReason` USER_CANCELED) | Interrupt |
-//! | Stop(루트, `terminationReason` ERROR) | ToolEnd(tool 없음, ok:false): 에러 표시 |
-//! | Stop(루트, 그 밖) | Stop |
+//! | Stop(루트, `terminationReason` USER_CANCELED) | Interrupt(`fullyIdle`과 상관없이) |
+//! | Stop(루트, `terminationReason` ERROR) | ToolEnd(tool 없음, ok:false): 에러 표시(`fullyIdle`과 상관없이) |
+//! | Stop(루트, 그 밖, `fullyIdle` false) | 무시(서브에이전트·백그라운드 작업이 돌고 있고 끝나면 다시 PreInvocation이 온다) |
+//! | Stop(루트, 그 밖) | Stop(Tracker가 남은 서브에이전트 수를 지운다) |
 //!
 //! `invoke_subagent`는 서브에이전트를 만들고 바로 끝나므로(비동기, 실측) 서브에이전트 수는 이 도구가
 //! 아니라 서브에이전트 대화의 SessionStart·Stop으로 센다. SessionEnd·UserPromptSubmit·승인 대기 이벤트는
@@ -76,6 +76,7 @@ impl AntigravityConnector {
         let handler = json!({
             "type": "command",
             "command": hook_cmd(exe, AgentId::Antigravity, None),
+            // 단위는 초다(공식 문서 "Timeout in seconds. Defaults to `30`", 2026-12-16 확인).
             "timeout": 5,
         });
         let events: Map<String, Value> = ANTIGRAVITY_EVENTS
@@ -99,6 +100,20 @@ impl AntigravityConnector {
             _ => None,
         }
     }
+}
+
+/// 설치한 뒤 사용자가 바꿀 수 있어 설치가 지키는 필드(공식 스키마의 `enabled`).
+const KEPT_FIELDS: [&str; 1] = ["enabled"];
+
+/// `"busypets"` 키 값에서 지키는 필드를 뺀 것(이벤트 키만).
+fn events_only(v: &Value) -> Value {
+    let mut v = v.clone();
+    if let Some(m) = v.as_object_mut() {
+        for f in KEPT_FIELDS {
+            m.shift_remove(f);
+        }
+    }
+    v
 }
 
 /// 값 안 어디든 표식이 든 문자열이 있는가.
@@ -216,7 +231,9 @@ impl Connector for AntigravityConnector {
     }
 
     fn is_installed(&self, home: &Path, exe: &Path) -> bool {
-        Self::read(home).is_some_and(|doc| doc.get(HOOK_NAME) == Some(&Self::entry(exe)))
+        Self::read(home)
+            .and_then(|doc| doc.get(HOOK_NAME).map(events_only))
+            .is_some_and(|v| v == Self::entry(exe))
     }
 
     fn has_entries(&self, home: &Path) -> bool {
@@ -224,6 +241,8 @@ impl Connector for AntigravityConnector {
     }
 
     /// `"busypets"` 키 하나만 쓴다(있으면 그 자리에서 바꾼다). 다른 hook 이름은 건드리지 않는다.
+    /// 같은 이름 키에 표식이 없으면 사용자 것이므로 덮어쓰지 않고 InvalidConfig로 거절한다. 표식이
+    /// 있으면 이벤트 키만 바꾸고 `enabled`는 그대로 둔다(사용자가 끈 hook을 다시 켜지 않는다).
     /// 이미 같으면 쓰지 않고, 있던 파일은 처음 한 번 `<파일>.busypets.bak`으로 백업한다.
     fn install(&self, home: &Path, exe: &Path) -> Result<(), AgentError> {
         let path = Self::hooks_path(home);
@@ -235,7 +254,23 @@ impl Connector for AntigravityConnector {
         let Some(root) = after.as_object_mut() else {
             return Err(AgentError::invalid(&path, "top level is not a JSON object"));
         };
-        root.insert(HOOK_NAME.to_owned(), Self::entry(exe));
+        let mut entry = Self::entry(exe);
+        if let Some(old) = root.get(HOOK_NAME) {
+            if !has_marker(old) {
+                return Err(AgentError::invalid(
+                    &path,
+                    "a \"busypets\" hook without the busypets marker already exists",
+                ));
+            }
+            if let (Some(old), Some(new)) = (old.as_object(), entry.as_object_mut()) {
+                for f in KEPT_FIELDS {
+                    if let Some(v) = old.get(f) {
+                        new.insert(f.to_owned(), v.clone());
+                    }
+                }
+            }
+        }
+        root.insert(HOOK_NAME.to_owned(), entry);
         config_merge::write_if_changed(&path, original.as_deref(), &before, &after)?;
         Ok(())
     }
@@ -283,7 +318,7 @@ impl Connector for AntigravityConnector {
             "Stop" if subagent => EventKind::SubagentStop {
                 id: Some(conversation.to_owned()),
             },
-            "Stop" if p.get("fullyIdle").and_then(Value::as_bool) == Some(false) => return None,
+            // 취소·에러는 백그라운드 작업이 남아 있어도(`fullyIdle` false) 턴 끝으로 본다.
             "Stop" => match str_field(p, "terminationReason") {
                 Some("USER_CANCELED") => EventKind::Interrupt,
                 // 에러 전용 이벤트가 없어 실패한 도구 끝으로 에러를 잠깐 보인다.
@@ -291,6 +326,7 @@ impl Connector for AntigravityConnector {
                     tool: None,
                     ok: false,
                 },
+                _ if p.get("fullyIdle").and_then(Value::as_bool) == Some(false) => return None,
                 _ => EventKind::Stop,
             },
             // 같은 턴의 다음 모델 호출, 서브에이전트의 PreInvocation, PostInvocation 등.

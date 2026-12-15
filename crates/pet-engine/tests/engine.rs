@@ -1297,6 +1297,12 @@ fn post_edit_warning_respects_dedupe() {
     // 10분 안의 같은 쌍·파일·함수는 다시 경고하지 않는다.
     let (pre, second) = agy_edits(&e, &lab.b, AGY_B, v1, v2, T0 + 60_000);
     assert_eq!((pre.as_str(), second.as_str()), ("", ""));
+    // 함수를 못 찾아 경고가 빠진 것이 아니라 같은 충돌의 중복 억제인지 본다.
+    e.recompute(T0 + 60_050);
+    let snap = e.snapshot();
+    let c = &snap.conflicts[0];
+    assert_eq!(c.function.as_deref(), Some("greet"));
+    assert_eq!(c.warned_at_ms, Some(T0 + 31));
 
     // 10분이 지나면 다시 경고한다.
     let (_, third) = agy_edits(&e, &lab.b, AGY_B, v2, v3, T0 + 31 + 600_000);

@@ -93,7 +93,7 @@ pub enum EventKind {
         ok: bool,
     },
     PermissionWait,
-    /// id가 None이면 이름 없는 개수로 센다(Copilot `task`, Antigravity `invoke_subagent`).
+    /// id가 None이면 이름 없는 개수로 센다(Copilot `task`).
     SubagentStart {
         id: Option<String>,
     },
