@@ -46,11 +46,29 @@ pub fn load_config(path: &Path) -> AppConfig {
         .unwrap_or_default()
 }
 
-/// 기존 파일의 모르는 키와 주석을 남기고 우리 키만 고쳐 쓴다. 기존 파일이 틀린 TOML이면 새로 쓴다.
+/// 기존 파일의 모르는 키와 주석을 남기고 우리 키만 고쳐 쓴다.
+///
+/// 기존 파일을 `load_config`가 읽지 못하면(틀린 TOML, 틀린 값 형식, UTF-8 아님) 덮어쓰기 전에
+/// 원본을 `config.toml.broken`(이미 있으면 `.broken.1`, `.broken.2` …)으로 복사해 둔다.
+/// 백업을 만들지 못하거나 기존 파일을 읽지 못하면(권한 등) 쓰지 않고 오류를 돌려준다.
 pub fn save_config(path: &Path, cfg: &AppConfig) -> io::Result<()> {
-    let mut doc = std::fs::read_to_string(path)
-        .ok()
-        .and_then(|text| text.parse::<DocumentMut>().ok())
+    let existing = match std::fs::read(path) {
+        Ok(bytes) => Some(bytes),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => None,
+        Err(e) => return Err(e),
+    };
+    let text = existing
+        .as_deref()
+        .and_then(|b| std::str::from_utf8(b).ok());
+    let readable = text.is_some_and(|t| toml::from_str::<AppConfig>(t).is_ok());
+    if let Some(bytes) = &existing
+        && !readable
+    {
+        backup_broken(path, bytes)?;
+    }
+    // 형식만 틀린 TOML이면 주석과 모르는 키는 살린다. 문법이 틀리면 새 문서로 쓴다.
+    let mut doc = text
+        .and_then(|t| t.parse::<DocumentMut>().ok())
         .unwrap_or_default();
     doc["name_tags"] = value(cfg.name_tags);
     doc["conflict_warnings"] = value(cfg.conflict_warnings);
@@ -74,6 +92,34 @@ pub fn save_config(path: &Path, cfg: &AppConfig) -> io::Result<()> {
     let tmp = path.with_extension("toml.tmp");
     std::fs::write(&tmp, doc.to_string())?;
     std::fs::rename(&tmp, path)
+}
+
+/// 깨진 설정 원본을 아직 없는 이름으로 남긴다(기존 백업은 덮어쓰지 않는다).
+fn backup_broken(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    let base = format!("{}.broken", path.display());
+    for n in 0..1_000u32 {
+        let name = if n == 0 {
+            base.clone()
+        } else {
+            format!("{base}.{n}")
+        };
+        match std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&name)
+        {
+            Ok(mut f) => {
+                use std::io::Write;
+                return f.write_all(bytes).and_then(|_| f.sync_all());
+            }
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(e),
+        }
+    }
+    Err(io::Error::new(
+        io::ErrorKind::AlreadyExists,
+        "too many config.toml.broken backups",
+    ))
 }
 
 fn set_list(doc: &mut DocumentMut, key: &str, list: Option<&[String]>) {

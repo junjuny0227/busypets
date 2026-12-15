@@ -61,12 +61,17 @@ struct Lab {
 }
 
 fn lab() -> Lab {
+    lab_with(SRC)
+}
+
+/// `src/lib.rs` 내용을 정해 만드는 `lab`.
+fn lab_with(src: &str) -> Lab {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path().canonicalize().unwrap();
     let a = root.join("api");
     std::fs::create_dir_all(a.join("src")).unwrap();
     git(&a, &["init", "-q", "-b", "main"]);
-    std::fs::write(a.join("src/lib.rs"), SRC).unwrap();
+    std::fs::write(a.join("src/lib.rs"), src).unwrap();
     std::fs::write(a.join(".gitignore"), "target/\n").unwrap();
     git(&a, &["add", "-A"]);
     git(&a, &["commit", "-q", "-m", "init"]);
@@ -863,4 +868,221 @@ fn config_round_trip() {
     assert_eq!(load_config(&path), AppConfig::default(), "broken TOML");
     std::fs::write(&path, "name_tags = \"yes\"").unwrap();
     assert_eq!(load_config(&path), AppConfig::default(), "wrong type");
+}
+
+/// 레포 정보와 프로세스 조회가 모두 200ms씩 걸리는 엔진을 `start_with`로 띄운다.
+fn slow_lookup_engine(data_dir: &Path) -> pet_engine::EngineHandle {
+    let e = Engine::new(
+        EngineConfig::new(
+            data_dir.to_path_buf(),
+            "busypets".into(),
+            AppConfig::default(),
+        ),
+        all_connectors(),
+    )
+    .with_merge_check(|_, _| Ok(vec![]))
+    .with_proc_info(|_| {
+        std::thread::sleep(Duration::from_millis(200));
+        None
+    })
+    .with_repo_info(|cwd| {
+        std::thread::sleep(Duration::from_millis(200));
+        pet_git::repo_info(cwd)
+    });
+    pet_engine::start_with(e).unwrap()
+}
+
+#[test]
+fn first_reply_is_immediate_with_slow_lookups() {
+    let _g = serial();
+    let lab = lab();
+    let data = tempfile::tempdir().unwrap();
+    let h = slow_lookup_engine(data.path());
+    let e = h.engine();
+
+    let started = Instant::now();
+    let reply = e.handle(
+        claude("SessionStart.json", &lab.a, CLAUDE_A, "cli", |_| {}),
+        T0,
+    );
+    let took = started.elapsed();
+    assert_eq!(reply.stdout, "");
+    assert!(
+        took < Duration::from_millis(20),
+        "first SessionStart reply took {took:?}"
+    );
+
+    e.flush();
+    let snap = e.snapshot();
+    assert_eq!(snap.sessions.len(), 1);
+    assert_eq!(snap.sessions[0].repo.as_deref(), Some("api"));
+    h.shutdown();
+}
+
+#[test]
+fn session_events_apply_in_order() {
+    let _g = serial();
+    let lab = lab();
+    let data = tempfile::tempdir().unwrap();
+    let h = slow_lookup_engine(data.path());
+    let e = h.engine();
+
+    // 앞의 두 이벤트는 작업 큐에서 200ms 이상 걸린다. 수정 직전(PreToolUse)은 곧바로 답하지만
+    // 상태 반영은 큐 뒤에 줄 선다. 순서가 뒤집히면 PromptSubmit이 열린 Edit를 닫아 Thinking이 된다.
+    let started = Instant::now();
+    claude_start(&e, &lab.a, CLAUDE_A, "cli", T0);
+    e.handle(
+        claude("UserPromptSubmit.json", &lab.a, CLAUDE_A, "cli", |_| {}),
+        T0 + 1,
+    );
+    let pre = e.handle(
+        claude_edit("PreToolUse.json", &lab.a, CLAUDE_A, "cli", ADD_BODY, ADD_A),
+        T0 + 2,
+    );
+    let took = started.elapsed();
+    assert_eq!(pre.stdout, "");
+    assert!(
+        took < Duration::from_millis(60),
+        "three replies took {took:?}"
+    );
+
+    e.flush();
+    let snap = e.snapshot();
+    assert_eq!(snap.sessions.len(), 1);
+    assert_eq!(snap.sessions[0].info.state, PetState::Typing);
+    assert_eq!(snap.sessions[0].info.last_event_ms, T0 + 2);
+    h.shutdown();
+}
+
+#[test]
+fn same_function_warns_in_large_file() {
+    let _g = serial();
+    // 1,500줄이 넘는 파일의 끝에 `add`와 `mul`이 있다.
+    let mut src = String::new();
+    for i in 0..1_500 {
+        src.push_str(&format!("pub fn f{i}() -> u32 {{ {i} }}\n"));
+    }
+    src.push_str(SRC);
+    assert!(src.lines().count() > 1_500);
+    let lab = lab_with(&src);
+    let e = engine(AppConfig::default());
+    a_edited_add_b_prompted(&e, &lab);
+
+    let out = codex_pre(&e, &lab, &lab.b, CODEX_B, ADD_BODY, ADD_B, T0 + 30);
+    let text = context(&out);
+    assert!(
+        text.starts_with("⚠ busypets: Another agent is editing the same function."),
+        "{text}"
+    );
+    assert!(text.contains("`add()` in src/lib.rs"), "{text}");
+}
+
+#[test]
+fn detached_heads_compare_commits() {
+    let _g = serial();
+    let calls = Arc::new(AtomicUsize::new(0));
+    let run = |advance_b: bool| -> usize {
+        let lab = lab();
+        // b를 브랜치 없이(detached) main과 같은 커밋에 둔다.
+        git(&lab.b, &["checkout", "-q", "--detach", "main"]);
+        if advance_b {
+            std::fs::write(lab.b.join("note.txt"), "b\n").unwrap();
+            git(&lab.b, &["add", "note.txt"]);
+            git(&lab.b, &["commit", "-q", "-m", "b"]);
+        }
+        let counter = calls.clone();
+        let before = calls.load(Ordering::SeqCst);
+        let e = Engine::new(
+            EngineConfig::new(
+                PathBuf::from("/nonexistent-data"),
+                "busypets".into(),
+                AppConfig::default(),
+            ),
+            all_connectors(),
+        )
+        .with_proc_info(|_| None)
+        .with_merge_check(move |_, _| {
+            counter.fetch_add(1, Ordering::SeqCst);
+            Ok(vec![])
+        });
+        a_edited_add_b_prompted(&e, &lab);
+        codex_pre(&e, &lab, &lab.b, CODEX_B, ADD_BODY, ADD_B, T0 + 30);
+        codex_post(&e, &lab, &lab.b, CODEX_B, ADD_BODY, ADD_B, T0 + 40);
+        e.recompute(T0 + 50);
+        assert_eq!(levels(&e.snapshot()), vec![2]);
+        calls.load(Ordering::SeqCst) - before
+    };
+    assert_eq!(run(false), 0, "same HEAD commit: no merge check");
+    assert_eq!(run(true), 1, "different HEAD commits: merge check");
+}
+
+#[test]
+fn merge_available_reflects_git() {
+    let _g = serial();
+    let e = Engine::new(
+        EngineConfig::new(
+            PathBuf::from("/nonexistent-data"),
+            "busypets".into(),
+            AppConfig::default(),
+        ),
+        all_connectors(),
+    );
+    assert_eq!(e.merge_available(), pet_git::merge_supported());
+    // 머지 확인을 바꿔 끼우면(테스트) 쓸 수 있다고 본다.
+    assert!(engine(AppConfig::default()).merge_available());
+}
+
+#[test]
+fn save_config_keeps_broken_file() {
+    let _g = serial();
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("config.toml");
+    for (i, text) in [
+        "# my notes\npet = \"cat\"\nname_tags = [not toml\n",
+        "pet = \"dog\"\nname_tags = \"yes\"\n",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        std::fs::write(&path, text).unwrap();
+        assert_eq!(load_config(&path), AppConfig::default());
+        let cfg = AppConfig {
+            onboarded: true,
+            ..AppConfig::default()
+        };
+        save_config(&path, &cfg).unwrap();
+        assert_eq!(load_config(&path), cfg);
+        // 깨진 원본은 그대로 남는다. 이미 백업이 있으면 덮어쓰지 않고 다음 이름을 쓴다.
+        let backup = match i {
+            0 => dir.path().join("config.toml.broken"),
+            _ => dir.path().join("config.toml.broken.1"),
+        };
+        assert_eq!(std::fs::read_to_string(&backup).unwrap(), text);
+    }
+}
+
+#[test]
+fn shutdown_stops_server() {
+    let _g = serial();
+    let lab = lab();
+    let data = tempfile::tempdir().unwrap();
+    let h = pet_engine::start_with(engine_cfg(EngineConfig::new(
+        data.path().to_path_buf(),
+        "busypets".into(),
+        AppConfig::default(),
+    )))
+    .unwrap();
+    let socket = h.socket_path().to_path_buf();
+    let req = claude("SessionStart.json", &lab.a, CLAUDE_A, "cli", |_| {});
+    let reply = pet_ipc::send(&socket, &req, Duration::from_secs(2));
+    assert_eq!(reply.map(|r| r.stdout), Some(String::new()));
+    let e = h.engine();
+    e.flush();
+    assert_eq!(e.snapshot().sessions.len(), 1);
+
+    let started = Instant::now();
+    h.shutdown();
+    assert!(started.elapsed() < Duration::from_secs(2));
+    assert!(!socket.exists(), "socket removed");
+    assert!(pet_ipc::send(&socket, &req, Duration::from_millis(200)).is_none());
 }

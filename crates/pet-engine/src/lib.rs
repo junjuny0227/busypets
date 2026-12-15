@@ -13,7 +13,7 @@ use std::thread::JoinHandle;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use pet_agents::Connector;
-use pet_ipc::{HookReply, Server, socket_path};
+use pet_ipc::{HookReply, Server, ServerHandle, socket_path};
 
 pub use config::{AppConfig, load_config, save_config};
 pub use engine::{Engine, EngineConfig, ProcInfo, default_proc_info};
@@ -32,6 +32,7 @@ pub fn now_ms() -> u64 {
 pub struct EngineHandle {
     engine: Arc<Engine>,
     socket: PathBuf,
+    server: ServerHandle,
     stopped: Arc<AtomicBool>,
     tick_stop: Option<Sender<()>>,
     threads: Vec<JoinHandle<()>>,
@@ -46,28 +47,45 @@ impl EngineHandle {
         &self.socket
     }
 
-    /// tick과 재계산 스레드를 멈추고 소켓 파일을 지운다. 이 뒤로 오는 요청은 빈 응답이다.
-    /// (`pet_ipc::Server`에는 멈추는 방법이 없어 서버 스레드는 accept에서 기다린 채 남는다.)
+    /// 소켓 서버, 이벤트·tick·재계산 스레드를 모두 멈추고 기다린다. 소켓 파일은 지운다.
+    /// 큐에 남은 이벤트는 버린다.
     pub fn shutdown(mut self) {
         self.stopped.store(true, Ordering::SeqCst);
+        self.server.stop();
         self.tick_stop.take();
         self.engine.stop_worker();
+        self.engine.stop_events();
         for t in self.threads.drain(..) {
             let _ = t.join();
         }
-        let _ = std::fs::remove_file(&self.socket);
     }
 }
 
-/// 소켓 서버, 1,000ms tick, 재계산 작업을 각각 스레드로 띄운다.
+/// 엔진을 만들어 `start_with`로 띄운다.
 pub fn start(cfg: EngineConfig, connectors: Vec<Box<dyn Connector>>) -> io::Result<EngineHandle> {
-    std::fs::create_dir_all(&cfg.data_dir)?;
-    let socket = socket_path(&cfg.data_dir);
+    start_with(Engine::new(cfg, connectors))
+}
+
+/// 소켓 서버, 이벤트 큐, 1,000ms tick, 재계산 작업을 각각 스레드로 띄운다.
+/// 소켓은 `engine.data_dir()`에서 정한다.
+pub fn start_with(engine: Engine) -> io::Result<EngineHandle> {
+    std::fs::create_dir_all(engine.data_dir())?;
+    let socket = socket_path(engine.data_dir());
     let server = Server::bind(&socket)?;
-    let engine = Arc::new(Engine::new(cfg, connectors));
+    let server_handle = server.handle();
+    let engine = Arc::new(engine);
+    // 서버가 요청을 받기 전에 이벤트 큐를 이벤트 스레드로 돌린다.
+    engine.use_event_thread();
     let stopped = Arc::new(AtomicBool::new(false));
 
-    {
+    let events = {
+        let engine = engine.clone();
+        std::thread::Builder::new()
+            .name("pet-engine-events".into())
+            .spawn(move || engine.run_events())?
+    };
+
+    let server_thread = {
         let engine = engine.clone();
         let stopped = stopped.clone();
         std::thread::Builder::new()
@@ -79,8 +97,8 @@ pub fn start(cfg: EngineConfig, connectors: Vec<Box<dyn Connector>>) -> io::Resu
                     }
                     engine.handle(req, now_ms())
                 })
-            })?;
-    }
+            })?
+    };
 
     let (tick_tx, tick_rx) = channel::<()>();
     let tick = {
@@ -106,8 +124,9 @@ pub fn start(cfg: EngineConfig, connectors: Vec<Box<dyn Connector>>) -> io::Resu
     Ok(EngineHandle {
         engine,
         socket,
+        server: server_handle,
         stopped,
         tick_stop: Some(tick_tx),
-        threads: vec![tick, worker],
+        threads: vec![server_thread, events, tick, worker],
     })
 }

@@ -1,12 +1,24 @@
 //! 엔진: hook 요청을 해석해 세션 상태, 수정 범위, 충돌, 경고를 묶는다(계획 2 Task 13).
 //!
-//! 잠금 규칙: 큰 상태는 `state` 하나에 두고, git·tree-sitter·`ps` 호출은 이 잠금을 잡지 않은 채 한다.
-//! 레포 정보 캐시(`repos`, git 실행)와 tree-sitter 캐시(`functions`)는 각각 따로 잠근다.
+//! 스레드 구조(`crate::start_with`):
+//! - 연결 스레드(`pet_ipc::Server`): `handle`. 수정 직전 요청은 캐시만 보고 곧바로 답한다.
+//!   그 밖의 요청은 에이전트 pid만 정하고(hook을 띄운 셸이 살아 있을 때 `ps`) 이벤트 큐에 넣은 뒤
+//!   빈 응답을 곧바로 준다. 수정 직전 요청의 상태 반영도 같은 큐에 넣는다.
+//! - 이벤트 스레드 하나: 큐를 도착 순서(FIFO)로 처리한다. 헤드리스 판별, 레포 정보(git),
+//!   Tracker 반영, Touch, tree-sitter 미리 계산. 한 세션의 이벤트는 도착 순서대로 반영된다.
+//! - tick 스레드, 재계산 스레드(머지 확인).
+//!
+//! `start_with` 없이 `Engine`을 직접 쓰면(테스트) `handle`이 큐를 부른 스레드에서 바로 비운다.
+//!
+//! 잠금 규칙: 큰 상태는 `state` 하나에 두고, git·tree-sitter·`ps` 호출은 어떤 잠금도 잡지 않은 채 한다.
+//! 레포 정보 캐시(`repos`)와 tree-sitter 캐시(`functions`)는 각각 따로 잠그고 짧게만 잡는다.
 //! 두 잠금을 겹쳐 잡지 않는다(`publish`의 `last_sent` → `subscribers` 순서만 예외).
 
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
@@ -19,8 +31,8 @@ use pet_core::session::{SessionInfo, Tracker, TrackerConfig};
 use pet_core::view::{RepoLabel, SessionView, Snapshot, name_tags};
 use pet_core::warning::{ConflictView, WarnPolicy, warning_text};
 use pet_git::{
-    Enclosing, GitError, RepoCache, RepoInfo, enclosing_function, locate_lines,
-    merge_conflict_files, relative_path,
+    GitError, RepoInfo, function_spans, innermost_function, locate_lines, merge_conflict_files,
+    merge_supported, relative_path, repo_info,
 };
 use pet_ipc::{HookReply, HookRequest};
 
@@ -61,12 +73,38 @@ pub struct ProcInfo {
 
 type ProcFn = Box<dyn Fn(u32) -> Option<ProcInfo> + Send + Sync>;
 type MergeFn = Box<dyn Fn(&Path, &Path) -> Result<Vec<String>, GitError> + Send + Sync>;
+type RepoFn = Box<dyn Fn(&Path) -> Option<RepoInfo> + Send + Sync>;
 type PairFile = (SessionKey, SessionKey, String);
 /// (a, b, a의 worktree, b의 worktree)
 type PairWorktrees = (SessionKey, SessionKey, PathBuf, PathBuf);
 
 /// hook 명령을 띄우는 셸. hook의 부모가 이것이면 한 단계 위가 에이전트다.
-const SHELLS: [&str; 4] = ["sh", "bash", "zsh", "dash"];
+const SHELLS: [&str; 5] = ["sh", "bash", "zsh", "dash", "fish"];
+
+/// cwd별 레포 정보를 다시 조회하는 간격(`pet_git::RepoCache`와 같다).
+const REPO_CACHE_MS: u64 = 5_000;
+
+/// 이벤트 큐의 일 하나.
+enum Job {
+    /// 수정 직전이 아닌 요청. `pid`는 큐에 넣기 전에 정한 에이전트 pid.
+    Observe {
+        conn: usize,
+        req: HookRequest,
+        ev: CommonEvent,
+        pid: Option<u32>,
+        now_ms: u64,
+    },
+    /// 이미 답한 수정 직전 요청의 상태 반영.
+    PreEdit { ev: CommonEvent },
+}
+
+#[derive(Default)]
+struct Events {
+    jobs: VecDeque<Job>,
+    /// 꺼낸 일을 처리하는 중.
+    busy: bool,
+    stop: bool,
+}
 
 /// 기본 프로세스 조회: `ps -o ppid=,args= -p <pid>`(macOS와 Linux에서 같다). 없으면 None.
 pub fn default_proc_info(pid: u32) -> Option<ProcInfo> {
@@ -149,36 +187,31 @@ struct State {
 }
 
 impl State {
-    /// Tracker에 넣고 이벤트가 들어간 세션의 snapshot 키를 돌려준다. 버려졌으면 None.
-    ///
-    /// Tracker는 별칭(Copilot `call_…`, `/clear`)을 밖에 알려 주지 않으므로, 넣기 전후 세션 요약을
-    /// 비교해 바뀐 세션을 찾는다. 한 번 찾은 별칭은 기억한다.
+    /// Tracker에 넣고 이벤트가 들어간 세션의 snapshot 키(Tracker가 보낸 키)를 돌려준다.
+    /// 버려졌으면 None. 이벤트 키와 다른 키로 갔으면(Copilot `call_…`, `/clear` 새 키) 별칭으로 기억한다.
     fn apply(&mut self, ev: &CommonEvent) -> Option<SessionKey> {
-        let before: HashMap<SessionKey, SessionInfo> = self
-            .tracker
-            .sessions()
-            .into_iter()
-            .map(|s| (s.key.clone(), s))
-            .collect();
-        self.tracker.apply(ev);
-        let after = self.tracker.sessions();
-        if after.iter().any(|s| s.key == ev.key) {
-            return Some(ev.key.clone());
+        let routed = self.tracker.apply(ev)?;
+        if routed != ev.key {
+            self.aliases.insert(ev.key.clone(), routed.clone());
         }
-        if let Some(t) = self.aliases.get(&ev.key)
-            && after.iter().any(|s| &s.key == t)
-        {
-            return Some(t.clone());
+        Some(routed)
+    }
+
+    fn is_live(&self, key: &SessionKey) -> bool {
+        self.tracker.sessions().iter().any(|s| &s.key == key)
+    }
+
+    /// 지금 Touch가 있는 파일의 모든 세션 worktree 절대 경로(tree-sitter 캐시에 남길 것).
+    fn touched_paths(&self) -> HashSet<PathBuf> {
+        let worktrees = self.worktrees_by_repo();
+        let mut keep = HashSet::new();
+        for t in self.touches.all() {
+            keep.insert(t.worktree.join(&t.file));
+            for root in worktrees.get(&t.repo_id).into_iter().flatten() {
+                keep.insert(root.join(&t.file));
+            }
         }
-        let changed: Vec<&SessionInfo> = after
-            .iter()
-            .filter(|s| before.get(&s.key).is_some_and(|b| b != *s))
-            .collect();
-        if let [one] = changed.as_slice() {
-            self.aliases.insert(ev.key.clone(), one.key.clone());
-            return Some(one.key.clone());
-        }
-        None
+        keep
     }
 
     fn canonical(&self, key: &SessionKey) -> SessionKey {
@@ -319,19 +352,30 @@ struct Sched {
 
 /// 세션, Touch, 충돌, 경고를 묶는 엔진. 여러 스레드에서 함께 쓴다(`Send + Sync`).
 pub struct Engine {
+    data_dir: PathBuf,
     app_name: String,
     recompute_ms: u64,
     merge_slow_ms: u64,
     connectors: Vec<Box<dyn Connector>>,
     proc_info: ProcFn,
     merge_check: MergeFn,
+    repo_info: RepoFn,
+    /// 머지 확인을 쓸 수 있는가(git 2.40 이상, 또는 테스트가 바꿔 끼움).
+    merge_available: bool,
     state: Mutex<State>,
-    repos: Mutex<RepoCache>,
+    /// cwd → (조회 시각, 레포 정보). git은 이 잠금 밖에서 실행한다.
+    repos: Mutex<HashMap<PathBuf, (u64, Option<RepoInfo>)>>,
     functions: Mutex<FunctionCache>,
     /// 재계산은 한 번에 하나만.
     recompute_gate: Mutex<()>,
     sched: Mutex<Sched>,
     sched_cv: Condvar,
+    /// 이벤트 큐(FIFO). `queued`면 이벤트 스레드가, 아니면 `handle`을 부른 스레드가 비운다.
+    events: Mutex<Events>,
+    events_cv: Condvar,
+    queued: AtomicBool,
+    /// 큐를 부른 스레드에서 비울 때 둘이 동시에 비우지 않게 한다.
+    drain_gate: Mutex<()>,
     subscribers: Mutex<Vec<Sender<Snapshot>>>,
     last_sent: Mutex<Option<Snapshot>>,
 }
@@ -350,12 +394,15 @@ impl Engine {
         };
         let stale_ms = tracker_cfg.stale_ms;
         Engine {
+            data_dir: cfg.data_dir,
             app_name: cfg.app_name,
             recompute_ms: cfg.recompute_ms,
             merge_slow_ms: cfg.merge_slow_ms,
             connectors,
             proc_info: Box::new(default_proc_info),
             merge_check: Box::new(merge_conflict_files),
+            repo_info: Box::new(repo_info),
+            merge_available: merge_supported(),
             state: Mutex::new(State {
                 ignore: ignore_rules(&cfg.app),
                 app: cfg.app,
@@ -375,13 +422,37 @@ impl Engine {
                 slow_repos: HashSet::new(),
                 edited_repos: HashSet::new(),
             }),
-            repos: Mutex::new(RepoCache::new()),
+            repos: Mutex::new(HashMap::new()),
             functions: Mutex::new(FunctionCache::default()),
             recompute_gate: Mutex::new(()),
             sched: Mutex::new(Sched::default()),
             sched_cv: Condvar::new(),
+            events: Mutex::new(Events::default()),
+            events_cv: Condvar::new(),
+            queued: AtomicBool::new(false),
+            drain_gate: Mutex::new(()),
             subscribers: Mutex::new(Vec::new()),
             last_sent: Mutex::new(None),
+        }
+    }
+
+    pub fn data_dir(&self) -> &Path {
+        &self.data_dir
+    }
+
+    /// 머지 확인(3단계)을 쓸 수 있는가. 설치된 git이 2.40보다 낮으면 false이고, 충돌은 2단계까지만 낸다.
+    pub fn merge_available(&self) -> bool {
+        self.merge_available
+    }
+
+    /// 레포 정보 조회를 바꾼다(테스트용). 기본은 `pet_git::repo_info`.
+    pub fn with_repo_info(
+        self,
+        f: impl Fn(&Path) -> Option<RepoInfo> + Send + Sync + 'static,
+    ) -> Engine {
+        Engine {
+            repo_info: Box::new(f),
+            ..self
         }
     }
 
@@ -403,30 +474,139 @@ impl Engine {
     ) -> Engine {
         Engine {
             merge_check: Box::new(f),
+            merge_available: true,
             ..self
         }
     }
 
     /// hook 요청 하나를 처리한다. 모르는 에이전트나 쓰지 않는 이벤트는 빈 응답이다.
+    ///
+    /// 수정 직전 요청만 경고를 답하고(캐시만 본다), 그 밖의 요청은 에이전트 pid를 정한 뒤
+    /// 이벤트 큐에 넣고 곧바로 빈 응답을 준다.
     pub fn handle(&self, req: HookRequest, now_ms: u64) -> HookReply {
-        let Some(conn) = self
+        let Some(ci) = self
             .connectors
             .iter()
-            .find(|c| c.id().as_str() == req.agent)
+            .position(|c| c.id().as_str() == req.agent)
         else {
             return HookReply::empty();
         };
-        let Some(ev) = conn.parse(&req, now_ms) else {
+        let conn = self.connectors[ci].as_ref();
+        let Some(mut ev) = conn.parse(&req, now_ms) else {
             return HookReply::empty();
         };
-        let reply = if conn.is_pre_edit(&req) {
-            self.pre_edit(conn.as_ref(), &req, ev, now_ms)
+        if conn.is_pre_edit(&req) {
+            let (reply, ev) = self.pre_edit(conn, &req, ev, now_ms);
+            // 상태 반영은 앞선 이벤트 뒤에 줄 세운다.
+            self.enqueue(Job::PreEdit { ev });
+            self.publish();
+            return reply;
+        }
+        // 에이전트 pid는 hook을 띄운 셸이 살아 있을 때 정해야 하므로 큐에 넣기 전에 한다(처음 한 번).
+        let pid = self.agent_pid(conn, &req, &ev.key);
+        ev.ppid = pid.or(req.ppid);
+        self.enqueue(Job::Observe {
+            conn: ci,
+            req,
+            ev,
+            pid,
+            now_ms,
+        });
+        HookReply::empty()
+    }
+
+    /// 지금까지 큐에 들어간 이벤트가 모두 반영될 때까지 기다린다(이벤트 스레드가 멈췄으면 바로 돌아온다).
+    pub fn flush(&self) {
+        let mut q = lock(&self.events);
+        while (!q.jobs.is_empty() || q.busy) && !q.stop {
+            q = self.events_cv.wait(q).unwrap_or_else(|e| e.into_inner());
+        }
+    }
+
+    fn enqueue(&self, job: Job) {
+        {
+            let mut q = lock(&self.events);
+            if q.stop {
+                return;
+            }
+            q.jobs.push_back(job);
+        }
+        if self.queued.load(Ordering::SeqCst) {
+            self.events_cv.notify_all();
         } else {
-            self.observe(conn.as_ref(), &req, ev, now_ms);
-            HookReply::empty()
-        };
+            self.drain();
+        }
+    }
+
+    /// 이벤트 스레드 없이 쓸 때: 부른 스레드에서 큐를 비운다.
+    fn drain(&self) {
+        let _gate = lock(&self.drain_gate);
+        while let Some(job) = self.next_job() {
+            self.run_job(job);
+        }
+    }
+
+    /// 큐에서 하나 꺼낸다. 비었으면 busy를 내리고 기다리는 쪽을 깨운다.
+    fn next_job(&self) -> Option<Job> {
+        let mut q = lock(&self.events);
+        let job = q.jobs.pop_front();
+        q.busy = job.is_some();
+        if job.is_none() {
+            self.events_cv.notify_all();
+        }
+        job
+    }
+
+    /// 이벤트 스레드를 쓰게 한다(`start_with`가 서버보다 먼저 부른다).
+    pub(crate) fn use_event_thread(&self) {
+        self.queued.store(true, Ordering::SeqCst);
+    }
+
+    /// 이벤트 스레드 본체. `stop_events`까지 큐를 도착 순서로 처리한다.
+    pub(crate) fn run_events(&self) {
+        loop {
+            let job = {
+                let mut q = lock(&self.events);
+                loop {
+                    if q.stop {
+                        q.busy = false;
+                        self.events_cv.notify_all();
+                        return;
+                    }
+                    if let Some(job) = q.jobs.pop_front() {
+                        q.busy = true;
+                        break job;
+                    }
+                    q.busy = false;
+                    self.events_cv.notify_all();
+                    q = self.events_cv.wait(q).unwrap_or_else(|e| e.into_inner());
+                }
+            };
+            self.run_job(job);
+        }
+    }
+
+    /// 이벤트 스레드를 멈춘다. 아직 처리하지 않은 이벤트는 버린다.
+    pub(crate) fn stop_events(&self) {
+        let mut q = lock(&self.events);
+        q.stop = true;
+        q.jobs.clear();
+        self.events_cv.notify_all();
+    }
+
+    fn run_job(&self, job: Job) {
+        // 이벤트 하나의 panic이 큐를 멈추지 않게 한다.
+        let _ = catch_unwind(AssertUnwindSafe(|| match job {
+            Job::Observe {
+                conn,
+                req,
+                ev,
+                pid,
+                now_ms,
+            } => self.observe(self.connectors[conn].as_ref(), &req, ev, pid, now_ms),
+            Job::PreEdit { ev } => self.apply_pre_edit(&ev),
+        }));
         self.publish();
-        reply
     }
 
     /// 1초마다: 일시 상태 만료, 조용한 시간, 끝난 프로세스의 세션 정리.
@@ -458,10 +638,38 @@ impl Engine {
             st.prune();
             st.refresh_conflicts();
         }
+        self.prune_functions();
         self.publish();
     }
 
-    /// 충돌을 다시 계산한다. 서로 다른 브랜치의 겹친 쌍만 `git merge-tree`로 3단계를 확인한다.
+    /// 어느 세션도 Touch로 가리키지 않는 파일의 tree-sitter 결과(파일 내용 포함)를 버린다.
+    fn prune_functions(&self) {
+        let keep = lock(&self.state).touched_paths();
+        lock(&self.functions).retain(|p| keep.contains(p));
+    }
+
+    /// worktree의 HEAD 커밋(`git rev-parse HEAD`). 알 수 없으면 None.
+    fn head_commit(worktree: &Path) -> Option<String> {
+        let out = Command::new("git")
+            .arg("-C")
+            .arg(worktree)
+            .args(["rev-parse", "--verify", "-q", "HEAD"])
+            .env_remove("GIT_DIR")
+            .env_remove("GIT_WORK_TREE")
+            .env_remove("GIT_INDEX_FILE")
+            .env_remove("GIT_COMMON_DIR")
+            .stdin(Stdio::null())
+            .stderr(Stdio::null())
+            .output()
+            .ok()?;
+        out.status
+            .success()
+            .then(|| String::from_utf8_lossy(&out.stdout).trim().to_string())
+            .filter(|s| !s.is_empty())
+    }
+
+    /// 충돌을 다시 계산한다. 서로 다른 브랜치(detached HEAD면 서로 다른 HEAD 커밋)의 겹친 쌍만
+    /// 머지 확인으로 3단계를 확인한다. git이 머지 확인을 지원하지 않으면 2단계까지만 낸다.
     pub fn recompute(&self, now_ms: u64) {
         let _gate = lock(&self.recompute_gate);
         let _ = now_ms;
@@ -478,13 +686,32 @@ impl Engine {
 
         // (a, b, a의 worktree, b의 worktree) → 레포, 겹친 파일
         let mut pairs: BTreeMap<PairWorktrees, (String, BTreeSet<String>)> = BTreeMap::new();
+        // worktree → HEAD 커밋(브랜치가 없는 쌍만 조회한다, 이번 재계산 안에서 한 번).
+        let mut heads: HashMap<PathBuf, Option<String>> = HashMap::new();
         for c in detect(&touches, &ignore, &HashSet::new()) {
             let find = |k: &SessionKey| touches.iter().find(|t| &t.key == k && t.file == c.file);
             let (Some(ta), Some(tb)) = (find(&c.a), find(&c.b)) else {
                 continue;
             };
-            if ta.branch == tb.branch {
+            if !self.merge_available {
                 continue;
+            }
+            match (&ta.branch, &tb.branch) {
+                (Some(x), Some(y)) if x == y => continue,
+                (Some(_), Some(_)) => {}
+                // 한쪽이라도 detached HEAD면 브랜치 이름 대신 HEAD 커밋을 비교한다.
+                _ => {
+                    let mut head = |w: &PathBuf| {
+                        heads
+                            .entry(w.clone())
+                            .or_insert_with(|| Self::head_commit(w))
+                            .clone()
+                    };
+                    let (ha, hb) = (head(&ta.worktree), head(&tb.worktree));
+                    if ha.is_some() && ha == hb {
+                        continue;
+                    }
+                }
             }
             pairs
                 .entry((
@@ -638,15 +865,50 @@ impl Engine {
                 _ => Some(p),
             }
         })?;
-        lock(&self.state).agent_pid.insert(key.clone(), pid);
-        Some(pid)
+        Some(
+            *lock(&self.state)
+                .agent_pid
+                .entry(key.clone())
+                .or_insert(pid),
+        )
     }
 
-    /// 수정 직전이 아닌 요청: 에이전트 pid, 헤드리스 판별, 레포 정보, Tracker, 수정이 끝났으면 Touch.
-    fn observe(&self, conn: &dyn Connector, req: &HookRequest, mut ev: CommonEvent, now_ms: u64) {
-        let pid = self.agent_pid(conn, req, &ev.key);
-        ev.ppid = pid.or(req.ppid);
+    /// cwd의 레포 정보. 5초 캐시이고, git은 캐시 잠금 밖에서 실행한다(같은 cwd를 겹쳐 조회할 수는 있다).
+    fn repo_lookup(&self, cwd: &Path, now_ms: u64) -> Option<RepoInfo> {
+        if let Some((at, info)) = lock(&self.repos).get(cwd)
+            && now_ms.saturating_sub(*at) < REPO_CACHE_MS
+        {
+            return info.clone();
+        }
+        let info = (self.repo_info)(cwd);
+        let mut repos = lock(&self.repos);
+        // 오래된 항목은 버린다(오래 도는 앱에서 cwd가 쌓이지 않게).
+        repos.retain(|_, (at, _)| now_ms.saturating_sub(*at) < REPO_CACHE_MS);
+        repos.insert(cwd.to_path_buf(), (now_ms, info.clone()));
+        info
+    }
 
+    /// 이미 답한 수정 직전 요청을 Tracker에 반영한다(이벤트 큐에서, 앞선 이벤트 뒤에).
+    fn apply_pre_edit(&self, ev: &CommonEvent) {
+        let mut st = lock(&self.state);
+        let routed = st.apply(ev);
+        if let (Some(k), EventKind::ToolStart(t)) = (routed, &ev.kind)
+            && t.kind == ToolKind::Edit
+        {
+            st.pending_edit.insert(k, t.clone());
+        }
+    }
+
+    /// 수정 직전이 아닌 요청(이벤트 큐에서): 헤드리스 판별, 레포 정보, Tracker, 수정이 끝났으면 Touch.
+    /// `ev.ppid`는 큐에 넣기 전에 정했다.
+    fn observe(
+        &self,
+        conn: &dyn Connector,
+        req: &HookRequest,
+        mut ev: CommonEvent,
+        pid: Option<u32>,
+        now_ms: u64,
+    ) {
         let known = lock(&self.state).known_interactive(&ev.key);
         ev.interactive = match known {
             Some(v) => v,
@@ -658,8 +920,8 @@ impl Engine {
             }
         };
 
-        // git은 `state` 잠금 밖에서(레포 캐시 잠금만 잡는다).
-        let repo = lock(&self.repos).get(&ev.cwd, now_ms);
+        // git은 어떤 잠금도 잡지 않은 채.
+        let repo = self.repo_lookup(&ev.cwd, now_ms);
 
         let (canonical, headless, edit, ignore, own_warm, worktrees) = {
             let mut st = lock(&self.state);
@@ -748,6 +1010,7 @@ impl Engine {
             }
             self.schedule_recompute(now_ms);
         }
+        self.prune_functions();
     }
 
     /// 수정이 끝난 파일 하나의 Touch. 무시 규칙이나 `.gitignore`에 걸리면 None.
@@ -762,7 +1025,7 @@ impl Engine {
     ) -> Option<Touch> {
         let repo = match session_repo {
             Some(r) if relative_path(&r.root, file).is_some() => r.clone(),
-            _ => lock(&self.repos).get(file.parent()?, now_ms)?,
+            _ => self.repo_lookup(file.parent()?, now_ms)?,
         };
         let rel = relative_path(&repo.root, file)?;
         if ignore.is_ignored(&rel) || pet_git::is_ignored(&repo.root, &rel) {
@@ -777,10 +1040,8 @@ impl Engine {
             _ => None,
         };
         let function = match (&content, lines) {
-            (Some(c), Some(l)) => match enclosing_function(&path, c, l) {
-                Enclosing::Function(name) => Some(name),
-                _ => None,
-            },
+            (Some(c), Some(l)) => function_spans(&path, c)
+                .and_then(|spans| innermost_function(&spans, l).map(str::to_string)),
             _ => None,
         };
         Some(Touch {
@@ -795,7 +1056,7 @@ impl Engine {
         })
     }
 
-    /// 파일들의 줄별 감싸는 함수를 미리 계산한다(tree-sitter는 잠금 밖에서).
+    /// 파일들의 함수 범위를 미리 계산한다(tree-sitter는 잠금 밖에서).
     fn warm(&self, paths: Vec<PathBuf>) {
         let paths: BTreeSet<PathBuf> = paths.into_iter().collect();
         for p in paths {
@@ -810,39 +1071,61 @@ impl Engine {
 
     /// 수정 직전 요청: 캐시된 Touch와 캐시된 tree-sitter 결과만으로 바로 답한다.
     /// git, tree-sitter, `ps`를 부르지 않는다. 헤드리스 판별도 다음 요청으로 미룬다.
+    /// Tracker 반영은 하지 않고, 반영할 이벤트(pid·대화형 여부를 채운 것)를 돌려준다.
     fn pre_edit(
         &self,
         conn: &dyn Connector,
         req: &HookRequest,
         mut ev: CommonEvent,
         now_ms: u64,
-    ) -> HookReply {
-        let (editor, tool, repo, ignore) = {
-            let mut st = lock(&self.state);
+    ) -> (HookReply, CommonEvent) {
+        let found = {
+            let st = lock(&self.state);
             ev.ppid = st.agent_pid.get(&ev.key).copied().or(req.ppid);
             ev.interactive = st.known_interactive(&ev.key).flatten();
-            let canonical = st.apply(&ev);
-            let headless = st.is_headless(&ev.key, canonical.as_ref());
-            let (Some(editor), EventKind::ToolStart(tool)) = (canonical, &ev.kind) else {
-                return HookReply::empty();
-            };
-            if tool.kind == ToolKind::Edit {
-                st.pending_edit.insert(editor.clone(), tool.clone());
+            // 이 이벤트가 갈 세션(별칭이면 그 세션). 아직 반영되지 않은 세션(앞선 이벤트가 큐에 있음)이면
+            // 누가 수정하는지 확실하지 않으므로 경고하지 않는다.
+            let editor = st.canonical(&ev.key);
+            let headless = st.is_headless(&ev.key, Some(&editor));
+            match &ev.kind {
+                EventKind::ToolStart(tool)
+                    if st.is_live(&editor)
+                        && !headless
+                        && st.app.conflict_warnings
+                        && conn.capability() == Capability::Full
+                        && tool.kind == ToolKind::Edit =>
+                {
+                    let repo = st
+                        .cwd_repo
+                        .get(&ev.cwd)
+                        .cloned()
+                        .or_else(|| st.session_repo.get(&editor).cloned().flatten());
+                    Some((editor, tool.clone(), repo, st.ignore.clone()))
+                }
+                _ => None,
             }
-            if headless
-                || !st.app.conflict_warnings
-                || conn.capability() != Capability::Full
-                || tool.kind != ToolKind::Edit
-            {
-                return HookReply::empty();
-            }
-            let repo = st
-                .cwd_repo
-                .get(&ev.cwd)
-                .cloned()
-                .or_else(|| st.session_repo.get(&editor).cloned().flatten());
-            (editor, tool.clone(), repo, st.ignore.clone())
         };
+        let reply = match found {
+            Some((editor, tool, repo, ignore)) => {
+                self.pre_edit_reply(conn, req, &ev, editor, tool, repo, ignore, now_ms)
+            }
+            None => HookReply::empty(),
+        };
+        (reply, ev)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn pre_edit_reply(
+        &self,
+        conn: &dyn Connector,
+        req: &HookRequest,
+        ev: &CommonEvent,
+        editor: SessionKey,
+        tool: ToolInfo,
+        repo: Option<RepoInfo>,
+        ignore: IgnoreRules,
+        now_ms: u64,
+    ) -> HookReply {
         // 레포 정보가 아직 없으면 git 없이 파일만 읽어 구한다.
         let repo = repo.or_else(|| repo_info_from_files(&ev.cwd));
 
