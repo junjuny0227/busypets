@@ -184,7 +184,7 @@ busypets serve        # UI 없이 엔진만 띄우고 snapshot을 JSON 줄로 �
   - v1 지원 언어: Rust, TypeScript/JavaScript, Python, Go
   - 그 외 언어는 1단계까지만 판단한다.
   - 함수 키(계획 1 질문 9): Rust는 `Type::method`, TS/JS/Python/Go는 `Class.method`. 익명 클로저·콜백·람다 안의 수정은 바깥의 이름 있는 함수로 본다(충돌을 놓치지 않게). 같은 이름의 오버로드나 여러 `impl` 블록은 구별하지 못한다.
-- **3단계 · 머지 충돌 확정**: 서로 다른 브랜치이면 `git merge-tree --write-tree <A> <B>`로 실제 충돌 여부를 계산한다. 커밋하지 않은 변경은 이렇게 넣는다(계획 1 질문 9): 각 worktree의 index를 임시 파일로 복사하고 `GIT_INDEX_FILE=<임시>`로 `git add -A` → `git write-tree` → `git commit-tree <트리> -p HEAD`, 두 HEAD의 merge-base로 `git merge-tree --write-tree --name-only --merge-base <base> <A> <B>`. 사용자의 index와 작업 파일은 바뀌지 않는다. 종료 코드 1은 충돌, 2 이상은 오류다(오류는 충돌로 보지 않는다). 파일 388개 레포에서 최대 95.5ms였다. 아주 큰 레포에서 시간 상한을 넘으면 PostToolUse 때만 계산한다(상한은 계획 2에서 정함). `commit-tree`가 공유 객체 DB에 임시 객체를 남기는 것은 `git gc`에 맡긴다.
+- **3단계 · 머지 충돌 확정**: 서로 다른 브랜치이면 `git merge-tree --write-tree <A> <B>`로 실제 충돌 여부를 계산한다. 커밋하지 않은 변경은 이렇게 넣는다(계획 1 질문 9): 각 worktree의 index를 임시 파일로 복사하고 `GIT_INDEX_FILE=<임시>`로 `git add -A` → `git write-tree` → `git commit-tree <트리> -p HEAD`, 두 HEAD의 merge-base로 `git merge-tree --write-tree --name-only --merge-base <base> <A> <B>`. 사용자의 index와 작업 파일은 바뀌지 않는다. 종료 코드 1은 충돌, 2 이상은 오류다(오류는 충돌로 보지 않는다). 파일 388개 레포에서 최대 95.5ms였다. 아주 큰 레포에서 시간 상한을 넘으면 PostToolUse 때만 계산한다(상한은 계획 2에서 정함). `commit-tree`가 만드는 임시 객체는 임시 객체 폴더(실제 객체 DB는 alternates로 읽음)에 쓰고 끝나면 지운다. 사용자 레포에는 객체가 쌓이지 않는다(계획 2 리뷰 수정).
 - **같은 폴더(같은 worktree)를 두 세션이 함께 쓸 때**: 머지 개념이 없고 서로 덮어쓰는 문제가 생긴다. 그래서 같은 파일을 건드리기만 해도 최소 2단계로 취급한다.
 - **다시 계산하는 시점**: Edit/Write의 PostToolUse를 받을 때와 주기적으로(약 10초, 디바운스). git이나 파싱 작업은 메인 스레드와 렌더링을 막지 않게 백그라운드에서 한다.
 - **해제**: 겹침이 사라지면(머지, 되돌리기, 세션 종료) 펫이 떨어져서 원래 자리로 돌아간다.

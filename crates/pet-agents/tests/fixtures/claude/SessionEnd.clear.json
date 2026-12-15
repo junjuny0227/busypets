@@ -1,0 +1,70 @@
+{
+  "_note": "대화형 세션(실행자가 의사 터미널로 조작, 2026-12-15, user-checklist.md Task 2 10번, /clear)에서 기록. hooklog 한 줄 그대로이며 stdin payload는 input 필드다. 홈은 /Users/dev, 레포 경로는 /Users/dev/agent-pet으로 바꿨다. claude는 env -i 깨끗한 환경에서 직접 실행했다(TERM_PROGRAM 없음).",
+  "agent": "claude",
+  "argv": [
+    "/Users/dev/agent-pet/spikes/probe/target/release/hooklog",
+    "--agent",
+    "claude"
+  ],
+  "env": {
+    "CLAUDE_CODE_CHILD_NOTES_DIR": "/private/tmp/claude-501/-Users-dev-agent-pet-spikes-out-hook-lab/d40ca3bd-8e98-4a98-a45d-aba258e0ba05/started",
+    "CLAUDE_CODE_CHILD_SESSION": "1",
+    "CLAUDE_CODE_ENTRYPOINT": "cli",
+    "CLAUDE_CODE_MESSAGING_SOCKET": "/tmp/cc-socks/84506.sock",
+    "CLAUDE_CODE_MESSAGING_TOKEN": "<redacted>",
+    "CLAUDE_CODE_SESSION_ATTENDED": "1",
+    "CLAUDE_CODE_SESSION_ID": "d40ca3bd-8e98-4a98-a45d-aba258e0ba05",
+    "CLAUDE_CODE_STARTER_READS_FOLDER_SETTINGS": "0",
+    "CLAUDE_PID": "84506",
+    "CLAUDE_PROJECT_DIR": "/Users/dev/agent-pet/spikes/out/hook-lab",
+    "TERM": "xterm-256color"
+  },
+  "env_keys": [
+    "AI_AGENT",
+    "CLAUDECODE",
+    "CLAUDE_CODE_CHILD_NOTES_DIR",
+    "CLAUDE_CODE_CHILD_SESSION",
+    "CLAUDE_CODE_ENTRYPOINT",
+    "CLAUDE_CODE_MESSAGING_SOCKET",
+    "CLAUDE_CODE_MESSAGING_TOKEN",
+    "CLAUDE_CODE_SESSION_ATTENDED",
+    "CLAUDE_CODE_SESSION_ID",
+    "CLAUDE_CODE_STARTER_READS_FOLDER_SETTINGS",
+    "CLAUDE_PID",
+    "CLAUDE_PROJECT_DIR",
+    "COLUMNS",
+    "COREPACK_ENABLE_AUTO_PIN",
+    "HOME",
+    "HOOKLOG_WARN",
+    "LANG",
+    "LINES",
+    "LOGNAME",
+    "NoDefaultCurrentDirectoryInExePath",
+    "PATH",
+    "PWD",
+    "SHELL",
+    "SHLVL",
+    "TERM",
+    "USER",
+    "_",
+    "__CF_USER_TEXT_ENCODING"
+  ],
+  "input": {
+    "cwd": "/Users/dev/agent-pet/spikes/out/hook-lab",
+    "hook_event_name": "SessionEnd",
+    "prompt_id": "03419165-feab-405e-8381-ad086bbea290",
+    "reason": "clear",
+    "scratchpad_dir": "/private/tmp/claude-501/s/648173986473/scratchpad",
+    "session_id": "d40ca3bd-8e98-4a98-a45d-aba258e0ba05",
+    "transcript_path": "/Users/dev/.claude/projects/-Users-dev-agent-pet-spikes-out-hook-lab/d40ca3bd-8e98-4a98-a45d-aba258e0ba05.jsonl"
+  },
+  "isatty": {
+    "stderr": false,
+    "stdin": false,
+    "stdout": false
+  },
+  "parent_cmd": "/Users/dev/.local/bin/claude --model sonnet",
+  "ppid": 84506,
+  "ts_ms": 1797322131027,
+  "warned": false
+}

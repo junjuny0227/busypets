@@ -1,0 +1,26 @@
+{
+  "_note": "문서 기준, 실측 대기",
+  "_source": "필드는 gemini-cli docs/hooks/reference.md, packages/core/src/hooks/types.ts, packages/core/src/tools/definitions/base-declarations.ts, packages/core/src/agents/agent-tool.ts (main, 2026-12-15 확인)로 손으로 만들었다. hooklog 기록 모양이며 stdin payload는 input 필드다. ppid·parent_cmd·env 값은 예시다.",
+  "agent": "gemini",
+  "argv": [
+    "/Users/dev/busypets/target/release/hooklog",
+    "--agent",
+    "gemini"
+  ],
+  "env": {
+    "CLAUDE_PROJECT_DIR": "/Users/dev/hook-lab",
+    "GEMINI_CWD": "/Users/dev/hook-lab",
+    "GEMINI_PROJECT_DIR": "/Users/dev/hook-lab",
+    "GEMINI_SESSION_ID": "8f0c3a52-6b1e-4d7a-9c2f-1e5b7a9d3c40"
+  },
+  "input": {
+    "cwd": "/Users/dev/hook-lab",
+    "hook_event_name": "PreCompress",
+    "session_id": "8f0c3a52-6b1e-4d7a-9c2f-1e5b7a9d3c40",
+    "timestamp": "2026-12-15T09:00:12.000Z",
+    "transcript_path": "/Users/dev/.gemini/tmp/hook-lab/chats/session-2026-12-15T09-00-8f0c3a52.json",
+    "trigger": "auto"
+  },
+  "parent_cmd": "/opt/homebrew/bin/gemini",
+  "ppid": 51234
+}

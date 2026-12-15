@@ -1,0 +1,97 @@
+//! hook과 앱 사이의 한 줄 JSON 메시지.
+//!
+//! 요청: `{"v":1,"agent":"copilot","event":"preToolUse","ppid":123,"env":{…},"payload":{…}}`
+//! 응답: `{"v":1,"stdout":"…"}` (빈 문자열이면 hook은 아무것도 출력하지 않는다)
+
+use std::collections::BTreeMap;
+
+use serde::{Deserialize, Serialize};
+
+/// 메시지 형식 번호(`v`). 다른 값이 오면 읽지 않는다.
+pub const PROTOCOL_VERSION: u32 = 1;
+
+/// hook의 연결·쓰기·읽기 전체 마감(ms). 계획 1 질문 4의 최악 약 110ms를 스펙의 "약 100ms" 안에 넣는다.
+pub const HOOK_BUDGET_MS: u64 = 90;
+
+/// hook 환경에서 앱으로 넘기는 환경 변수. 헤드리스 판별(질문 3)에 쓰는 값뿐이다.
+pub const FORWARDED_ENV: &[&str] = &[
+    "CLAUDE_CODE_ENTRYPOINT",
+    "CLAUDE_CODE_SESSION_ATTENDED",
+    "CLAUDE_PID",
+    "COPILOT_RUN_APP",
+];
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct HookRequest {
+    pub agent: String,
+    /// `--event` 인자가 있을 때만 담는다(Copilot은 payload에 이벤트 이름이 없다).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub event: Option<String>,
+    #[serde(default)]
+    pub ppid: Option<u32>,
+    /// `FORWARDED_ENV` 중 hook 환경에 있는 키만.
+    #[serde(default)]
+    pub env: BTreeMap<String, String>,
+    pub payload: serde_json::Value,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HookReply {
+    pub stdout: String,
+}
+
+impl HookReply {
+    pub fn empty() -> Self {
+        HookReply {
+            stdout: String::new(),
+        }
+    }
+}
+
+// 공개 타입에 `v`를 두지 않으려고 줄 단위로만 감싼다.
+#[derive(Serialize)]
+struct Out<'a, T> {
+    v: u32,
+    #[serde(flatten)]
+    body: &'a T,
+}
+
+#[derive(Deserialize)]
+struct In<T> {
+    v: u32,
+    #[serde(flatten)]
+    body: T,
+}
+
+fn encode<T: Serialize>(body: &T) -> String {
+    let mut line = serde_json::to_string(&Out {
+        v: PROTOCOL_VERSION,
+        body,
+    })
+    .expect("protocol types always serialize");
+    line.push('\n');
+    line
+}
+
+fn decode<T: for<'de> Deserialize<'de>>(line: &str) -> Option<T> {
+    let msg: In<T> = serde_json::from_str(line.trim_end()).ok()?;
+    (msg.v == PROTOCOL_VERSION).then_some(msg.body)
+}
+
+/// 요청 한 줄(끝에 `\n` 포함).
+pub fn encode_request(req: &HookRequest) -> String {
+    encode(req)
+}
+
+pub fn decode_request(line: &str) -> Option<HookRequest> {
+    decode(line)
+}
+
+/// 응답 한 줄(끝에 `\n` 포함).
+pub fn encode_reply(reply: &HookReply) -> String {
+    encode(reply)
+}
+
+pub fn decode_reply(line: &str) -> Option<HookReply> {
+    decode(line)
+}

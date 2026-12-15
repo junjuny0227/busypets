@@ -1,0 +1,51 @@
+{
+  "_note": "헤드리스 실행 c5: HOOKLOG_WARN=1, add 함수 위 주석 추가. apply_patch, 경고 출력(warned=true). 홈 경로는 /Users/dev로 바꿨다.",
+  "agent": "codex",
+  "argv": [
+    "/Users/dev/agent-pet/spikes/probe/target/release/hooklog",
+    "--agent",
+    "codex"
+  ],
+  "env": {
+    "TERM": "xterm-256color"
+  },
+  "env_keys": [
+    "HOME",
+    "HOOKLOG_OUT",
+    "HOOKLOG_WARN",
+    "LANG",
+    "LOGNAME",
+    "OLDPWD",
+    "PATH",
+    "PWD",
+    "SHELL",
+    "SHLVL",
+    "TERM",
+    "USER",
+    "_",
+    "__CF_USER_TEXT_ENCODING"
+  ],
+  "input": {
+    "cwd": "/Users/dev/agent-pet/spikes/out/hook-lab",
+    "hook_event_name": "PreToolUse",
+    "model": "gpt-6.2-sol",
+    "permission_mode": "default",
+    "session_id": "01a27818-67eb-7483-8f4e-64006f080b5b",
+    "tool_input": {
+      "command": "*** Begin Patch\n*** Update File: src/lib.rs\n@@\n+/// 두 수를 더한다\n pub fn add(a: i32, b: i32) -> i32 {\n*** End Patch"
+    },
+    "tool_name": "apply_patch",
+    "tool_target_is_remote": false,
+    "tool_use_id": "exec-d8a2dbcf-79e0-4dda-b041-77c68f2de487",
+    "transcript_path": "/Users/dev/.codex/sessions/2026/12/15/rollout-2026-12-15T14-06-35-01a27818-67eb-7483-8f4e-64006f080b5b.jsonl",
+    "turn_id": "01a27818-6ce2-75b1-b253-c7bed96a0ecf"
+  },
+  "isatty": {
+    "stderr": false,
+    "stdin": false,
+    "stdout": false
+  },
+  "ppid": 72963,
+  "ts_ms": 1797311203591,
+  "warned": true
+}
