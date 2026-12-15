@@ -14,13 +14,16 @@
 //   node art/review.mjs --scene <glare|fight|lightning> [--pet slime] [--gap <px>]
 //     art/review/scene-<name>/scene-dark|light.png|gif   두 펫이 마주 보는 장면(Task 7). 왼쪽 펫은 색 0,
 //     오른쪽 펫은 색 1이고 좌우를 뒤집는다. fight는 fight-cloud, lightning은 lightning 이펙트를 두 펫 사이에 얹는다.
+//   node art/review.mjs --light-check [--palette <n>]
+//     art/review/light-check/light[.p<n>].png, dark[.p<n>].png   light_background_check(Task 8): 목록의 모든 시트를
+//     한 장에 한 줄씩(프레임 8개). 밝은 배경에서 뿌연 glow나 지저분한 외곽을 한 번에 찾는다. 어두운 배경은 비교용
 //
 // 그리는 순서는 앱과 같다(계획 3 Global Constraints): 펫은 color 층의 기준 팔레트 색을 에이전트 팔레트 n으로
 // 정확 일치 치환 → glow.p<n> 층과 pixelfx composite 식으로 합성 → premultiplied로 배경 위에 얹기.
 // 이펙트 시트는 이미 premultiplied이므로 그대로 premultiplied로 얹는다. straight로 얹지 않는다.
 import { readFileSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { ART, PETS, EFFECTS, N_PALETTES, lib, parseId, readPet, readPNG, compositeLayers, overPremul } from "./lib/common.mjs";
+import { ART, PETS, EFFECTS, N_PALETTES, lib, parseId, readPet, readPNG, compositeLayers, overPremul, allSheetIds } from "./lib/common.mjs";
 
 const L = await lib();
 const BGS = { dark: [0x1e, 0x1e, 0x1e], light: [0xf5, 0xf5, 0xf5] };
@@ -30,13 +33,13 @@ const args = process.argv.slice(2), flags = {}, ids = [];
 for (let i = 0; i < args.length; i++) {
   const a = args[i];
   if (!a.startsWith("--")) ids.push(a);
-  else if (["palettes", "all"].includes(a.slice(2))) flags[a.slice(2)] = true;
+  else if (["palettes", "all", "light-check"].includes(a.slice(2))) flags[a.slice(2)] = true;
   else if (["palette", "with-minis", "scene", "pet", "gap"].includes(a.slice(2)) && i + 1 < args.length) flags[a.slice(2)] = args[++i];
   else usage(`모르는 옵션이거나 값이 없다: ${a}`);
 }
 function usage(m) {
   if (m) console.error(m);
-  console.error("usage: node art/review.mjs <id> [--palette n] [--all] | <pet>/<state> --palettes | <pet>/conducting --with-minis n | --scene glare|fight|lightning [--pet slime] [--gap px]");
+  console.error("usage: node art/review.mjs <id> [--palette n] [--all] | <pet>/<state> --palettes | <pet>/conducting --with-minis n | --scene glare|fight|lightning [--pet slime] [--gap px] | --light-check [--palette n]");
   process.exit(2);
 }
 
@@ -216,10 +219,33 @@ function scene(name) {
   return made;
 }
 
+// light_background_check(Task 8): 목록의 모든 시트를 배경 한 장에 한 줄씩. 펫은 palette n, 이펙트는 시트 그대로
+function lightCheck() {
+  const pal = flags.palette === undefined ? 0 : +flags.palette, sfx = pal ? `.p${pal}` : "";
+  const sprites = allSheetIds().map((id) => Object.assign(loadSprite(id, parseId(id).kind === "pet" ? pal : 0), { palette: pal }));
+  const zoom = 2, pad = 8, label = 16, head = 30, per = 8, nameW = 150;
+  const cw = Math.max(...sprites.map((s) => s.w)) * zoom, rows = sprites.map((s) => s.h * zoom);
+  const dir = join(ART, "review", "light-check"), made = [];
+  for (const b of ["light", "dark"]) {
+    const H = head + rows.reduce((a, h) => a + h + pad, 0) + pad;
+    const img = L.canvas(pad + nameW + per * (cw + pad), H, [...BGS[b], 255]);
+    img.text(`LIGHT BACKGROUND CHECK  ${sprites.length} SHEETS  PET PALETTE ${pal}  (${b.toUpperCase()})`, pad, 8, 3, INK[b]);
+    let y = head;
+    sprites.forEach((s, r) => {
+      const sc = composeScene([{ sprite: s, x: 0, y: 0 }]);
+      img.text(s.id.toUpperCase(), pad, y + rows[r] / 2 - 6, 2, INK[b]);
+      L.pickFrames(sc.n, per).forEach((fi, j) => pasteOpaque(img, L.upscale(sc.render(fi, BGS[b]), sc.w, sc.h, zoom), sc.w * zoom, sc.h * zoom, pad + nameW + j * (cw + pad), y));
+      y += rows[r] + pad;
+    });
+    made.push(save(join(dir, `${b}${sfx}.png`), img.png()));
+  }
+  return made;
+}
+
 // ---------------------------------------------------------------- 실행
 
 try {
-  const made = flags.scene ? scene(flags.scene) : ids.length === 1 ? single(ids[0]) : usage("id 하나가 필요하다");
+  const made = flags["light-check"] ? lightCheck() : flags.scene ? scene(flags.scene) : ids.length === 1 ? single(ids[0]) : usage("id 하나가 필요하다");
   for (const f of made) console.log(f.slice(ART.length - 3));
 } catch (e) {
   console.error(`FAILED: ${e.message}`);

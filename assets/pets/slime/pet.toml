@@ -7,7 +7,9 @@ license = "MIT"
 scale = 2
 base_palette = ["#061412", "#0b2f2b", "#12594a", "#1f8f4f", "#47c752", "#a6f06a", "#f0ffd2"]
 
-# 에이전트 색 0–7(0 = base_palette). 계획 1 시안(eff3f4f:spikes/assets.sh). 7 빨강은 임시값. Task 8에서 확정한다.
+# 에이전트 색 0–7(0 = base_palette). 1–6은 계획 1 시안(eff3f4f:spikes/assets.sh) 그대로, 7 빨강은 Task 8에서 새로 정했다
+# (색상 356°: 분홍 4(323°)·주황 3(29°) 사이에서 순수 빨강 쪽으로, 본체 단계 4를 한 단계 어둡게 해 주황과 밝기도 벌렸다).
+# Task 8 초안 — 사용자 확인 전이다(art/review/slime/idle/palettes-dark|light.png).
 agent_palettes = [
   ["#061412", "#0b2f2b", "#12594a", "#1f8f4f", "#47c752", "#a6f06a", "#f0ffd2"], # 0 초록
   ["#060a1a", "#0b1a3f", "#123a7a", "#1f62b8", "#4796e6", "#a6d4ff", "#f0f8ff"], # 1 파랑
@@ -16,7 +18,7 @@ agent_palettes = [
   ["#1a0610", "#3f0b2a", "#7a1255", "#b81f7e", "#e647a8", "#ffa6d8", "#fff0f8"], # 4 분홍
   ["#04141a", "#08323f", "#10627a", "#1f98b8", "#47c8e6", "#a6eeff", "#f0fcff"], # 5 청록
   ["#1a1604", "#3f3608", "#7a6810", "#b89c1f", "#e6cc47", "#fff2a6", "#fffcf0"], # 6 노랑
-  ["#1a0406", "#3f0a10", "#7a1220", "#b81f33", "#e6475c", "#ffa6b2", "#fff0f2"], # 7 빨강(임시)
+  ["#1a0306", "#3a0610", "#6e0a14", "#a5101a", "#dc2430", "#ff7a72", "#fff0ee"], # 7 빨강
 ]
 
 # 소품과 몸 밖 표시의 색. 치환하지 않는다. base_palette와 겹치지 않는다(validate.mjs palette_purity가 검사).
@@ -25,6 +27,7 @@ prop_colors = [
   "#14151b", "#2b2d38", "#4a4e5e", "#7d8296", "#b9bdcb", "#eceef4",            # 무채색: 노트북·망치 머리·생각 거품·뼈
   "#ffffff",   # pixelfx sparkle()의 가운데 점(WHITE 고정). 계획 1 슬라임 color 층의 팔레트 밖 4픽셀이 이것이었다
   "#bfe6ff",                                                                     # 노트북 화면
+  "#3b7bd4",                                                                     # 감전 전기의 진한 그림자(밝은 배경용, Task 8)
   "#4a2c1a", "#7a4a2a", "#b07a44",                                               # 나무: 망치 자루·블록·지휘봉
   "#ff7a1f", "#ffb42e", "#ffe14d",                                               # 불꽃·별
   "#d62f45", "#ff6b7d",                                                          # 화난 표시·느낌표

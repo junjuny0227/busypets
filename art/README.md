@@ -22,6 +22,9 @@
 | `assets/pets/<pet>/pet.toml` | 펫 목록: 팔레트, 소품 색, `[states]`, `[fallback]` |
 | `assets/effects/effects.toml` | 공용 이펙트 목록: 시트 이름과 붙는 자리(`head`, `feet`, `between`) |
 | `art/APPROVALS.md` | 사용자가 승인한 애니메이션 |
+| `art/icons.mjs` | 앱 아이콘과 메뉴바 템플릿 아이콘(`assets/icons/`)을 만든다(Task 8) |
+| `assets/icons/` | `app-icon-1024.png`(계획 5가 `.icns`로 바꾼다), `menubar-template.png`(18px), `menubar-template@2x.png`(36px) |
+| `assets/NOTICE.md` | pixelfx·Sprite Fusion(MIT) 고지와 그림의 라이선스(Task 8) |
 
 `pet.toml`과 `effects.toml`에는 계획 3의 상태와 이펙트가 모두 들어 있다. 애니메이션 Task(3–7)는 이 두 파일을 고치지 않는다. 바꿔야 하면 계획의 "변경 기록"에 적고 한 번에 고친다.
 
@@ -34,6 +37,7 @@ sh art/fetch-pixelfx.sh                 # 처음 한 번
 node art/bake.mjs <id>                  # 굽기. 인자가 없으면 목록 전부
 node art/review.mjs <id>                # 확인 이미지(art/review/<id>/)
 node art/validate.mjs --only <id>       # 검사. 인자가 없으면 목록 전부(Task 8)
+node art/icons.mjs [--review]           # 아이콘(idle을 다시 구운 뒤). --review면 art/review/icons/
 (cd art/.pixelfx && node tools/check.mjs busypets-<pet>/<state>)   # pixelfx 검사(펫)
 (cd art/.pixelfx && node tools/check.mjs busypets/<name>)          # pixelfx 검사(이펙트)
 ```
@@ -68,6 +72,7 @@ node art/validate.mjs --only <id>       # 검사. 인자가 없으면 목록 전
 | `node art/review.mjs <pet>/<state> --palettes` | `<id>/palettes-dark.png`, `palettes-light.png`(색 0–7을 한 줄씩), `palettes-dark.gif`, `palettes-light.gif`(8마리 나란히). Task 8 |
 | `node art/review.mjs <pet>/conducting --with-minis <n>` | `<id>/minis<n>-dark|light.png|gif`: 지휘하는 펫 오른쪽에 `<pet>/mini` n마리(첫 마리 pivot +30px, 간격 20px). Task 5 |
 | `node art/review.mjs --scene <glare\|fight\|lightning> [--pet slime] [--gap px]` | `scene-<name>/scene-dark|light.png|gif`: 왼쪽 펫(색 0)과 뒤집은 오른쪽 펫(색 1). glare는 `glare` 두 마리(간격 64), fight는 `fight` 두 마리(44) 위에 `fight-cloud`, lightning은 `shocked` 두 마리(56) 위에 `lightning`. 이펙트 pivot은 두 펫 pivot의 가운데(`between`). Task 7 |
+| `node art/review.mjs --light-check [--palette n]` | `light-check/light[.p<n>].png`, `dark[.p<n>].png`: `light_background_check`(Task 8). 목록의 모든 시트를 한 장에 한 줄씩(프레임 7–8개, 2배율). 펫은 색 n, 이펙트는 시트 그대로 |
 
 ### validate.mjs
 
@@ -80,6 +85,15 @@ node art/validate.mjs --only <id>       # 검사. 인자가 없으면 목록 전
 - `pivot`: 첫 프레임(또는 `feet_frame`)의 몸(기준 팔레트 색) 가장 아래 줄이 pivot y와 ±1px, 그 줄 가운데가 pivot x와 ±1px, 발 위치가 기준 Idle과 ±1px
 - `size`: 프레임 높이 80px 이하(모든 시트), 펫 상태 시트 픽셀 수 552,000 이하
 - `fps`: idle, thinking, typing, building, juggling, conducting, mini, waiting, glare와 이펙트 exclaim, think-bubble, vein은 12fps 이하. walk, enter, exit, idle-hop, done, error, fight, shocked와 나머지 이펙트는 24–30fps
+- `palettes`: `agent_palettes` 8개가 각각 서로 다른 7색이고, 팔레트끼리 같지 않고, 0번이 `base_palette`와 같고, 어느 색도 `prop_colors`와 겹치지 않는다(Task 8)
+
+### 굽기 결과의 바이트
+
+같은 소스면 같은 픽셀이 나온다. PNG 바이트는 Node가 쓰는 zlib에 따라 달라진다(pixelfx `png.mjs`의 `deflateSync` level 9). 지금 커밋된 시트는 Homebrew Node 26.13.0(zlib 1.2.12)으로 구웠고, 같은 Node로 다시 구우면 바이트까지 같다(2026-12-16, `git status` 변경 없음). nvm Node 24·22나 다른 Node 26 빌드(zlib 1.3.x)로 구우면 픽셀은 같은데 PNG 161개가 모두 바뀐 것으로 보인다. 그럴 때는 `/opt/homebrew/bin/node`로 다시 굽는다.
+
+### pixelfx check.mjs 경고
+
+`(cd art/.pixelfx && node tools/check.mjs …)`는 `slime/idle-hop`, `slime/enter`, `slime/done`에 "px still drawn at t = duration: one-shots should end empty" 경고를 낸다(exit 0). 계획 3 표가 이 세 one-shot의 끝 프레임을 idle 첫 프레임과 이어지게 하라고 정했기 때문에 끝 프레임에 펫이 그려져 있는 것이 맞다. 이 경고는 받아들인다. 다른 경고(loop seam 등)는 고친다.
 
 ### 층 합성 확인
 

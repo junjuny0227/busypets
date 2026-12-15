@@ -17,6 +17,7 @@
 //                  그 발 위치가 기준 Idle과 ±1px 안이다
 //   size           프레임 높이 80px 이하(모든 시트). 펫 상태 시트 픽셀 수(가로 × 세로) 552,000 이하
 //   fps            차분한 반복 상태는 12fps 이하, 큰 동작과 이펙트는 24–30fps(계획 3 Global Constraints와 Task 3–7 표)
+//   palettes       에이전트 팔레트 8개가 각각 서로 다른 7색, 팔레트끼리 다르고, 0번 = base_palette, prop_colors와 겹치는 색 없음(Task 8)
 import { readFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
 import { PETS, EFFECTS, N_PALETTES, parseId, readPet, readPNG, hexKey, keyHex, rgbKey, allSheetIds } from "./lib/common.mjs";
@@ -66,9 +67,24 @@ function pet(name) {
     if (base.size !== 7) errs.push("palette_purity: base_palette가 서로 다른 7색이 아니다");
     for (const k of props) if (base.has(k)) errs.push(`palette_purity: prop_colors ${keyHex(k)}가 base_palette와 겹친다`);
     if (!Array.isArray(t.agent_palettes) || t.agent_palettes.length !== N_PALETTES) errs.push(`layers: agent_palettes가 ${N_PALETTES}개가 아니다`);
+    else checkPalettes(t, props, errs);
     petCache.set(name, { t, base, props, errs });
   }
   return petCache.get(name);
+}
+
+/**
+ * palettes(계획 3 Task 8): 에이전트 팔레트 8개가 각각 서로 다른 7색이고, 팔레트끼리 같지 않고, 0번이 base_palette와 같고,
+ * 어느 팔레트의 색도 prop_colors와 겹치지 않는다(겹치면 소품과 몸이 구별되지 않는다).
+ */
+function checkPalettes(t, props, errs) {
+  const keys = t.agent_palettes.map((pal) => (Array.isArray(pal) ? pal.map(hexKey) : []));
+  keys.forEach((k, n) => {
+    if (k.length !== 7 || new Set(k).size !== 7) errs.push(`palettes: agent_palettes[${n}]가 서로 다른 7색이 아니다`);
+    for (const c of k) if (props.has(c)) errs.push(`palettes: agent_palettes[${n}]의 ${keyHex(c)}가 prop_colors와 겹친다`);
+    for (let m = 0; m < n; m++) if (k.join() === keys[m].join()) errs.push(`palettes: agent_palettes[${n}]가 [${m}]과 같다`);
+  });
+  if (keys[0]?.join() !== (t.base_palette ?? []).map(hexKey).join()) errs.push("palettes: agent_palettes[0]이 base_palette와 다르다");
 }
 
 function checkPet({ pet: name, state, id }, errs) {

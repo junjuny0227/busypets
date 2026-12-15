@@ -125,6 +125,17 @@ function vein(p, P, t) {
       p.px(x0 + q, y0 + r, inner ? PINK : RED);
     }
   if (big) p.px(x0 + 3, y0 + 3, WHITE), p.px(x0 + 4, y0 + 2, WHITE);
+  // 바깥 흰 테두리 1px: 빨강·분홍 몸(에이전트 색 7, 4) 위에서도 표시가 몸과 떨어져 보인다(계획 3 Task 8).
+  // 십자 틈(축 위)과 가운데 빈 곳은 칠하지 않아 표시 모양은 그대로다
+  const isMark = (q, r) => r >= 0 && r < n && q >= 0 && q < n && m[r][q] === "#", hole = big ? 3 : 2;
+  for (let r = -1; r <= n; r++)
+    for (let q = -1; q <= n; q++) {
+      const dx = q - (n >> 1), dy = r - (n >> 1);
+      if (isMark(q, r) || dx === 0 || dy === 0 || Math.abs(dx) + Math.abs(dy) <= hole) continue;
+      let near = false;
+      for (let b = -1; b <= 1 && !near; b++) for (let a = -1; a <= 1; a++) if (isMark(q + a, r + b)) near = true;
+      if (near) p.px(x0 + q, y0 + r, WHITE);
+    }
   p.glow(mx, my, big ? 9 : 6, PINK, big ? 0.4 : 0.2);
 }
 

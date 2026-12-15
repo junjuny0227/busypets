@@ -27,7 +27,7 @@ export const meta = {
 
 // 소품 색(pet.toml prop_colors)
 const BONE = hex("#eceef4"), BONE2 = hex("#b9bdcb"), INKB = hex("#14151b"), INKB2 = hex("#2b2d38");
-const SOOT = hex("#2a2420"), SMOKE = hex("#7d8296"), SMOKE2 = hex("#4a4e5e"), VOLT = hex("#bfe6ff"), WHITE = hex("#ffffff");
+const SOOT = hex("#2a2420"), SMOKE = hex("#7d8296"), SMOKE2 = hex("#4a4e5e"), VOLT = hex("#bfe6ff"), VOLT_DK = hex("#3b7bd4"), WHITE = hex("#ffffff");
 
 const D = meta.duration, FPS = meta.fps;
 const STRIKE = 1 / 3, RESTRIKE = 0.5;
@@ -171,19 +171,22 @@ function singe(g, P, t, f) {
   return amt;
 }
 
-// 몸 둘레를 기어다니는 짧은 전기(프레임마다 새 모양). 1px 흰 심과 옅은 파랑
+// 몸 둘레를 기어다니는 짧은 전기(프레임마다 새 모양). 1px 흰 심과 옅은 파랑, 아래에 진한 파랑 그림자
 function sparks(p, P, f) {
   if (f < FS + 2 || f >= FR + 10) return;
   const yb = P.by - 1, R = rng(f, 41), n = f < FR + 4 ? 3 : 2;
   for (let i = 0; i < n; i++) {
     const a = -Math.PI * R.range(0.05, 0.95), rx = P.W / 2 + 1, ry = P.H * 0.55;
     let x = P.dx + Math.cos(a) * rx, y = yb - P.H * 0.45 + Math.sin(a) * ry;
-    const dir = R.chance(0.5) ? 1 : -1;
+    const dir = R.chance(0.5) ? 1 : -1, segs = [];
     for (let s = 0; s < 4; s++) {
       const nx = x + dir * R.range(1, 2.5), ny = y + R.range(-2, 2);
-      p.line(Math.round(x), Math.round(y), Math.round(nx), Math.round(ny), s === 1 ? WHITE : VOLT);
+      segs.push([Math.round(x), Math.round(y), Math.round(nx), Math.round(ny), s === 1 ? WHITE : VOLT]);
       x = nx; y = ny;
     }
+    // 진한 파랑 그림자 1px(아래)를 먼저 깔고 밝은 선을 얹는다: 밝은 배경에서 옅은 하늘색만으로는 안 보였다(계획 3 Task 8)
+    for (const [x0, y0, x1, y1] of segs) p.line(x0, y0 + 1, x1, y1 + 1, VOLT_DK);
+    for (const [x0, y0, x1, y1, c] of segs) p.line(x0, y0, x1, y1, c);
     p.glow(x, y, 6, VOLT, 0.35);
   }
 }

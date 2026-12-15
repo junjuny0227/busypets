@@ -56,9 +56,15 @@ export function bang(p, C, x, y, sx, sy, flash) {
   const inBar = (U, V) => V > -19 && V < -7.2 && Math.abs(U) < hw(V);
   const inDot = (U, V) => (U / 2.05) ** 4 + ((V + 2.3) / 2.05) ** 4 < 1; // 모서리가 둥근 네모 점
   const inside = (U, V) => inBar(U, V) || inDot(U, V);
-  p.shade(x - 9, y - 26, x + 9, y + 3, (px, py) => {
+  p.shade(x - 10, y - 27, x + 10, y + 4, (px, py) => {
     const u = (px - x) / sx, v = (py - y) / sy, ex = 1 / sx, ey = 1 / sy;
-    if (!inside(u, v)) return inside(u - ex, v) || inside(u + ex, v) || inside(u, v - ey) || inside(u, v + ey) ? C[0] : undefined;
+    if (!inside(u, v)) {
+      if (inside(u - ex, v) || inside(u + ex, v) || inside(u, v - ey) || inside(u, v + ey)) return C[0];
+      // 외곽선 밖 흰 테두리 1px(스티커처럼): 어두운 배경과 빨강·분홍 몸 위에서도 느낌표가 떨어져 보인다.
+      // 밝은 배경에서는 안쪽의 어두운 외곽선이 보인다(계획 3 Task 8)
+      const ring = [[2, 0], [-2, 0], [0, 2], [0, -2], [1, 1], [1, -1], [-1, 1], [-1, -1]];
+      return ring.some(([a, b]) => inside(u + a * ex, v + b * ey)) ? C[3] : undefined;
+    }
     // 착지 순간에는 속이 하얗게 번쩍인다(외곽선은 그대로라 밝은 배경에서도 보인다)
     if (inDot(u, v)) return flash ? (u < 0.6 ? C[3] : C[2]) : Math.hypot(u + 0.9, v + 3.1) < 0.9 ? C[3] : u < 0.3 ? C[2] : C[1];
     const q = (u + hw(v)) / (2 * hw(v));
