@@ -6,7 +6,7 @@
 ## 실험 환경
 
 - 측정 기간:
-- 기기:
+- 기기: macOS 27.2 arm64(질문 4는 `--release` 빌드로 측정)
 - 도구 버전: Rust / macOS / Claude Code 2.1.347 / Codex CLI 0.177.4 / Gemini CLI 설치 안 됨(Task 3 시점. 사용자가 설치하면 `gemini --version`을 적는다) / Copilot CLI 1.0.51 / git
 
 ## 요약
@@ -16,7 +16,7 @@
 | 1. v1 에이전트 4개(Claude Code, Codex CLI, Gemini CLI, Copilot CLI)가 각각 어떤 hook 이벤트를 주는가? | Claude Code: 부분(헤드리스로 12개 중 11개 확인, Notification과 Esc·`/clear`는 사용자 시나리오 대기) / Codex CLI: 부분(헤드리스로 등록 12개 중 10개, 압축·Esc는 사용자 시나리오 대기) / Gemini CLI: 문서 기준, 실측 대기(미설치) / Copilot CLI: 부분(헤드리스로 등록 13개 중 11개, 압축·Esc는 사용자 시나리오 대기) | 헤드리스 실행 10회(r1–r8), `docs/spikes/samples/hooks/claude/` / Codex 헤드리스 13회(c0–c10), Copilot 헤드리스 15회(p0–p10), `docs/spikes/samples/hooks/{codex,copilot}/` | Claude Code 열 채움. 서브에이전트 도구 호출은 부모 `session_id` + `agent_id` / Codex: 서브에이전트는 부모 `session_id` + `agent_id`, 프로젝트·hook 두 겹 신뢰 필요. Copilot: 서브에이전트 도구 호출은 `sessionId`가 `call_…`(부모 hook payload에는 없는 값)라 같은 `cwd`의 열린 `task` 호출을 가진 세션에 추정으로 붙이고 새 펫은 만들지 않음, 폴더 신뢰 필요. 네 에이전트 모두 프로젝트 범위 있음 |
 | 2. 에이전트마다 수정 직전 hook에서 수정을 막지 않고 경고만 넣을 수 있는가? | Claude Code: 통과 / Codex CLI: 통과(인용은 거절, 세션 기록과 요약으로 확인) / Gemini CLI: 문서 기준 불가, 실측 대기 / Copilot CLI: 통과 | r3에서 경고 출력 후 Edit 성공, transcript에 `<system-reminder>`로 들어간 원문 확인, r2b에서 Claude가 인용 / Codex c5(developer 메시지로 원문 전달), c5b 요약 답. Copilot p6, p6b 원문 인용. Gemini 문서·소스(BeforeTool에 `additionalContext` 없음) | Claude Code 수준 "전체" / Codex "전체", Copilot "전체", Gemini "경고 없음"(문서 기준, AfterTool 수정 직후 경고 안을 실측 대기) |
 | 3. 에이전트마다 헤드리스 실행(`claude -p`, `codex exec`, `gemini -p`, `copilot -p`)을 대화형 세션과 구별할 수 있는가? | Claude Code: 부분(헤드리스 쪽 값 확인, 대화형 hook 값은 사용자 시나리오 대기) / Codex CLI: 부분(헤드리스 단서 확인, 대화형 대기) / Gemini CLI: 문서 기준 신호 없음, 실측 대기 / Copilot CLI: 부분(헤드리스 단서 확인, 대화형 대기) | hook 환경 변수 `CLAUDE_CODE_ENTRYPOINT=sdk-cli`, `CLAUDE_CODE_SESSION_ATTENDED=0`(TTY 없음과 의사 TTY 모두) / Codex: hook 환경 변수 없음, 세션 기록 `session_meta.source=exec`, 부모 argv `codex exec`. Copilot: `COPILOT_CLI=1`만, 부모 argv `copilot -p`, `initialPrompt` | 잠정: `CLAUDE_CODE_ENTRYPOINT`(sdk-cli)를 주 신호로(의사 TTY에서도 같음, 대화형 비교 후 확정) / 잠정: Codex는 `session_meta.source`, Copilot은 부모 argv의 `-p`. 둘 다 10초 대안 병행 |
-| 4. hook 실행 파일의 전체 실행 시간은 어느 정도인가? | | | |
+| 4. hook 실행 파일의 전체 실행 시간은 어느 정도인가? | 통과 | `--release`, 50회씩(macOS 27.2 arm64). p95: 앱 없음 4.2ms, 정상 4.4ms, 소켓만 남음 3.1ms(기준 30ms), 응답 없음 109.2ms(기준 120ms). 종료 코드 전부 0, stdout 0바이트 | hook 전체 제한은 100ms 그대로 쓴다. 연결·쓰기·읽기는 별도 스레드 + `recv_timeout`으로 합산 제한한다 |
 | 5. `winit`과 `objc2`로 만든 투명 창이 전체화면 앱 위, 모든 Space에 보이고, 포커스를 뺏지 않고, 펫 픽셀 밖의 클릭은 아래로 통과시키는가? | | | |
 | 6. 메뉴바 아이콘과 메뉴(체크 항목, 동적 행)가 `winit` 이벤트 루프와 함께 동작하는가? | | | |
 | 7. 펫 7마리를 그릴 때 CPU와 메모리가 예산 안에 드는가? | | | |
@@ -491,9 +491,34 @@ p3부터는 **임시 `COPILOT_HOME`**(스크래치 폴더, 내용은 `{"trustedF
 
 ### 결과
 
+**통과.** 네 상태 모두 기준 안이고, 종료 코드는 전부 0, stdout은 0바이트였다.
+
+기기: macOS 27.2 arm64. 빌드는 `cargo build --release`. 매 상태 50회, 벽시계 시간(spawn부터 종료까지), stdin은 Claude Code PreToolUse 샘플의 `.input`(798바이트).
+
+| 상태 | p50 | p95 | max | 기준(p95) | 종료 코드 | stdout |
+|---|---|---|---|---|---|---|
+| 앱 없음(`absent`) | 1.9ms | 4.2ms | 237.9ms | 30ms | 0 ×50 | 0B |
+| 정상(`normal`) | 1.5ms | 4.4ms | 5.1ms | 30ms | 0 ×50 | 0B |
+| 응답 없음(`hang`) | 107.5ms | 109.2ms | 110.5ms | 120ms | 0 ×50 | 0B |
+| 소켓만 남음(`stale`) | 2.0ms | 3.1ms | 3.3ms | 30ms | 0 ×50 | 0B |
+
+- `absent`의 max 237.9ms는 첫 실행 한 번의 이상치다(p95는 4.2ms). 첫 실행의 디스크 캐시·프로세스 준비 비용으로 보이며 반복 재현은 하지 않았다.
+- `hang`은 연결·쓰기·읽기 합산 제한 100ms에 프로세스 시작과 종료 약 7ms가 더해진 값이다.
+
 ### 근거
 
+- `hook_client`(std만 사용): stdin 전체를 읽은 뒤 소켓 작업을 별도 스레드에서 하고, 메인이 `recv_timeout(남은 시간)`으로 100ms 전체 마감을 기다린다. 마감이 지나면 스레드를 버리고 `exit(0)`으로 끝난다. std에는 Unix 소켓 연결 제한이 없어 이 방식을 골랐다. 스레드 안에서도 남은 시간으로 읽기·쓰기 제한을 건다.
+- `fake_app --mode <normal|hang>`: `normal`은 한 줄을 받으면 빈 줄을 답하고, `hang`은 받기만 한다.
+- `stale`: `fake_app`을 `kill -9`로 끝낸 뒤 `ls -l`로 소켓 파일(`srwxr-xr-x`, 0바이트)이 남아 있음을 확인하고 측정했다. 연결이 `ECONNREFUSED`로 즉시 끝나 `absent`와 비슷하다.
+- 시간 구성을 나눠 보았다(기준을 넘지는 않았지만 계획 2의 여유를 보기 위해). 존재하지 않는 폴더의 소켓 경로를 준 `hook_client`는 p50 1.4ms, p95 1.7ms였고, 아무 일도 하지 않는 `/usr/bin/true`는 p50 0.7ms, p95 1.0ms였다. 연결 시도 자체는 1ms 안팎이다.
+- 측정 명령(저장소 루트, `PROBE_SOCK=$PWD/spikes/out/probe.sock`): `spikes/probe/target/release/latency --runs 50 -- spikes/probe/target/release/hook_client`.
+
 ### 결정
+
+- 계획 2의 hook 하위 명령은 100ms 전체 제한을 그대로 쓴다. 앱이 없거나 죽었을 때는 5ms 안에 끝나므로 에이전트가 느려지지 않는다.
+- 응답 없음은 최악 약 110ms다. 이 제한을 50ms로 낮추면 최악이 약 57ms가 되므로, 실제 응답 시간이 정해지면(계획 2) 줄일지 판단한다. 지금 바꿀 이유는 없다.
+- 경고를 넣는 PreToolUse에서만 응답을 기다리고 나머지 이벤트는 쓰고 바로 끝내는 안은 계획 2에서 고려한다(`normal`이 이미 4.4ms라 필수는 아니다).
+- 구현은 std만으로 충분하다(추가 crate 없음). 소켓 작업을 스레드로 감싸 마감을 보장하는 방식을 계획 2에 가져간다.
 
 ## 질문 5
 
