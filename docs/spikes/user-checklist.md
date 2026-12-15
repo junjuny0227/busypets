@@ -2,6 +2,23 @@
 
 실행자가 대신할 수 없는 단계를 모았다. 각 절의 "돌려줄 것"을 실행자에게 붙여 주면 된다.
 
+## 개요
+
+- 순서: Task 2 → 3 → 5 → 6 → 7. 예상 시간은 45–60분이다. Task 7에는 로그아웃/로그인이 들어 있다.
+- Gemini CLI(Task 3)는 선택이다. 설치하고 로그인하는 데 동의할 때만 한다.
+- 자동 시험에서 `codex exec --trust`가 `~/.codex/config.toml`에 실험 폴더의 신뢰 항목을 덧붙였다(`docs/spikes/01-feasibility.md` 질문 1 "에이전트가 스스로 바꾼 전역 상태"). 원문:
+
+  > `~/.codex/config.toml`: c2의 `codex exec --trust`가 다음 3줄을 덧붙였다. 손으로 고치지 않았다.
+  >
+  > ```toml
+  > [projects."<레포>/spikes/out/hook-lab"]
+  > trust_level = "trusted"
+  > ```
+
+  Codex 시나리오(Task 3)에도 이 항목이 필요하다. 끝날 때 실행자가 이 항목을 남길지 지울지 묻는다.
+- 결과는 절마다 따로 돌려줘도 되고, 한꺼번에 줘도 된다. `spikes/out` 아래 로그는 실행자가 직접 읽는다.
+- 대화형 세션은 사용자의 전역 hook이 켜진 채로 돈다. 전역 hook이 어떤 동작을 막을 수 있다. 그러면 에이전트가 다시 시도하게 한다.
+
 ## Task 2 — Claude Code 대화형 시나리오
 
 목적: 헤드리스 실행(`claude -p`)으로는 볼 수 없는 이벤트를 대화형 세션에서 기록한다. Esc 뒤의 이벤트 순서, 승인 창의 PermissionRequest와 Notification, `/compact`, `/clear`, `claude --resume`을 본다. hook은 `spikes/out/hook-lab/.claude/settings.local.json`(프로젝트 범위)에만 등록되어 있고, 사용자 전역 설정은 바꾸지 않았다.
@@ -9,7 +26,7 @@
 ### 준비 (레포 루트에서)
 
 ```sh
-cd <agent-pet 레포 루트>
+cd "$(git rev-parse --show-toplevel)"   # 이미 레포 루트라면 생략
 cargo build --release --manifest-path spikes/probe/Cargo.toml
 sh spikes/hook-lab.sh
 rm -f spikes/out/hooks.jsonl
@@ -62,7 +79,7 @@ cd spikes/out/hook-lab && HOOKLOG_WARN=1 claude
 ### 준비 (레포 루트에서, 한 번만)
 
 ```sh
-cd <agent-pet 레포 루트>
+cd "$(git rev-parse --show-toplevel)"
 cargo build --release --manifest-path spikes/probe/Cargo.toml
 sh spikes/hook-lab.sh
 rm -f spikes/out/hooks.jsonl
@@ -178,6 +195,11 @@ cargo run --release --manifest-path spikes/probe/Cargo.toml --bin overlay
 7. 시스템 설정 → 디스플레이에서 해상도를 바꾸거나 보조 모니터를 연결·해제해도 원이 주 모니터 아래에 붙어 있다(1초 안에 다시 붙으면 터미널에 `screen changed: re-placed strip`).
 8. 시스템 설정 → 데스크톱 및 Dock에서 "Dock 자동으로 가리기와 보기"를 켜고 끌 때, 원이 Dock 위에 그려지는지 Dock에 가려지는지 본다.
 
+### 항목 5 참고
+
+- hit-test는 폴링으로 켜진다. 커서가 원 위에 들어온 직후(12fps에서 약 83ms 안)에 아주 빠르게 클릭하면 클릭이 아래 창으로 새어 나갈 수 있다. 항목 5를 실패로 적기 전에 천천히 다시 시도한다.
+- `--panel`은 실행 중에 창 클래스를 NSPanel로 바꾼다. 창을 만든 뒤에 설정하면 `nonactivatingPanel`이 적용되지 않을 수 있다. `--panel`에서도 항목 5가 실패하면 결과를 적되, 패널 방식이 불가능하다는 증거로 보지 않는다. `--panel`이 켜진 채 메뉴 `종료`로 끝내는 경로는 이번이 처음 실행이다. 비정상 종료(크래시)가 나면 알려 준다.
+
 ### 끝내기
 
 메뉴바 아이콘 → `종료`. 메뉴가 안 되면 터미널에서 Ctrl-C. 끝난 뒤 `pgrep -x overlay`가 아무것도 출력하지 않아야 한다.
@@ -228,18 +250,18 @@ cargo run --release --manifest-path spikes/probe/Cargo.toml --bin overlay -- --p
 
 목적: 질문 8을 실제 다운로드 조건에서 확인한다. ad-hoc 서명한 앱을 격리 표시(quarantine)가 붙은 dmg로 받았을 때 다음을 본다. (1) Gatekeeper가 어떻게 막고 "그래도 열기"로 어떻게 풀리는지. (2) dmg에서 바로 열면 App Translocation 경로에서 도는지, 앱이 그것을 알아채는지. (3) 승인 전후에 hook 명령(`/Applications/ProbeAgentPet.app/Contents/MacOS/probe_app hook`)이 도는지. (4) 로그인 항목을 `SMAppService`와 LaunchAgent 중 무엇으로 할지.
 
-실행자가 자동으로 확인한 것: ad-hoc 서명(`Signature=adhoc`), `codesign --verify --deep --strict` 통과, dmg 안에 앱과 `Applications` 바로가기가 있음, 격리 표시가 없어도 `spctl --assess` 결과는 `rejected`, 번들 안의 `probe_app hook`은 종료 코드 0이고 출력이 없음, `open`으로 띄운 앱이 로그에 `translocation=false sec_translocate=false`를 적음. 격리 표시가 붙은 앱을 실제로 열어 보는 것, 시스템 설정 클릭, 로그아웃은 사람만 할 수 있다.
+실행자가 자동으로 확인한 것: ad-hoc 서명(`Signature=adhoc`), `codesign --verify --deep --strict` 통과, dmg 안에 앱과 `Applications` 바로가기가 있음, 격리 표시가 없어도 `spctl --assess` 결과는 `rejected`, 번들 안의 `probe_app hook`은 종료 코드 0이고 출력이 없음, `open`으로 띄운 앱이 로그에 `translocation=false sec_translocate_exe=false sec_translocate_bundle=false`를 적음. 격리 표시가 붙은 앱을 실제로 열어 보는 것, 시스템 설정 클릭, 로그아웃은 사람만 할 수 있다.
 
 ### 로그와 메뉴
 
 - 로그 파일: `~/Library/Logs/agentpet-probe/probe-app.log`. 한 줄씩 덧붙는다. `PROBE_APP_LOG` 환경 변수로 바꿀 수 있지만 이 체크리스트에서는 기본 위치를 쓴다. 앱은 cwd를 알 수 없는 곳에서 돌기 때문에 고정 위치에 쓴다.
-  - 앱 시작: `… pid=N start exe=<실행 파일 경로> translocation=<경로에 /AppTranslocation/이 있음> sec_translocate=<SecTranslocateIsTranslocatedURL 결과> cwd=… ppid=… xpc=<XPC_SERVICE_NAME> sm=<SMAppService 상태> plist=<LaunchAgent plist 있음>`
+  - 앱 시작: `… pid=N start exe=<실행 파일 경로> translocation=<경로에 /AppTranslocation/이 있음> sec_translocate_exe=<실행 파일 경로에 대한 SecTranslocateIsTranslocatedURL 결과> sec_translocate_bundle=<.app 번들 경로에 대한 결과> cwd=… ppid=… xpc=<XPC_SERVICE_NAME> sm=<SMAppService 상태> plist=<LaunchAgent plist 있음>`
   - hook 호출: `… pid=N hook event=<hook_event_name> bytes=<stdin 크기> exe=<실행 파일 경로>`
   - 메뉴: `menu sm-on …`, `menu la-on …`, `menu off …`, `quit`
 - 메뉴바 아이콘은 **속이 빈 고리**다(Task 5 overlay의 채운 원과 다르다). 메뉴 구성은 다음과 같다.
   - 상태 행: `SMAppService: <상태> · LaunchAgent plist: 있음/없음`. 2초마다 갱신된다.
   - `로그인 항목 켜기 (SMAppService)`, `로그인 항목 켜기 (LaunchAgent)`
-  - `끄기`: 켜져 있는 쪽을 모두 끈다.
+  - `끄기`: 켜져 있는 쪽을 모두 끈다. SMAppService는 상태와 관계없이 항상 `unregister`를 부르고 결과를 로그에 적는다(등록이 없을 때의 오류는 정상이다).
   - `종료`
 - 로그를 볼 터미널을 하나 띄워 둔다. 파일이 아직 없어도 된다.
 
@@ -268,7 +290,7 @@ ls -d /Applications/ProbeAgentPet.app 2>/dev/null && echo "이전 실험 사본�
      ```sh
      open "x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension"
      ```
-   - 메뉴바에 고리 아이콘이 생기면 로그의 `start` 줄을 본다. `exe=`가 `/private/var/folders/…/AppTranslocation/…/ProbeAgentPet.app/…`인지, `translocation=`과 `sec_translocate=`가 둘 다 `true`인지 확인한다.
+   - 메뉴바에 고리 아이콘이 생기면 로그의 `start` 줄을 본다. `exe=`가 `/private/var/folders/…/AppTranslocation/…/ProbeAgentPet.app/…`인지, `translocation=`, `sec_translocate_exe=`, `sec_translocate_bundle=`가 모두 `true`인지(셋이 서로 다르면 어느 것이 다른지) 확인한다.
    - dmg 안 앱의 격리 표시도 적는다: `xattr -l /Volumes/ProbeAgentPet/ProbeAgentPet.app`
    - 메뉴 → `종료`.
 2. **`/Applications`로 옮긴다(아직 열지 않는다).** dmg 창에서 `ProbeAgentPet`을 같은 창의 `Applications` 바로가기로 드래그한다. 그다음 dmg를 꺼낸다(Finder 사이드바의 꺼내기 버튼, 또는 `hdiutil detach /Volumes/ProbeAgentPet`). 격리 표시가 따라왔는지 본다:
@@ -280,7 +302,7 @@ ls -d /Applications/ProbeAgentPet.app 2>/dev/null && echo "이전 실험 사본�
    echo '{}' | /Applications/ProbeAgentPet.app/Contents/MacOS/probe_app hook; echo $?
    ```
 4. **`/Applications`에서 실행하고, 승인한 뒤 hook을 확인한다.**
-   - Finder에서 `/Applications/ProbeAgentPet`을 더블클릭한다. 다시 막히는지, `그래도 열기`가 다시 필요한지 적는다. 필요하면 1번처럼 승인한다. 로그 `start` 줄에서 `exe=/Applications/ProbeAgentPet.app/Contents/MacOS/probe_app`, `translocation=false`, `sec_translocate=false`를 확인한다.
+   - Finder에서 `/Applications/ProbeAgentPet`을 더블클릭한다. 다시 막히는지, `그래도 열기`가 다시 필요한지 적는다. 필요하면 1번처럼 승인한다. 로그 `start` 줄에서 `exe=/Applications/ProbeAgentPet.app/Contents/MacOS/probe_app`, `translocation=false`, `sec_translocate_exe=false`, `sec_translocate_bundle=false`를 확인한다.
    - 승인한 뒤 3번 명령을 다시 실행해 결과를 적는다. 기대값: 출력 없음, `0`, 로그에 `hook event=- bytes=2 exe=/Applications/…` 한 줄.
    - hook-lab의 Claude Code PreToolUse hook을 이 실행 파일로 바꾸고(나머지 이벤트는 그대로 hooklog), 대화형 세션에서 도구를 쓰게 한다:
      ```sh
@@ -319,6 +341,8 @@ pgrep -lf probe_app                      # 아무것도 나오지 않아야 한�
 sh spikes/hook-lab.sh                    # hook-lab PreToolUse를 hooklog로 되돌린다(4번에서 이미 했어도 다시 해도 된다)
 ```
 
+정리 뒤 시스템 설정 › 일반 › 로그인 항목 및 확장 프로그램에 ProbeAgentPet이 남아 있지 않은지 확인한다.
+
 로그 파일은 "돌려줄 것"을 보낸 뒤 지운다: `rm -rf ~/Library/Logs/agentpet-probe`
 
 ### 돌려줄 것
@@ -331,3 +355,4 @@ sh spikes/hook-lab.sh                    # hook-lab PreToolUse를 hooklog로 되
 6. 5번 LaunchAgent: 위와 같은 항목, 켜자마자 두 번째 인스턴스가 떴는지, `launchctl print` 앞부분, 재로그인 뒤 자동 실행 여부와 `start` 줄(`xpc=` 값), `끄기` 뒤 plist가 지워졌는지.
 7. 전체 로그: `cat ~/Library/Logs/agentpet-probe/probe-app.log`. 홈 경로는 그대로 보내도 된다. 결과 문서에 옮길 때 `/Users/dev`로 바꾼다.
 8. 정리 명령 뒤 `launchctl list | grep agentpet.probe`와 `pgrep -lf probe_app`의 출력. 둘 다 비어 있어야 한다.
+9. 시스템 설정 › 일반 › 로그인 항목 및 확장 프로그램에 ProbeAgentPet이 남아 있지 않은지(스크린샷 또는 예/아니오).

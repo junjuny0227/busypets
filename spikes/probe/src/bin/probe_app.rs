@@ -341,11 +341,8 @@ impl ApplicationHandler<UserEvent> for App {
             log(&format!("menu la-on {}", la_enable()));
         } else if e.id == *ui.off_item.id() {
             let before = sm_status();
-            let sm = if matches!(before, SMAppServiceStatus::Enabled | SMAppServiceStatus::RequiresApproval) {
-                format!("unregister={}", sm_call(false))
-            } else {
-                "unregister=skipped".into()
-            };
+            // 상태와 관계없이 항상 해제를 시도한다(등록이 없을 때의 오류는 괜찮다).
+            let sm = format!("unregister={}", sm_call(false));
             log(&format!("menu off sm_before={} {sm} sm_after={}", sm_status_name(before), sm_status_name(sm_status())));
             let la = if plist_path().is_some_and(|p| p.exists()) { la_disable() } else { "plist absent".into() };
             log(&format!("menu off la: {la}"));
@@ -386,11 +383,17 @@ fn main() {
         hook_main();
     }
     let exe = exe_path();
+    // .app 번들 경로: 실행 파일(…/X.app/Contents/MacOS/x)에서 3단계 위.
+    let bundle = std::env::current_exe()
+        .ok()
+        .and_then(|p| p.ancestors().nth(3).map(|a| sec_translocated(&a.display().to_string())))
+        .unwrap_or("unavailable");
     let cwd = std::env::current_dir().map(|p| p.display().to_string()).unwrap_or_else(|e| format!("<{e}>"));
     log(&format!(
-        "start exe={exe} translocation={} sec_translocate={} cwd={cwd} ppid={} xpc={} sm={} plist={}",
+        "start exe={exe} translocation={} sec_translocate_exe={} sec_translocate_bundle={} cwd={cwd} ppid={} xpc={} sm={} plist={}",
         exe.contains("/AppTranslocation/"),
         sec_translocated(&exe),
+        bundle,
         std::os::unix::process::parent_id(),
         std::env::var("XPC_SERVICE_NAME").unwrap_or_else(|_| "-".into()),
         sm_status_name(sm_status()),
