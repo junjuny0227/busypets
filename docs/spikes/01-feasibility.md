@@ -17,8 +17,8 @@
 | 2. 에이전트마다 수정 직전 hook에서 수정을 막지 않고 경고만 넣을 수 있는가? | Claude Code: 통과 / Codex CLI: 통과(인용은 거절, 세션 기록과 요약으로 확인) / Gemini CLI: 문서 기준 불가, 실측 대기 / Copilot CLI: 통과 | r3에서 경고 출력 후 Edit 성공, transcript에 `<system-reminder>`로 들어간 원문 확인, r2b에서 Claude가 인용 / Codex c5(developer 메시지로 원문 전달), c5b 요약 답. Copilot p6, p6b 원문 인용. Gemini 문서·소스(BeforeTool에 `additionalContext` 없음) | Claude Code 수준 "전체" / Codex "전체", Copilot "전체", Gemini "경고 없음"(문서 기준, AfterTool 수정 직후 경고 안을 실측 대기) |
 | 3. 에이전트마다 헤드리스 실행(`claude -p`, `codex exec`, `gemini -p`, `copilot -p`)을 대화형 세션과 구별할 수 있는가? | Claude Code: 부분(헤드리스 쪽 값 확인, 대화형 hook 값은 사용자 시나리오 대기) / Codex CLI: 부분(헤드리스 단서 확인, 대화형 대기) / Gemini CLI: 문서 기준 신호 없음, 실측 대기 / Copilot CLI: 부분(헤드리스 단서 확인, 대화형 대기) | hook 환경 변수 `CLAUDE_CODE_ENTRYPOINT=sdk-cli`, `CLAUDE_CODE_SESSION_ATTENDED=0`(TTY 없음과 의사 TTY 모두) / Codex: hook 환경 변수 없음, 세션 기록 `session_meta.source=exec`, 부모 argv `codex exec`. Copilot: `COPILOT_CLI=1`만, 부모 argv `copilot -p`, `initialPrompt` | 잠정: `CLAUDE_CODE_ENTRYPOINT`(sdk-cli)를 주 신호로(의사 TTY에서도 같음, 대화형 비교 후 확정) / 잠정: Codex는 `session_meta.source`, Copilot은 부모 argv의 `-p`. 둘 다 10초 대안 병행 |
 | 4. hook 실행 파일의 전체 실행 시간은 어느 정도인가? | 통과 | `--release`, 50회씩(macOS 27.2 arm64). p95: 앱 없음 4.2ms, 정상 4.4ms, 소켓만 남음 3.1ms(기준 30ms), 응답 없음 109.2ms(기준 120ms). 종료 코드 전부 0, stdout 0바이트 | hook 전체 제한은 100ms 그대로 쓴다. 연결·쓰기·읽기는 별도 스레드 + `recv_timeout`으로 합산 제한한다 |
-| 5. `winit`과 `objc2`로 만든 투명 창이 전체화면 앱 위, 모든 Space에 보이고, 포커스를 뺏지 않고, 펫 픽셀 밖의 클릭은 아래로 통과시키는가? | | | |
-| 6. 메뉴바 아이콘과 메뉴(체크 항목, 동적 행)가 `winit` 이벤트 루프와 함께 동작하는가? | | | |
+| 5. `winit`과 `objc2`로 만든 투명 창이 전체화면 앱 위, 모든 Space에 보이고, 포커스를 뺏지 않고, 펫 픽셀 밖의 클릭은 아래로 통과시키는가? | 부분(자동 확인만. 체크리스트 1–5, 7, 8은 대기: 사용자 체크리스트 (user-checklist.md Task 5)) | `overlay` 실행 + `screencapture`: 주 모니터 아래 투명 띠에 원 3개, 창 레벨 1000, 앱 종류 `UIElement`(Dock 아이콘 없음), 실행 뒤 앞 앱 그대로. softbuffer 0.4.8은 macOS에서 알파를 버려 쓸 수 없음 | 잠정: 레벨 `NSScreenSaverWindowLevel`, 그리기는 CALayer에 premultiplied CGImage. 클릭 통과는 전역 커서 위치 폴링(30Hz/4Hz) + `set_cursor_hittest`. 포커스는 기본과 `--panel`을 사용자 결과로 고른다 |
+| 6. 메뉴바 아이콘과 메뉴(체크 항목, 동적 행)가 `winit` 이벤트 루프와 함께 동작하는가? | 부분(아이콘 생성만 자동 확인. 메뉴 열기·체크·`tick N` 갱신은 대기: 사용자 체크리스트 (user-checklist.md Task 5)) | `tray-icon` 0.28.0을 `StartCause::Init`에서 생성, 메뉴바 캡처에 아이콘 확인 | 잠정: `tray-icon` 사용(NSStatusItem 직접 구현은 필요 없음) |
 | 7. 펫 7마리를 그릴 때 CPU와 메모리가 예산 안에 드는가? | | | |
 | 8. 서명하지 않은(ad-hoc) `.app`을 `.dmg`로 받았을 때 "그래도 열기" 뒤에 hook이 앱 안의 실행 파일을 문제없이 부르는가? | | | |
 | 9. tree-sitter로 Rust, TS/JS, Python, Go의 "바뀐 줄을 감싸는 함수"를 찾을 수 있는가? | | | |
@@ -528,9 +528,48 @@ p3부터는 **임시 `COPILOT_HOME`**(스크래치 폴더, 내용은 `{"trustedF
 
 ### 결과
 
+**부분.** 실행자가 자동으로 확인한 것은 통과했다. 사람이 봐야 하는 체크리스트 항목은 대기 중이다.
+
+| 6.6절 체크리스트 | 결과 |
+|---|---|
+| 0. 화면 아래 원 3개, 메뉴바 아이콘, Dock 아이콘 없음 | 통과(자동). 아래 근거 |
+| 1. 전체화면 앱 위에 보임 | 대기: 사용자 체크리스트 (user-checklist.md Task 5) |
+| 2. Space를 오가도 따라옴 | 대기: 사용자 체크리스트 (user-checklist.md Task 5) |
+| 3. Mission Control에서 창으로 잡히지 않음 | 대기: 사용자 체크리스트 (user-checklist.md Task 5) |
+| 4. 원 밖 클릭이 아래 창으로 통과 | 대기: 사용자 체크리스트 (user-checklist.md Task 5) |
+| 5. 원 클릭 시 `clicked pet N`, 포커스 안 뺏음 | 대기: 사용자 체크리스트 (user-checklist.md Task 5). 기본과 `--panel` 둘 다 본다 |
+| 7. 해상도·모니터 연결 변경 뒤에도 주 모니터 아래 | 대기: 사용자 체크리스트 (user-checklist.md Task 5) |
+| 8. Dock 자동 가리기 켬·끔에서 Dock 위인지 가려지는지 | 대기: 사용자 체크리스트 (user-checklist.md Task 5) |
+
+(6번은 메뉴바라 질문 6에 적는다.)
+
 ### 근거
 
+- 기기: macOS 27.2 arm64. 주 모니터는 1920×1080(배율 1) 외장 모니터, 보조로 내장 Retina 화면이 연결된 상태.
+- 실험 bin: `spikes/probe/src/bin/overlay.rs`, 공용 함수 `spikes/probe/src/macos.rs`(`probe::macos`, `src/lib.rs`에서 `#[cfg(target_os = "macos")] pub mod macos;`로 공개).
+- crate: `winit` 0.30.13(`ApplicationHandler`), `objc2` 0.6.5, `objc2-app-kit`·`objc2-foundation`·`objc2-core-graphics`·`objc2-quartz-core`·`objc2-core-foundation` 0.3.2, `tray-icon` 0.28.0(`muda` 0.22.2). winit 0.30은 내부에서 objc2 0.5를 써서 타입을 공유하지 않는다. winit 창의 `AppKitWindowHandle.ns_view` 포인터로 NSView → NSWindow를 얻어 objc2 0.6으로 설정했다.
+- **softbuffer를 쓰지 않았다.** softbuffer 0.4.8(최신 릴리스)의 macOS 백엔드는 CGImage를 `kCGImageAlphaNoneSkipFirst`로 만든다(`src/backends/cg.rs`). 알파를 버리므로 투명 창의 빈 곳이 검게 칠해진다. 같은 방식(창 view의 하위 CALayer에 CGImage를 `contents`로 넣기)을 `macos::LayerPresenter`로 직접 쓰되 `kCGImageAlphaPremultipliedFirst | Order32Little`로 만들었다. 캡처에서 원 밖은 아래 앱이 그대로 보였다.
+- 창 설정(`macos::configure_overlay`): 레벨 `NSScreenSaverWindowLevel`(로그 `window level = 1000`), collectionBehavior `canJoinAllSpaces | fullScreenAuxiliary | stationary | ignoresCycle`, `hasShadow = false`, `opaque = false` + `clearColor` 배경, `hidesOnDeactivate = false`, 마지막에 `orderFrontRegardless`(앱을 활성화하지 않고 앞에 띄움). 창 위치는 `NSScreen.screens[0]`(메뉴 막대 화면)의 `frame` 아래 200pt(`macos::place_bottom_strip`). `frame`을 쓰므로 Dock 영역과 겹친다(항목 8에서 본다). 1초마다 다시 확인해 화면이 바뀌면 다시 붙인다(항목 7).
+- winit 기본값 두 가지를 껐다. winit 0.30은 번들이 아닌 실행 파일에 `applicationDidFinishLaunching`에서 `Regular` 정책을 걸고 `activateIgnoringOtherApps(true)`를 부른다. 그러면 Dock 아이콘이 잠깐 생기고 시작할 때 포커스를 뺏는다. `EventLoopBuilderExtMacOS`의 `with_activation_policy(Accessory)`, `with_activate_ignoring_other_apps(false)`, `with_default_menu(false)`를 쓰고, `StartCause::Init`에서 `macos::set_accessory_policy()`(objc2로 `setActivationPolicy(Accessory)`)도 부른다. 창은 `with_visible(false)`, `with_active(false)`로 만든다. winit의 `set_visible(true)`는 `makeKeyAndOrderFront`를 불러 포커스를 뺏기 때문이다.
+- 자동 확인(명령과 결과):
+  - `spikes/probe/target/release/overlay` 백그라운드 실행 3초 뒤 `screencapture -x spikes/out/overlay/run1.png`: 화면 맨 아래에 빨강·초록·파랑 원 3개, 원 밖은 투명. 메뉴바 확대(`run1-menubar.png`)에 실행 전(`before-menubar.png`)에 없던 채운 원 아이콘.
+  - `lsappinfo info <pid>`: `type="UIElement"`(accessory. Dock 아이콘 없음). `lsappinfo front`의 앞 앱 ASN이 실행 전후로 같았다(시작할 때 포커스를 뺏지 않음).
+  - `--level status` → `window level = 25`, `--level popup` → `101`, `--pets 7 --fps 30`, `--panel` 모두 2초 동안 정상 실행. `--panel` 캡처(`panel.png`)에도 원이 보인다. 모르는 인자(`--sheet x`)는 사용법을 찍고 종료 코드 2(Task 6에서 추가).
+  - 끝난 뒤 `pgrep -x overlay` 출력 없음.
+- 클릭 통과 구현: 창은 기본으로 `set_cursor_hittest(false)`(winit은 `setIgnoresMouseEvents(true)`)다. 커서가 이 창 위에 있어도 winit 커서 이벤트에 기대지 않고, `NSEvent.mouseLocation`(권한 필요 없음)을 타이머로 읽는다. 커서가 띠 안이면 33ms(30Hz), 밖이면 250ms(4Hz)마다, 그리고 프레임을 그릴 때마다 읽는다(펫이 움직이면 커서가 가만히 있어도 바뀌므로). 커서 아래 픽셀 알파가 0이 아니면 hittest를 켜고 아니면 끈다. 원 클릭은 winit `MouseInput`으로 받아 `clicked pet N`을 찍는다.
+- winit `CursorMoved`: hittest가 꺼진 상태에서도 `winit CursorMoved received (hittest false)`가 실행마다 한 번 이상 찍혔다. 사람이 마우스를 쓰는 중이라 실행자의 합성 이동(`CGWarpMouseCursorPosition`)이 덮여 통제된 실험을 하지 못했다. 그래서 얼마나 자주 오는지는 모른다. 종료 때 상태별 횟수를 찍게 해 두었다(체크리스트 돌려줄 것 5). 어느 쪽이든 폴링 설계는 winit 커서 이벤트에 기대지 않는다.
+- 실행 중 사람이 원을 클릭해 `clicked pet 1`이 찍힌 실행이 한 번 있었다(기본 모드). 그 뒤 `lsappinfo front`는 실행 전과 같았다. 시점이 통제되지 않아 항목 5의 근거로 쓰지 않는다.
+- `--panel`: `object_setClass`로 창 클래스를 `NSPanel` 하위 클래스(`canBecomeKeyWindow`·`canBecomeMainWindow`가 NO)로 바꾸고 styleMask에 `nonactivatingPanel`을 더한다. 실제 창 클래스는 `NSKVONotifying_WinitWindow`(528B)였다. winit이 `effectiveAppearance`를 KVO로 관찰하기 때문이다. `ProbeOverlayPanel`(528B)과 크기가 같아 바꿨다. 이렇게 하면 KVO 하위 클래스가 빠져서 winit의 다크 모드 변경 알림이 끊길 수 있다. 실험에서는 문제가 없었다.
+- 참고 측정(질문 7에서 정식으로 잰다): 원 3개, 12fps, 1920×200 띠(배율 1)에서 5–20초 사이 CPU 시간 0.65초 = 평균 약 4.3%. `ps` RSS 89.7MB, `vmmap` physical footprint 29.2MB. 매 프레임 띠 전체를 CPU로 지우고 그린 뒤 복사해 CGImage를 새로 만들기 때문이다.
+
 ### 결정
+
+- 잠정(체크리스트 결과를 받은 뒤 확정):
+  - 창 레벨은 `NSScreenSaverWindowLevel`, collectionBehavior는 6.6절 그대로. 항목 1이나 8이 실패하면 `--level status`·`popup` 결과로 바꾼다.
+  - 이벤트 루프는 winit 0.30 `ApplicationHandler`. 시작할 때 `Accessory` + `activate_ignoring_other_apps(false)`를 꼭 건다. 창은 보이지 않게 만든 뒤 `orderFrontRegardless`로 띄운다.
+  - 화면 그리기는 softbuffer 0.4 대신 CALayer `contents`에 premultiplied CGImage를 넣는다. 띠 전체를 매 프레임 새로 만드는 방식은 CPU 예산(1%)을 넘을 수 있다. 펫마다 CALayer를 두고 그 내용만 바꾸는 방식을 질문 7(Task 6)에서 함께 잰다.
+  - 클릭 통과는 전역 커서 폴링(띠 안 30Hz, 밖 4Hz, 프레임마다) + 픽셀 알파 + `set_cursor_hittest`.
+  - 포커스(항목 5): 기본 창이 포커스를 뺏으면 `--panel` 방식(NSPanel nonactivating)을 쓴다. 둘 다 실패하면 다른 대안을 찾는다.
 
 ## 질문 6
 
@@ -540,9 +579,18 @@ p3부터는 **임시 `COPILOT_HOME`**(스크래치 폴더, 내용은 `{"trustedF
 
 ### 결과
 
+**부분.** 메뉴바 아이콘이 winit 이벤트 루프와 함께 생기는 것까지 자동으로 확인했다. 메뉴 열기, 체크 토글, `tick N` 갱신은 대기: 사용자 체크리스트 (user-checklist.md Task 5) 항목 6이다. 열린 메뉴에서 `tick N`이 바로 바뀌는지, 다시 열 때만 바뀌는지도 그때 적는다.
+
 ### 근거
 
+- `tray-icon` 0.28.0(`default-features = false`, macOS 백엔드는 `NSStatusItem`)과 메뉴 crate `muda` 0.22.2. 문서대로 macOS에서는 이벤트 루프가 돈 뒤 메인 스레드에서 만들어야 해서 winit `new_events(StartCause::Init)`에서 만든다.
+- 메뉴: `MenuItem("tick N", 비활성)`, `CheckMenuItem("이름표 표시", 체크됨)`, 구분선, `MenuItem("종료")`. `tick N`은 1초마다 `set_text`로 바꾼다(winit `ControlFlow::WaitUntil`로 깨어남).
+- 메뉴 이벤트: `MenuEvent::set_event_handler`(0.28에서는 `Arc<dyn Fn + Send + Sync>`)로 winit `EventLoopProxy`에 `UserEvent::Menu`를 보낸다. macOS의 proxy는 `Send + Sync`다. `muda`는 체크 항목을 누르면 스스로 체크를 뒤집고 이벤트를 보낸다(`platform_impl/macos/mod.rs`의 `MenuItemAction::Toggle`). `종료`는 `event_loop.exit()`.
+- 아이콘: 32×32 채운 원을 `with_icon_templated`(0.28에서 `with_icon_as_template`은 deprecated)로 넣었다. 캡처 `spikes/out/overlay/run1-menubar.png`에서 확인했다.
+
 ### 결정
+
+- 잠정: 메뉴바는 `tray-icon`으로 만든다. NSStatusItem을 objc2로 직접 만들 필요는 지금 없다. 열린 메뉴에서 행이 바로 갱신되지 않으면, 메뉴가 열릴 때 갱신하는 방식(`muda`의 메뉴 열림 이벤트나 `NSMenuDelegate.menuWillOpen`)을 확인한다.
 
 ## 질문 7
 
