@@ -50,57 +50,81 @@ impl Lang {
     }
 }
 
-/// `lines`(1부터, 양끝 포함)를 감싸는 가장 안쪽의 이름 있는 함수. 언어는 확장자로 고른다.
-/// 익명 클로저·콜백·람다·함수 리터럴은 건너뛰고 바깥의 이름 있는 함수를 보고한다.
-pub fn enclosing_function(path: &Path, source: &str, lines: (u32, u32)) -> Enclosing {
-    let Some(lang) = Lang::for_path(path) else {
-        return Enclosing::Unsupported;
-    };
+/// 이름 있는 함수 하나의 줄 범위. 줄은 1부터, 양끝 포함.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FunctionSpan {
+    /// `enclosing_function`과 같은 키(Rust `Type::method`, 그 밖 `Class.method`).
+    pub name: String,
+    pub start: u32,
+    pub end: u32,
+    /// 구문 트리 깊이. 겹치는 span 중 깊은 것이 안쪽이다.
+    pub depth: u32,
+}
+
+/// 파일을 한 번 파싱해 이름 있는 함수의 span을 모두 돌려준다(문서 순서, 바깥이 안쪽보다 먼저).
+/// 지원하지 않는 확장자면 None. 줄마다 함수를 고를 때는 `innermost_function`을 쓴다.
+pub fn function_spans(path: &Path, source: &str) -> Option<Vec<FunctionSpan>> {
+    let lang = Lang::for_path(path)?;
     let mut parser = Parser::new();
-    if parser.set_language(&lang.language()).is_err() {
-        return Enclosing::Unsupported;
-    }
+    parser.set_language(&lang.language()).ok()?;
     let Some(tree) = parser.parse(source, None) else {
-        return Enclosing::None;
+        return Some(Vec::new());
     };
-    let (a, b) = (lines.0 as usize, lines.1 as usize);
-    let mut best = None;
-    find(
-        tree.root_node(),
-        lang,
-        source.as_bytes(),
-        (a, b),
-        0,
-        &mut best,
-    );
-    match best {
-        Some((_, name)) => Enclosing::Function(name),
-        None => Enclosing::None,
+    let src = source.as_bytes();
+    let mut spans = Vec::new();
+    // 깊이 중첩된 파일에서도 스택이 넘치지 않게 커서로 반복해 걷는다
+    let mut cursor = tree.walk();
+    let mut depth = 0u32;
+    loop {
+        let node = cursor.node();
+        if let Some(name) = func_name(node, lang, src) {
+            spans.push(FunctionSpan {
+                name,
+                start: node.start_position().row as u32 + 1,
+                end: node.end_position().row as u32 + 1,
+                depth,
+            });
+        }
+        if cursor.goto_first_child() {
+            depth += 1;
+            continue;
+        }
+        loop {
+            if cursor.goto_next_sibling() {
+                break;
+            }
+            if !cursor.goto_parent() {
+                return Some(spans);
+            }
+            depth -= 1;
+        }
     }
 }
 
-/// [a, b]와 겹치는 노드 중 가장 깊은 이름 있는 함수를 `best`에 남긴다.
-/// 익명 함수는 이름이 없어 고르지 않지만 그 안으로는 내려간다.
-fn find(
-    node: Node,
-    lang: Lang,
-    src: &[u8],
-    (a, b): (usize, usize),
-    depth: usize,
-    best: &mut Option<(usize, String)>,
-) {
-    let (start, end) = (node.start_position().row + 1, node.end_position().row + 1);
-    if end < a || start > b {
-        return;
+/// `lines`(1부터, 양끝 포함)와 겹치는 span 중 가장 깊은 것의 이름. 깊이가 같으면 앞의 것.
+/// `spans`는 `function_spans`가 돌려준 순서 그대로여야 한다.
+pub fn innermost_function(spans: &[FunctionSpan], (a, b): (u32, u32)) -> Option<&str> {
+    let mut best: Option<&FunctionSpan> = None;
+    for span in spans {
+        if span.end < a || span.start > b {
+            continue;
+        }
+        if best.is_none_or(|s| span.depth > s.depth) {
+            best = Some(span);
+        }
     }
-    if let Some(name) = func_name(node, lang, src)
-        && best.as_ref().is_none_or(|(d, _)| depth > *d)
-    {
-        *best = Some((depth, name));
-    }
-    let mut cursor = node.walk();
-    for child in node.children(&mut cursor) {
-        find(child, lang, src, (a, b), depth + 1, best);
+    best.map(|s| s.name.as_str())
+}
+
+/// `lines`(1부터, 양끝 포함)를 감싸는 가장 안쪽의 이름 있는 함수. 언어는 확장자로 고른다.
+/// 익명 클로저·콜백·람다·함수 리터럴은 건너뛰고 바깥의 이름 있는 함수를 보고한다.
+pub fn enclosing_function(path: &Path, source: &str, lines: (u32, u32)) -> Enclosing {
+    let Some(spans) = function_spans(path, source) else {
+        return Enclosing::Unsupported;
+    };
+    match innermost_function(&spans, lines) {
+        Some(name) => Enclosing::Function(name.to_string()),
+        None => Enclosing::None,
     }
 }
 

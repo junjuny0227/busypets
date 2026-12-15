@@ -1,7 +1,7 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use pet_git::merge_conflict_files;
+use pet_git::{GitError, merge_conflict_files, merge_supported};
 use tempfile::TempDir;
 
 /// 테스트 저장소용 git. 사용자 전역 설정을 읽지 않는다.
@@ -176,6 +176,51 @@ fn merge_error_is_not_conflict() {
     assert!(merge_conflict_files(&a, &other).is_err());
 
     assert!(leftover_temp_indexes(&[&a, &b, &empty, &other]).is_empty());
+}
+
+/// `git count-objects -v` 출력(loose·pack 객체 수와 크기).
+fn object_counts(wt: &Path) -> String {
+    git(wt, &["count-objects", "-v"])
+}
+
+#[test]
+fn merge_check_leaves_no_objects() {
+    let (_tmp, a, b) = setup();
+    edit_line(&a, 10, "line 10 from a");
+    edit_line(&b, 10, "line 10 from b");
+    std::fs::write(a.join("new_in_a.txt"), "new\n").unwrap();
+    std::fs::write(b.join("new_in_b.txt"), "b\n").unwrap();
+    let before = (object_counts(&a), object_counts(&b));
+
+    // 같은 상태로 두 번, 충돌 없는 상태로 한 번
+    for _ in 0..2 {
+        assert_eq!(
+            merge_conflict_files(&a, &b).unwrap(),
+            vec!["src/lib.rs".to_string()]
+        );
+    }
+    edit_line(&b, 10, "line 10");
+    edit_line(&b, 20, "line 20 from b");
+    assert_eq!(merge_conflict_files(&a, &b).unwrap(), Vec::<String>::new());
+
+    assert_eq!((object_counts(&a), object_counts(&b)), before);
+    assert!(leftover_temp_indexes(&[&a, &b]).is_empty());
+}
+
+#[test]
+fn merge_supported_matches_result() {
+    let (_tmp, a, b) = setup();
+    match merge_conflict_files(&a, &b) {
+        Ok(files) => {
+            assert!(merge_supported());
+            assert!(files.is_empty());
+        }
+        Err(GitError::Unsupported(msg)) => {
+            assert!(!merge_supported());
+            assert!(msg.contains("2.40"), "{msg}");
+        }
+        Err(e) => panic!("unexpected error: {e}"),
+    }
 }
 
 #[test]

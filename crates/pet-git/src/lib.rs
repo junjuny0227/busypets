@@ -10,8 +10,10 @@ pub mod merge;
 pub mod repo;
 
 pub use edit::locate_lines;
-pub use enclosing::{Enclosing, enclosing_function};
-pub use merge::merge_conflict_files;
+pub use enclosing::{
+    Enclosing, FunctionSpan, enclosing_function, function_spans, innermost_function,
+};
+pub use merge::{merge_conflict_files, merge_supported};
 pub use repo::{RepoCache, RepoInfo, is_ignored, relative_path, repo_info};
 
 /// git 호출 오류. 충돌과 구별되는 "판단 못 함"이다.
@@ -23,6 +25,8 @@ pub enum GitError {
     Exit { code: Option<i32>, stderr: String },
     /// git 저장소가 아니거나 HEAD가 없다.
     NotRepo(PathBuf),
+    /// 설치된 git이 이 기능을 지원하지 않는다(머지 확인은 git 2.40 이상). 충돌이 아니다.
+    Unsupported(String),
 }
 
 impl fmt::Display for GitError {
@@ -34,6 +38,7 @@ impl fmt::Display for GitError {
                 None => write!(f, "git was killed by a signal: {}", stderr.trim()),
             },
             GitError::NotRepo(p) => write!(f, "not a git repository: {}", p.display()),
+            GitError::Unsupported(why) => write!(f, "unsupported git: {why}"),
         }
     }
 }
@@ -63,6 +68,7 @@ pub(crate) fn git_command(dir: &Path) -> Command {
         "GIT_INDEX_FILE",
         "GIT_COMMON_DIR",
         "GIT_OBJECT_DIRECTORY",
+        "GIT_ALTERNATE_OBJECT_DIRECTORIES",
         "GIT_PREFIX",
     ] {
         cmd.env_remove(var);
