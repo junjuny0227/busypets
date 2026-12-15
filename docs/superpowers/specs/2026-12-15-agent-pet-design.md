@@ -1,7 +1,7 @@
 # agent-pet 설계 문서 (가칭)
 
 - 작성일: 2026-12-15
-- 상태: 사용자 검토 전 초안
+- 상태: 사용자 검토 전 초안. 계획 1(실현 가능성 실험) 결과를 반영했다(2026-12-15). 계획 2–5를 맞춘 뒤 최종 검토(2026-12-15)로 고친 곳도 있다. 바뀐 절 목록은 둘 다 `docs/spikes/01-feasibility.md` 끝의 "스펙 변경" 표에 있다.
 - 이름: `agent-pet`은 임시 이름. 같은 이름의 오픈소스(MoraLin/agent-pet, ntd4996/agentpet)가 있어 정식 이름은 미정
 
 ## 1. 의도와 이유
@@ -47,6 +47,7 @@ AI 코딩 에이전트(Claude Code 등) 상태에 반응하는 데스크톱 펫�
 - **플랫폼**: macOS 먼저.
 - **언어**: Rust. 사용자의 처음 목표가 "Rust로 만들기"다.
 - **에이전트 연동**: 각 에이전트가 공식 제공하는 hook을 쓴다. Codex CLI는 `hooks.json`/`config.toml`, Gemini CLI는 `settings.json`의 hooks, Copilot CLI는 `hooks.json`이다. 설정 위치, 이벤트 이름, payload, 출력 형식은 에이전트마다 다르므로 **빌더는 v1의 4개 에이전트 모두 현재 문서와 실제 동작을 확인한다.** Claude Code에서 쓰는 이벤트는 SessionStart, SessionEnd, UserPromptSubmit, PreToolUse, PostToolUse, PostToolUseFailure, Notification, PermissionRequest, SubagentStart, SubagentStop, Stop, PreCompact다. **빌더는 구현 전에 현재 Claude Code hooks 문서에서 각 이벤트의 존재 여부와 payload 필드를 확인해야 한다.** 특히 PermissionRequest, SubagentStart, PostToolUseFailure와, PreToolUse의 컨텍스트 주입 방식(`additionalContext` 등)을 확인한다. 참고로 Clawd on Desk가 이 이벤트들을 쓰고 있다.
+  - 계획 1에서 확인했다(Claude Code 2.1.347, Codex CLI 0.177.4, Copilot CLI 1.0.51. Gemini CLI는 설치하지 않아 문서 기준). 12개 모두 있다. 여기에 `Interrupt`(Esc로 턴을 끊으면 Stop 대신 온다)를 더해 쓴다. 에이전트별 대응은 §6.8 표, 근거는 `docs/spikes/01-feasibility.md` 질문 1–3이다.
 - **hook은 빨라야 한다**: 에이전트의 모든 도구 호출마다 실행된다. 앱이 꺼져 있거나 응답이 없으면 즉시(약 100ms 안에) 아무 출력 없이 종료 코드 0으로 끝낸다.
 - **아트**: pixelfx(https://github.com/patch-gg/pixelfx, MIT, Copyright Patch, Hugo Duprez)로 만든다. NOTICE에 출처를 남긴다. 스프라이트 시트는 개발할 때 Node로 미리 굽고, 실행할 때는 Node가 필요 없다.
 - **Linux Wayland**: 창 위치 지정과 항상 위에 두기가 막혀 있다. 나중에 Linux를 지원해도 X11 먼저, Wayland는 되는 데스크톱만 지원한다.
@@ -90,13 +91,14 @@ AI 코딩 에이전트(Claude Code 등) 상태에 반응하는 데스크톱 펫�
 | Building | PreToolUse의 Bash 명령이 빌드나 테스트 패턴과 맞을 때 (§6.3) | 망치질 |
 | Juggling | 살아 있는 서브에이전트 1개 | 공(작은 슬라임) 튕기기 |
 | Conducting | 살아 있는 서브에이전트 2개 이상 | 지휘봉을 흔들며 작은 슬라임들 지휘. 작은 슬라임 수 = 서브에이전트 수 |
-| 승인 대기 | PermissionRequest, 또는 권한 관련 Notification | 느낌표를 띄우고 마우스 커서 쪽으로 다가감 |
-| 완료 | Stop | 점프하며 반짝(약 3초), 그 뒤 Idle |
-| 에러 | PostToolUseFailure | 찌그러짐과 머리 위 별(약 3초) |
+| 승인 대기 | 에이전트의 승인 대기 이벤트(§6.8 표: Claude Code·Codex는 PermissionRequest, Copilot은 `notification(permission_prompt)`) | 느낌표를 띄우고 마우스 커서 쪽으로 다가감 |
+| 완료 | Stop(에이전트별 응답 완료 이벤트) | 점프하며 반짝(약 3초), 그 뒤 Idle |
+| 에러 | PostToolUseFailure(에이전트별 도구 실패, §6.8 표. Codex에는 없다) | 찌그러짐과 머리 위 별(약 3초) |
 | 충돌 | 충돌 감지기 (§6.4) | 1단계 째려보기, 2단계 싸우기, 3단계 번개 |
 
 - Clawd on Desk에서 "Building"은 "세션 3개 이상 작업 중"이라는 뜻이다. 우리는 펫이 에이전트마다 따로 있으므로 "빌드나 테스트 명령 실행 중"으로 새로 정의했다.
 - 나중에 넣을 후보: 잠자기(오래 활동 없음), 청소하기(PreCompact).
+- 끊긴 턴: Esc나 Ctrl+C로 끊으면 Stop이 오지 않는다(Claude Code·Codex는 `Interrupt`만, Copilot은 아무 이벤트도 없다). 펫이 Typing이나 승인 대기에 머물지 않도록 §6.3의 턴 끝 규칙과 시간 기반 복귀를 따른다.
 
 ### 5.4 충돌
 - 같은 레포에서 일하는 에이전트끼리만 따진다. 다른 worktree든 같은 폴더든 포함한다.
@@ -108,6 +110,8 @@ AI 코딩 에이전트(Claude Code 등) 상태에 반응하는 데스크톱 펫�
 - 충돌 카드: 레포, 파일 › 함수, 양쪽 에이전트, "경고 보냄 · N분 전"
 - 에이전트 목록: 색 점, 도구 · 이름, 상태와 세부 내용(예: `Building · cargo test`, `승인 대기 · 0:42`)
 - 펫 종류 ▸, 에이전트 연결 ▸(에이전트별 켜기/끄기와 기능 수준), 펫 숨기기(⌥⌘P), 방해 금지(30분), ✓ 이름표 표시, ✓ 에이전트에게 충돌 경고 보내기, 설정…, 종료
+- 메뉴바는 `tray-icon`으로 만든다. 열린 메뉴의 행도 바로 갱신된다(계획 1 질문 6).
+- **노치가 있는 맥(macOS 27)에서는 메뉴바 아이콘이 메뉴바 오버플로(`≪` 단추) 안에 숨는다.** 펼쳐도 시간이 지나면 다시 접힌다. 첫 실행 안내에 "아이콘이 안 보이면 메뉴바의 `≪`를 누르세요"를 넣는다. v1은 아이콘 말고 다른 진입점을 만들지 않는다. 대신 첫 실행 알림과, 앱이 이미 실행 중일 때 다시 열면 뜨는 "이미 실행 중" 알림에 `≪` 위치를 적는다(계획 4 Task 9, 11). 사용해 보고 불편하면 다시 정한다.
 
 ### 5.6 구현 방식
 1안(순수 Rust 네이티브)으로 하고, 처음부터 공통 코드와 플랫폼 코드를 나눈다.
@@ -119,8 +123,9 @@ AI 코딩 에이전트(Claude Code 등) 상태에 반응하는 데스크톱 펫�
 
 ```
 agent-pet              # 메뉴바 앱 실행 (기본)
-agent-pet hook --agent <id>  # 각 에이전트의 hook에서 호출. stdin JSON을 앱으로 전달 (id: claude, codex, gemini, copilot)
+agent-pet hook --agent <id> [--event <이름>]  # 각 에이전트의 hook에서 호출. stdin JSON을 앱으로 전달 (id: claude, codex, gemini, copilot). Copilot은 payload에 이벤트 이름이 없어 --event로 넘긴다
 agent-pet status       # 앱 실행 여부, hook 설치 여부, 세션 목록 (문제 해결용)
+agent-pet serve        # UI 없이 엔진만 띄우고 snapshot을 JSON 줄로 출력 (개발·확인용)
 # hook 등록과 제거는 앱이 한다 (§9.2). 실행 파일은 OS별 설치 파일 안에 들어 있다.
 ```
 
@@ -132,10 +137,20 @@ agent-pet status       # 앱 실행 여부, hook 설치 여부, 세션 목록 (�
 - **메뉴바**: 아이콘과 메뉴
 
 ### 6.2 hook 처리 (`agent-pet hook`)
-- stdin으로 hook JSON을 받아 앱 소켓으로 보낸다. 연결과 응답 타임아웃은 짧게 잡는다(약 100ms).
+- stdin으로 hook JSON을 받아 앱 소켓으로 보낸다. 연결과 응답을 합친 마감은 짧게 잡는다. 계획 2는 내부 마감을 90ms로 정했다(응답 없는 앱에서 100ms 마감의 최악이 110.5ms였다). 그래서 프로세스 시작과 종료를 포함해도 약 100ms 안에 끝난다.
 - 대부분의 이벤트는 보내고 끝낸다(출력 없음).
-- **수정 직전 이벤트(Claude Code의 PreToolUse, Gemini CLI의 BeforeTool 등)이면서 도구가 파일 수정일 때만** 앱에 "이 세션이 이 파일을 고쳐도 되나"를 묻는다. 충돌이 있으면 **그 에이전트가 받아들이는 형식으로** 경고 컨텍스트를 출력한다. 경고만 하고 막지는 않는다. 수정을 허용하는 값을 명시해야 하는 에이전트(예: Gemini CLI의 `decision: "allow"`)는 연결부가 그 형식을 지킨다. 경고를 넣을 수 없는 에이전트는 아무것도 출력하지 않는다.
-- 앱이 없거나, 타임아웃이 나거나, 오류가 나면 아무 출력 없이 종료 코드 0으로 끝낸다.
+- **수정 직전 이벤트이면서 도구가 파일 수정일 때만** 앱에 "이 세션이 이 파일을 고쳐도 되나"를 묻는다. 충돌이 있으면 **그 에이전트가 받아들이는 형식으로** 경고 컨텍스트를 출력한다. 경고만 하고 막지는 않는다. 경고를 넣을 수 없는 에이전트는 아무것도 출력하지 않는다. 에이전트별 형식(계획 1 질문 2에서 실측, 모두 종료 코드 0과 stdout):
+
+  | 에이전트 | 이벤트, 대상 도구 | 출력 |
+  |---|---|---|
+  | Claude Code | `PreToolUse`, `Edit`·`Write`·`MultiEdit`·`NotebookEdit` | `{"hookSpecificOutput":{"hookEventName":"PreToolUse","additionalContext":"<경고>"}}` |
+  | Codex CLI | `PreToolUse`, `apply_patch` | Claude Code와 같다 |
+  | Copilot CLI | `preToolUse`, `edit`·`create` | `{"additionalContext":"<경고>"}`. 레퍼런스 표에는 없고 changelog에만 있는 필드라 Copilot 버전이 바뀌면 다시 확인한다 |
+  | Gemini CLI | 없음 | 출력하지 않는다. BeforeTool에는 막지 않고 컨텍스트를 넣는 필드가 없다(문서·소스 기준, 실측 전). 실측에서 AfterTool `additionalContext`("수정 직후" 경고)가 닿으면 이 표에 예외로 더한다 |
+
+  - `permissionDecision` 같은 허용·거부 값은 넣지 않는다. 넣지 않으면 에이전트의 평소 권한 흐름이 그대로 간다.
+  - Codex는 경고를 머리글 없는 developer 메시지로 받으므로 문구는 반드시 `⚠ agent-pet:`으로 시작한다. 실제 파일·함수 이름이 정확해야 에이전트가 경고를 자기 일과 연결한다.
+- 앱이 없거나, 타임아웃이 나거나, 오류가 나면 아무 출력 없이 종료 코드 0으로 끝낸다. stdout 쓰기 오류도 무시한다(닫힌 stdout에서 panic하면 종료 코드가 0이 아니게 되고, Copilot `preToolUse`에서는 0이 아닌 코드가 도구 거절이다). 계획 1 실측 p95: 앱 없음 4.2ms, 정상 4.4ms, 소켓만 남음 3.1ms, 응답 없음 109.2ms.
 - 같은 (세션 쌍, 파일 또는 함수)에 대한 경고는 10분에 한 번만 보낸다. 경고를 남발하지 않기 위해서다.
 - 경고 문구 예시는 다음과 같다. 언어는 에이전트가 이해하기 쉬운 영어 또는 한국어 중 빌더가 정한다.
   > ⚠ agent-pet: Another agent is editing the same function. codex · fix-session (worktree fix-session) is changing `verify_token()` in src/auth.rs. A merge conflict is likely. Narrow your change or check their diff first (`git diff main...fix-session -- src/auth.rs`).
@@ -148,7 +163,15 @@ agent-pet status       # 앱 실행 여부, hook 설치 여부, 세션 목록 (�
   - 브랜치: `git rev-parse --abbrev-ref HEAD`
 - 상태 우선순위(높은 것이 보임): 충돌 > 승인 대기 > 에러(일시) > 완료(일시) > Conducting/Juggling > Building > Typing > Thinking > Idle
 - Building 판단 패턴의 기본값: `cargo (build|test|check|clippy)`, `(npm|pnpm|yarn|bun) (run )?(build|test)`, `make`, `go (build|test)`, `pytest`, `gradle`, `mvn`, `xcodebuild`, `swift (build|test)`. 설정에서 바꿀 수 있다.
-- 서브에이전트 수는 SubagentStart와 SubagentStop으로 센다.
+- 서브에이전트 수는 에이전트마다 다르게 센다(계획 1 질문 1).
+  - Claude Code·Codex: SubagentStart에서 본 `agent_id` 집합. 모르는 `agent_id`의 SubagentStop(예: `/compact` 요약기)은 무시한다. Stop이 와도 열린 `agent_id`가 남아 있으면 Juggling/Conducting을 유지한다(background 서브에이전트).
+  - Copilot: `subagentStart`/`subagentStop`에 id가 없으므로 세션마다 열린 `task` 호출 수(`preToolUse(task)` +1, `postToolUse(task)` −1)로 센다. `mode: background` 서브에이전트는 끝 이벤트가 없어 잡히지 않는다.
+  - Gemini: 전용 이벤트가 없다. `invoke_agent` 도구의 BeforeTool/AfterTool 짝으로 세는 안(문서 기준).
+- 서브에이전트 안의 도구 호출은 부모 세션의 펫 상태에 넣는다. Claude Code·Codex는 부모 `session_id` + `agent_id`로 온다. **Copilot은 `sessionId`가 `call_…` 값으로 온다.** 처음 보는 `sessionId`로는 절대 펫을 만들지 않고, 같은 `cwd`에서 열린 `task` 호출이 있는 Copilot 세션에 붙인다(여럿이면 가장 최근 것).
+- 같은 `session_id`의 SessionStart(`resume`, `compact`)는 기존 펫을 그대로 쓴다. Claude Code `/clear`는 SessionEnd(`clear`, 옛 id) 바로 뒤 SessionStart(`clear`, 새 id)가 오고 hook env의 `CLAUDE_PID`가 같다. 이때 펫을 새로 만들지 않고 새 id로 옮긴다. 등록하는 hook 명령은 셸(`… || true`, §8-7)을 거치므로 hook의 부모 프로세스는 셸이다. 앱은 세션마다 한 번 에이전트 pid를 정한다(Claude는 `CLAUDE_PID`, 그 밖은 부모가 셸이면 그 부모). `/clear` 이어 붙이기, 헤드리스 판별의 부모 argv, 끝난 세션 정리는 이 pid를 쓴다.
+- Codex·Copilot 대화형은 세션 시작 이벤트가 세션을 연 때가 아니라 첫 프롬프트 때 온다. 터미널만 열어 둔 세션에는 펫이 없다. Copilot은 처음 보는 `sessionId`로 펫을 만들지 않으므로(서브에이전트 `call_…` 때문), 앱이 세션 도중에 켜지면 그 세션의 펫은 다음 프롬프트 때 생긴다.
+- **턴 끝**: Stop(응답 완료)과 함께 `Interrupt`(Claude Code·Codex의 Esc), SessionEnd도 턴 끝으로 처리해 Typing·Building·승인 대기를 끝낸다. Stop은 완료(약 3초)를 보이고, `Interrupt`는 완료 없이 바로 Idle로 간다. 열린 도구 호출은 그때 닫는다(Post 이벤트가 오지 않는다). 도구 시작 뒤 Post가 안 올 수도 있으므로(권한 거부, 다른 hook의 차단) `tool_use_id` 짝을 기다리지 않는다.
+- **시간 기반 복귀**: 이벤트가 빠지는 경우(Copilot의 Ctrl+C는 이벤트가 하나도 없다)를 위해, 마지막 이벤트 뒤 일정 시간 조용하면 대기 상태로 돌린다. 승인 대기에도 더 긴 상한을 둔다. 시간 값(마지막 이벤트 뒤 Idle / 열린 도구 / 승인 대기)은 Claude Code·Codex 120초 / 30분 / 30분, Copilot·Gemini 60초 / 10분 / 10분이다(계획 2 Task 3). Copilot은 Ctrl+C에 이벤트가 없어 이 규칙이 유일한 복귀 수단이다.
 - SessionEnd가 오면 펫이 퇴장한다(펑 하고 사라지거나 걸어 나감). 이벤트 없이 오래 조용하고 프로세스도 사라졌으면 정리한다.
 
 ### 6.4 충돌 감지
@@ -160,7 +183,8 @@ agent-pet status       # 앱 실행 여부, hook 설치 여부, 세션 목록 (�
 - **2단계 · 같은 함수**: tree-sitter로 파싱해서 변경된 줄 범위를 감싸는 함수나 메서드를 찾고, 두 세션의 함수 집합이 겹치는지 본다.
   - v1 지원 언어: Rust, TypeScript/JavaScript, Python, Go
   - 그 외 언어는 1단계까지만 판단한다.
-- **3단계 · 머지 충돌 확정**: 서로 다른 브랜치이면 `git merge-tree --write-tree <A> <B>`로 실제 충돌 여부를 계산한다. 커밋하지 않은 변경을 어떻게 반영할지는 빌더가 정한다. 예를 들어 임시 커밋 트리를 만드는 방법이 있다.
+  - 함수 키(계획 1 질문 9): Rust는 `Type::method`, TS/JS/Python/Go는 `Class.method`. 익명 클로저·콜백·람다 안의 수정은 바깥의 이름 있는 함수로 본다(충돌을 놓치지 않게). 같은 이름의 오버로드나 여러 `impl` 블록은 구별하지 못한다.
+- **3단계 · 머지 충돌 확정**: 서로 다른 브랜치이면 `git merge-tree --write-tree <A> <B>`로 실제 충돌 여부를 계산한다. 커밋하지 않은 변경은 이렇게 넣는다(계획 1 질문 9): 각 worktree의 index를 임시 파일로 복사하고 `GIT_INDEX_FILE=<임시>`로 `git add -A` → `git write-tree` → `git commit-tree <트리> -p HEAD`, 두 HEAD의 merge-base로 `git merge-tree --write-tree --name-only --merge-base <base> <A> <B>`. 사용자의 index와 작업 파일은 바뀌지 않는다. 종료 코드 1은 충돌, 2 이상은 오류다(오류는 충돌로 보지 않는다). 파일 388개 레포에서 최대 95.5ms였다. 아주 큰 레포에서 시간 상한을 넘으면 PostToolUse 때만 계산한다(상한은 계획 2에서 정함). `commit-tree`가 공유 객체 DB에 임시 객체를 남기는 것은 `git gc`에 맡긴다.
 - **같은 폴더(같은 worktree)를 두 세션이 함께 쓸 때**: 머지 개념이 없고 서로 덮어쓰는 문제가 생긴다. 그래서 같은 파일을 건드리기만 해도 최소 2단계로 취급한다.
 - **다시 계산하는 시점**: Edit/Write의 PostToolUse를 받을 때와 주기적으로(약 10초, 디바운스). git이나 파싱 작업은 메인 스레드와 렌더링을 막지 않게 백그라운드에서 한다.
 - **해제**: 겹침이 사라지면(머지, 되돌리기, 세션 종료) 펫이 떨어져서 원래 자리로 돌아간다.
@@ -170,43 +194,53 @@ agent-pet status       # 앱 실행 여부, hook 설치 여부, 세션 목록 (�
 - **펫 하나 = 폴더 하나**:
   ```
   pets/slime/
-    pet.toml        # 이름, 작가, 라이선스, 배율, 기준 팔레트(7단계), 상태별 시트
-    idle.png/.json  # Aseprite 형식 JSON (pixelfx --sheet 출력 형식)
+    pet.toml        # id, 이름, 작가, 라이선스, 배율, 기준 팔레트(7단계), 에이전트 팔레트 8개, prop_colors(치환하지 않는 소품 색), [states](상태 → 시트 이름), [fallback]
+    idle.png        # color 층(straight RGBA, 기준 팔레트·소품 색·투명만)
+    idle.glow.p0.png … idle.glow.p7.png   # 에이전트 색 0–7의 glow(light) 층(RGB = 더할 빛, A는 0 또는 255)
+    idle.json       # Aseprite 형식 JSON(pixelfx --sheet 출력 형식). 세 종류가 함께 쓴다
     typing.png/.json
     ...
   effects/          # 펫끼리 공유하는 이펙트: 느낌표, 펑, 생각, 별, 꽃가루, Zzz, 번개 등
   ```
+  공용 이펙트(`effects/`)는 에이전트 색이 없으므로 pixelfx가 합성한 시트 한 장(premultiplied)과 JSON이다. 형식의 기준은 계획 3 Task 1이다.
 - **빠진 상태는 대체한다**: 펫이 모든 상태를 그리지 않아도 된다. 빠진 상태는 기본 포즈에 공용 소품이나 이펙트를 얹어 표시한다. 펫 추가 비용을 줄이기 위해서다.
-- **에이전트 색**: 런타임에 팔레트를 바꾼다. `pet.toml`의 기준 팔레트 7단계를 에이전트 팔레트 7단계로 1:1 치환한다. 기본 에이전트 팔레트는 8개(초록, 파랑, 보라, 주황, 분홍, 청록, 노랑, 빨강)다.
+- **에이전트 색**: 런타임에 팔레트를 바꾼다. 기본 에이전트 팔레트는 8개(초록, 파랑, 보라, 주황, 분홍, 청록, 노랑, 빨강)다. 방식(계획 1 질문 7):
+  - pixelfx에서 **color 층**(기준 팔레트로 그린 것)과 **glow(light) 층**을 따로 굽는다. glow 층은 에이전트 색마다 굽는다.
+  - 런타임에는 color 층의 기준 팔레트 7단계만 에이전트 팔레트 7단계로 1:1(정확 일치) 치환하고, 그 색의 glow 층과 pixelfx `composite`와 같은 식으로 합성한다. 결과는 pixelfx가 그 색으로 구운 시트와 바이트 단위로 같았다.
+  - 합성까지 구운 시트에 치환하는 방식은 쓰지 않는다. glow가 몸 위에까지 더해지고 RGB가 premultiplied라 팔레트 색과 정확히 일치하는 픽셀이 0%였다.
+  - glow 층을 색마다 굽는 대신 초록 glow의 색상(hue)만 돌리는 방법도 눈으로는 거의 같다. 에셋 크기가 문제가 되면 이것으로 바꿀 수 있다.
 - **아트 파이프라인**: 레포의 `art/`에 pixelfx 이펙트 소스(JS)와 시트를 굽는 스크립트를 둔다. Node는 개발할 때만 필요하다. 구운 PNG와 JSON은 레포에 커밋한다.
 - **품질 기준**: 슬라임 상태 동작(Thinking, Typing, Building, Juggling, Conducting, 에러, 완료, 충돌 3단계)은 pixelfx 방식으로 새로 만든다. 초안을 쓰고, 렌더링해서 보고, 다듬는 과정을 최소 3번 반복한다. 목업에서 라이브러리 이펙트를 빌려 쓴 "임시" 자리표시는 최종 결과물이 아니다.
-- **밝은 배경 대응**: pixelfx 시트는 빛 번짐(glow)이 알파로 구워져서 밝은 배경화면에서 지저분해 보인다. 시트를 구울 때 glow를 약하게(`light` 옵션 낮춤) 굽거나 외곽 처리를 한다.
+- **밝은 배경 대응**: pixelfx 시트 PNG의 RGB는 알파가 곱해진(premultiplied) 값이다. 이것을 PNG 규약대로 straight로 읽어 합성한 것이 밝은 배경에서 glow가 회색 얼룩이 되는 주원인이었다. **시트는 premultiplied로 읽는다.** 그렇게 하면 흰 배경 위에서도 glow가 그 색의 옅은 빛으로 보였다(계획 1, 흰 창 위에서 확인, 배경화면 위는 추정). 그래도 지저분하면 glow를 약하게(`light` 옵션 낮춤) 굽는다.
 - **라이선스**: pixelfx MIT 고지를 NOTICE에 넣는다. 슬라임의 퍼들 부분은 Hugo Duprez의 Sprite Fusion(MIT)을 각색한 것이다.
 
 ### 6.6 화면 (macOS)
 - 오버레이 창: v1은 **주 모니터**만 지원한다. 화면 아래쪽 띠 모양의 투명하고 테두리 없는 창이다.
   - 펫 높이와 효과 높이를 포함해 약 200px이다. 승인 대기 펫이 커서 쪽으로 다가가는 범위는 이 띠 안으로 한정한다.
-- 창 레벨과 동작(`objc2`로 NSWindow 직접 설정):
-  - 전체화면 앱 위에 보이는 레벨
-  - collectionBehavior: 모든 Space에 보이기, 전체화면 보조 창, 고정, 창 순환 제외
-  - 앱 활성화 정책은 accessory다. Dock 아이콘이 없다.
-- **클릭 통과**: 기본은 통과한다. 커서가 펫의 불투명 픽셀 위에 있을 때만 클릭을 받는다(`set_cursor_hittest` 토글).
+- 창 레벨과 동작(`objc2`로 NSWindow 직접 설정, 계획 1 질문 5에서 확인):
+  - 레벨 `NSScreenSaverWindowLevel`(1000). 전체화면 앱, 모든 Space, Mission Control, Dock(자동 가리기 켬·끔) 위에서 보였다.
+  - collectionBehavior: `canJoinAllSpaces | fullScreenAuxiliary | stationary | ignoresCycle`. `hasShadow = false`, `opaque = false` + 투명 배경, `hidesOnDeactivate = false`. 띄울 때는 `orderFrontRegardless`(앱을 활성화하지 않음).
+  - 앱 활성화 정책은 accessory다. Dock 아이콘이 없다. winit 0.30은 기본으로 `Regular` 정책과 `activateIgnoringOtherApps(true)`를 걸고, `set_visible(true)`가 `makeKeyAndOrderFront`를 부른다. 그래서 `with_activation_policy(Accessory)`, `with_activate_ignoring_other_apps(false)`, `with_default_menu(false)`를 걸고, 창은 보이지 않게 만든 뒤 `orderFrontRegardless`로 띄운다.
+- **클릭 통과**: 기본은 통과한다. 커서가 펫의 **몸(color 층) 알파**가 0이 아닌 픽셀 위에 있을 때만 클릭을 받는다(창이 클릭을 받을지 토글. winit 창이면 `set_cursor_hittest`, objc2 NSPanel이면 `setIgnoresMouseEvents`). glow는 프레임 사각형의 대부분을 덮으므로 합성 시트 알파로 판정하면 펫 둘레 빈 곳의 클릭까지 가로챈다. 커서 위치는 winit 커서 이벤트에 기대지 않고 `NSEvent.mouseLocation`을 띠 안에서 30Hz, 밖에서 4Hz, 그리고 프레임마다 읽는다.
+- **펫 클릭이 다른 앱의 포커스를 뺏으면 안 된다(계획 4의 차단 문제).** 계획 1에서 기본 창과, 만든 뒤 `object_setClass`로 바꾼 NSPanel 둘 다 펫을 누르면 앞 앱이 되어 사용자가 치던 글자를 잃었다. 계획 4는 다음 후보(모두 미확인)를 같은 시험(타이핑 중 펫 클릭 → 바로 친 글자가 원래 창에 들어가는지)으로 확인해 하나를 쓴다: 처음부터 `nonactivatingPanel` 스타일로 만든 NSPanel, `acceptsFirstMouse`, `becomesKeyOnlyIfNeeded`, 그리고 이들과 accessory 정책의 조합. **`object_setClass`로 창 클래스를 바꾸는 방법은 쓰지 않는다**(winit의 KVO 관찰을 지울 수 없어 종료 때 crash).
 - 펫 클릭 시 v1 동작: 그 세션 정보를 말풍선으로 보여준다. 레포, 브랜치, 상태, 마지막 도구가 들어간다.
 - 펫 배치: 화면 아래에 고르게 퍼진다. Idle일 때는 조금씩 돌아다닌다. 승인 대기 펫은 커서의 x 위치 쪽으로 가고, 충돌한 두 펫은 서로에게 간다.
 - 렌더링: 필요할 때만 다시 그린다. 애니메이션 중일 때만 프레임 타이머를 돌리고, 펫이 하나도 없으면 멈춘다.
+  - 방식(계획 1 질문 7): 펫마다 CALayer 하나를 두고, 그 펫의 현재 상태 시트를 IOSurface 하나에 담아 `contents`로 준다. 매 프레임 `contentsRect`와 `frame`만 바꾸고, 모두 한 `CATransaction`에 넣어 암묵 애니메이션을 끈다. 확대 필터는 `kCAFilterNearest`, 위치는 물리 픽셀에 맞춘다. 펫 7마리 12fps에서 CPU 0.42–0.78%였다.
+  - 쓰지 않는 방식: `softbuffer` 0.4(macOS에서 알파를 버려 투명 창이 검게 칠해진다), 띠 전체를 매 프레임 그리기(CPU 5.4–19.1%), 시트 CGImage를 `contents`로 주기(CoreAnimation이 시트 사본을 더 가져 메모리 예산 초과).
 
 ### 6.7 공통 코드와 플랫폼 코드 분리
 ```
-src/
-  core/        # 이벤트, 세션, 상태 머신, 충돌 감지, 애니메이션 타임라인 (OS 무관)
-  agents/      # 에이전트 연결부: claude.rs, codex.rs, gemini.rs, copilot.rs (설치·이벤트 변환·경고 출력, §6.8)
-  render/      # 시트 로딩, 팔레트 치환, 프레임 합성
-  platform/
-    mod.rs     # 오버레이 창, 클릭 통과, 메뉴바 trait
-    macos.rs   # v1
-  hook.rs, install.rs, main.rs
+crates/
+  pet-core/     # 이벤트, 세션, 상태 머신, 충돌 판단, 경고 정책, 이름표 (OS·파일·프로세스 접근 없음)
+  pet-git/      # 레포 정보, tree-sitter 감싸는 함수, merge-tree 확인
+  pet-ipc/      # 소켓 프로토콜, hook 클라이언트, 서버
+  pet-agents/   # 에이전트 연결부: claude.rs, codex.rs, gemini.rs, copilot.rs (설치·이벤트 변환·경고 출력, §6.8)
+  pet-engine/   # 위를 묶는 엔진
+  pet-render/   # 시트 로딩, 팔레트 치환과 glow 합성, 무대 배치 (OS 무관)
+  app/          # 실행 파일(hook, serve, status, 앱). src/platform/macos/ 가 창·레이어·메뉴바·로그인 항목
 ```
-- IPC는 `interprocess` 같은 크레이트로 추상화해서, macOS와 Linux는 Unix 소켓, Windows는 named pipe를 쓴다.
+- IPC는 std의 Unix 소켓을 쓴다(hook을 std만으로 작게 두기 위해서다, 계획 1 질문 4). Windows를 지원할 때 named pipe 구현을 `pet-ipc` 안에 더한다.
 
 ### 6.8 에이전트 연결부 (사용자 결정: v1 4개로 시작해 점점 늘린다)
 - **연결부 하나 = 에이전트 하나**다. 연결부는 세 가지를 한다.
@@ -214,15 +248,28 @@ src/
   2. **이벤트 변환**: 그 에이전트의 payload를 아래 **공통 이벤트**로 바꾼다.
   3. **경고 출력**: 공통 경고를 그 에이전트의 출력 형식으로 바꾼다.
 - 상태 판단(§6.3)과 충돌 감지(§6.4)는 공통 이벤트만 본다. 새 에이전트를 추가할 때는 연결부만 쓰면 된다.
-- **공통 이벤트**(초안. 실험 결과로 다듬는다):
+- **공통 이벤트**(계획 1에서 에이전트별 대응을 확인했다):
   - 세션 시작과 끝
   - 프롬프트 제출
   - 도구 시작: 종류(읽기 / 파일 수정 / 명령 실행 / 기타), 파일 경로들, 명령 문자열, 바꾼 내용
   - 도구 끝: 성공 또는 실패
   - 승인 대기
   - 서브에이전트 시작과 끝
-  - 응답 완료
+  - 응답 완료(끊김 포함)
   - 컨텍스트 압축
+
+  | 공통 이벤트 | Claude Code | Codex CLI | Copilot CLI | Gemini CLI(문서 기준) |
+  |---|---|---|---|---|
+  | 세션 시작 / 끝 | SessionStart / SessionEnd | SessionStart(첫 프롬프트 때) / SessionEnd | sessionStart(첫 프롬프트 때) / sessionEnd | SessionStart / SessionEnd |
+  | 프롬프트 제출 | UserPromptSubmit | UserPromptSubmit | userPromptSubmitted | BeforeAgent |
+  | 도구 시작 | PreToolUse. 수정 `Edit`·`Write`·`MultiEdit`·`NotebookEdit`(`tool_input.file_path` 절대 경로), 읽기 `Read`·`Grep`·`Glob`, 명령 `Bash` | PreToolUse. 수정 `apply_patch`(패치 본문의 `*** Update File:` 등에서 cwd 기준 상대 경로), 명령 `Bash`(읽기도 Bash로 옴) | preToolUse(`toolArgs`는 JSON 문자열). 수정 `edit`·`create`(`path` 절대 경로), 읽기 `view`, 명령 `bash`, `report_intent`는 버림 | BeforeTool. 수정 `write_file`·`replace`, 읽기 `read_file`, 명령 `run_shell_command` |
+  | 도구 끝: 실패 | PostToolUseFailure | **없음**(0이 아닌 종료도 PostToolUse, 종료 코드 필드 없음) | postToolUseFailure, 또는 `bash` 결과 끝의 `<exited with exit code N>`(N≠0) | 없음 |
+  | 승인 대기 | PermissionRequest | PermissionRequest | `notification(permission_prompt)`. permissionRequest는 자동 승인 때도 와서 쓰지 않는다 | Notification만 |
+  | 서브에이전트 | SubagentStart/Stop(`agent_id`) | SubagentStart/Stop(`agent_id`) | subagentStart/Stop(id 없음, §6.3) | 없음(`invoke_agent` 도구) |
+  | 응답 완료 | Stop. Esc는 `Interrupt` | Stop. Esc는 `Interrupt` | agentStop. Ctrl+C는 이벤트 없음 | AfterAgent |
+  | 컨텍스트 압축 | PreCompact → SessionStart(compact) | PreCompact → PostCompact | preCompact(끝 이벤트 없음) | PreCompress |
+
+- hook 명령에는 에이전트 id를 인자로 넣는다. 환경 변수로 에이전트를 추측하지 않는다(Copilot도 hook 환경에 `CLAUDE_PROJECT_DIR`을 넣는다). Copilot은 camelCase payload에 이벤트 이름이 없으므로 이벤트 이름도 인자로 넣는다(§6.1).
 - **기능 수준**: 에이전트마다 되는 범위가 다르다. 연결부는 자기 수준을 선언하고, 메뉴의 에이전트 목록에 표시한다.
 
 | 수준 | 조건 | 되는 것 |
@@ -232,17 +279,26 @@ src/
 | 상태만 | 파일 경로를 알 수 없다 | 펫 상태 |
 
   - 승인 대기, 서브에이전트처럼 에이전트가 이벤트를 주지 않는 상태는 그 에이전트에서 나타나지 않는다. 표에 따로 적는다.
-- **v1 연결부**: Claude Code, Codex CLI, Gemini CLI, Copilot CLI. 수준은 실험(계획 1)에서 확정한다. 목표는 넷 다 "전체"다.
+- **v1 연결부**: Claude Code, Codex CLI, Gemini CLI, Copilot CLI. 계획 1에서 정한 수준:
+
+  | 에이전트 | 수준 | 나타나지 않는 상태 / 주의 |
+  |---|---|---|
+  | Claude Code | 전체 | 없음 |
+  | Codex CLI | 전체 | **에러(일시)**: 실패 이벤트와 종료 코드가 없다. 셸 명령으로 고친 파일은 경로를 모른다. 설치 뒤 Codex의 hook 신뢰 검토가 필요하다(아래 "설치 시점") |
+  | Copilot CLI | 전체 | 끊기(Ctrl+C)에 이벤트가 없어 시간 기반 복귀에 기댄다(§6.3). 압축 끝 이벤트 없음. background 서브에이전트는 끝 이벤트가 없다. 서브에이전트 도구 호출은 `call_…` sessionId라 추정으로 붙인다(§6.3). 경고 필드가 문서화가 덜 됐다(§6.2) |
+  | Gemini CLI | 경고 없음(문서 기준, 실측 전) | 서브에이전트 전용 이벤트 없음, 승인 대기는 Notification으로만, 실패 전용 이벤트 없음. 설치해서 실측한 뒤 확정한다 |
 - **헤드리스 판별**(§8-6)은 연결부마다 한다.
 - **설치 시점**: 앱이 첫 실행 때 **컴퓨터에 설치된 에이전트만** 찾아서 목록으로 보여주고, 사용자가 고른 것만 연결한다(§9.2). 나중에 메뉴의 "에이전트 연결 ▸"에서 켜고 끈다.
+  - Codex: 사용자 범위 `~/.codex/hooks.json`에 넣어도 hook마다 신뢰가 필요하다. 새 hook이 있으면 Codex 세션을 열 때 "Hooks need review" 창이 뜬다. 안내에는 "`Source`가 agent-pet인 hook만 신뢰"(사용자의 다른 hook까지 신뢰하지 않게)를 적는다. 신뢰 해시를 agent-pet이 직접 써 넣지 않는다(규칙이 문서에 없음). 신뢰는 명령의 해시로 기록되므로, 앱을 옮겨 hook 명령이 바뀌면 다시 신뢰해야 한다. 신뢰가 없으면 Codex는 경고 없이 그 hook을 건너뛴다. 그래서 앱이 위치가 바뀐 것을 보고 다시 설치하면 이 안내를 알림창으로 다시 보여 준다(계획 4 Task 9).
+  - Copilot: 사용자 범위 `~/.copilot/hooks/agent-pet.json`(camelCase 형식)에 넣는다. 저장소 범위는 폴더 신뢰가 필요해 쓰지 않는다. `notification`을 꼭 등록한다(승인 대기).
 - **이후 추가 후보**: Cursor, opencode(플러그인 방식), Kiro, Qwen Code, Pi, Hermes 등. Clawd on Desk의 연동 방식 문서를 참고한다.
 
 ### 6.9 설정과 데이터
-- `~/Library/Application Support/agent-pet/config.toml`: 이름표 켜기/끄기, 충돌 경고 켜기/끄기, 방해 금지 종료 시각, 펫 종류, Building 패턴
-- 네트워크 통신은 하지 않는다.
+- `~/Library/Application Support/agent-pet/config.toml`: 이름표 켜기/끄기, 충돌 경고 켜기/끄기, 방해 금지 종료 시각, 펫 종류, Building 패턴, 충돌 무시 목록, 새 버전 확인 켜기/끄기, 첫 실행 완료 여부. 모르는 키는 저장할 때 지우지 않는다.
+- 네트워크 통신은 새 버전 확인(§9.2, 하루 한 번, 끌 수 있음)만 한다. 사용자 코드나 대화는 보내지 않는다.
 
 ## 7. 빌더에게 맡기는 것
-- 렌더링 크레이트 선택(`softbuffer`, `pixels`, `wgpu` 등)과 메뉴바 크레이트 선택
+- 렌더링 크레이트 선택(`softbuffer`, `pixels`, `wgpu` 등)과 메뉴바 크레이트 선택. 계획 1에서 정했다: 렌더링은 `objc2`로 CALayer + IOSurface(§6.6), 메뉴바는 `tray-icon`(§5.5), 이벤트 루프는 `winit` 0.30
 - 애니메이션 타이밍, 걷기 동작, 이름표 배치 알고리즘의 세부
 - 소켓 경로, 메시지 형식, 경고 문구 다듬기
 - tree-sitter 연동 세부, 커밋하지 않은 변경을 merge-tree에 반영하는 방법
@@ -263,14 +319,19 @@ src/
    - 기본 무시 목록: lockfile(`Cargo.lock`, `package-lock.json`, `pnpm-lock.yaml`, `yarn.lock` 등), 생성 파일, `.gitignore`에 걸린 파일. 설정에서 바꿀 수 있다.
    - hook이 약 100ms 안에 답할 수 있도록 겹침 정보는 앱이 미리 계산해 둔다.
 3. **자원 예산**: 펫이 있을 때 평균 CPU 1% 미만, 메모리 50MB 미만을 목표로 한다.
-   - Idle 애니메이션은 약 12fps로 낮추고, 움직임이 큰 상태(싸움, 점프)만 30fps로 그린다. CPU로 그리는 방식(softbuffer 계열)을 먼저 시도한다.
+   - 메모리는 **physical footprint**(활동 모니터의 "메모리" 열)로 잰다. RSS는 공유 시스템 프레임워크까지 세서 펫이 없어도 74MB라 쓰지 않는다(계획 1 질문 7). 계획 1에서 기본 malloc의 footprint는 53MB로 예산을 넘었다(큰 임시 버퍼가 malloc 캐시로 남음). 계획 4에서 임시 버퍼를 없앤 실제 로드 경로로 다시 잰다.
+   - Idle 애니메이션은 약 12fps로 낮추고, 움직임이 큰 상태(싸움, 점프)만 30fps로 그린다. 그리기는 §6.6의 CALayer + IOSurface 방식으로 한다(CPU로 띠 전체를 그리는 방식은 계획 1에서 5–19%라 버렸다).
    - 커서 위치 확인(클릭 통과용)은 펫 근처에서만 자주 하고, 나머지는 느리게 한다.
 4. **설정 화면**: "설정…"은 `config.toml`을 기본 편집기로 연다. 파일이 바뀌면 다시 읽는다. 별도 설정 창은 만들지 않는다.
-5. **같은 레포의 별도 클론**: v1에서는 비교하지 않는다. git common dir 기준(worktree)만 묶는다. Orca, T3 Code, Hide 같은 도구가 모두 worktree를 쓰기 때문이다.
-6. **어떤 세션에 펫을 띄울지**: 사람이 대화하는 세션만 띄운다. 헤드리스 실행(`claude -p`, `codex exec`, `gemini -p`, Agent SDK, CI)은 펫과 충돌 감지에서 모두 뺀다. 판별 방법은 빌더가 hook payload와 문서를 확인해서 정한다(예: 권한 모드, 터미널 유무). 판별할 수 없으면 짧게 끝나는 세션(예: 첫 이벤트 후 10초 안에 종료)은 펫을 띄우지 않는다.
+5. **같은 레포의 별도 클론**: v1에서는 비교하지 않는다. git common dir 기준(worktree)만 묶는다. 병렬 에이전트 도구들이 대개 worktree를 쓰기 때문이다.
+6. **어떤 세션에 펫을 띄울지**: 사람이 대화하는 세션만 띄운다. 헤드리스 실행(`claude -p`, `codex exec`, `gemini -p`, Agent SDK, CI)은 펫과 충돌 감지에서 모두 뺀다. 판별할 수 없으면 짧게 끝나는 세션(예: 첫 이벤트 후 10초 안에 종료)은 펫을 띄우지 않는다. 계획 1에서 정한 판별 신호(모두 문서에 없는 값이라 10초 대안을 함께 둔다. 권한 모드와 터미널 유무는 구별에 쓸 수 없었다):
+   - Claude Code: hook 환경 변수 `CLAUDE_CODE_ENTRYPOINT`가 `sdk`로 시작하면(`sdk-cli` 등) 헤드리스. 대화형은 `cli`.
+   - Codex: SessionStart의 `transcript_path` 첫 줄 `session_meta.source == "exec"`(대화형은 `cli`)면 헤드리스. 보조로 hook 부모 프로세스 argv의 하위 명령 `exec`.
+   - Copilot: hook 부모 프로세스 argv에 `-p`·`--prompt`가 있으면 헤드리스. 보조로 hook 환경에 `COPILOT_RUN_APP`이 없는 것.
+   - Gemini: 문서에 신호가 없다. 실측 전까지 10초 대안만 쓴다.
    - 재개한 세션(`--resume`)은 같은 `session_id`면 같은 펫과 색을 유지한다.
 
-7. **hook 명령은 실패를 삼킨다**: 등록하는 명령은 `"<실행 파일>" hook --agent <id> 2>/dev/null || true # agent-pet-hook` 형태다. 앱을 연결 해제 없이 지워도 에이전트 쪽에서 오류가 나지 않게 하기 위해서다. 끝의 표식으로 우리 항목을 찾아 바꾸거나 지운다(계획 2).
+7. **hook 명령은 실패를 삼킨다**: 등록하는 명령은 `"<실행 파일>" hook --agent <id> 2>/dev/null || true # agent-pet-hook` 형태다(Copilot은 `--event <이름>`을 더한다, §6.1). Copilot `preToolUse`는 0이 아닌 종료 코드를 도구 거절로 다루므로 `|| true`가 꼭 필요하다. 앱을 연결 해제 없이 지워도 에이전트 쪽에서 오류가 나지 않게 하기 위해서다. 끝의 표식으로 우리 항목을 찾아 바꾸거나 지운다(계획 2).
 8. **방해 금지(30분)**: 펫을 30분 동안 숨기고 메뉴바만 남긴다. 에이전트 충돌 경고는 계속 보낸다(계획 4).
 9. **같은 레포·같은 브랜치에 에이전트가 둘 이상이면** 이름표 끝에 도구를 붙인다(`api-server › main (codex)`). 브랜치가 없으면(detached) `(detached)`로 쓴다(계획 2).
 10. **앱 문구**는 한국어와 영어 두 벌이고 시스템 언어로 고른다. **README**는 사용자의 다른 프로젝트처럼 영어, 한국어, 일본어, 중국어 간체 네 벌이다(계획 4, 5).
@@ -285,19 +346,21 @@ src/
 
 ### 9.2 실행과 배포 (사용자 결정)
 - **여러 OS를 지원하는 구조로 만들고, Rust를 유지한다.** 출시 순서(제안, 사용자 확인 전): v1은 macOS, 그다음 Windows, 그다음 Linux(X11).
-- **OS별 설치 파일만 배포한다.** Homebrew, Scoop, winget 같은 패키지 매니저는 지금 고려하지 않는다(사용자 결정). 사용자의 Repot 데스크톱 앱과 같은 방식이다.
-- **서명하지 않는다.** 사용자에게 Apple Developer 계정이 없다. macOS에서는 첫 실행 때 Gatekeeper가 막으므로, README에 "시스템 설정 › 개인정보 보호 및 보안 › 그래도 열기"와 `xattr -dr com.apple.quarantine` 방법을 안내한다. Repot과 Doorplate README의 안내 문구를 참고한다. Windows는 SmartScreen 경고를 한 번 안내한다.
+- **OS별 설치 파일만 배포한다.** Homebrew, Scoop, winget 같은 패키지 매니저는 지금 고려하지 않는다(사용자 결정).
+- **서명하지 않는다.** 사용자에게 Apple Developer 계정이 없다. macOS에서는 첫 실행 때 Gatekeeper가 막으므로, README에 "시스템 설정 › 개인정보 보호 및 보안 › 그래도 열기"와 `xattr -dr com.apple.quarantine` 방법을 안내한다. README 설치 순서는 "dmg에서 앱을 Finder로 Applications에 끌어 옮기기 → Applications에서 열기 → 막히면 그래도 열기 → 앱이 뜬 뒤 에이전트 연결"이다. macOS 27.2의 시스템 설정 문구는 "Mac을 보호하기 위해 ‘<앱>.app’을(를) 차단했습니다."였다(계획 1). Windows는 SmartScreen 경고를 한 번 안내한다.
 - **macOS (v1)**:
   - `.app` 번들을 `.dmg`에 넣어 GitHub Releases로 배포한다. 아키텍처별(`aarch64`, `x86_64`)로 나눌지, 유니버설로 하나만 낼지는 빌더가 정한다.
   - `Info.plist`의 `LSUIElement`로 Dock 아이콘 없이 메뉴바에서만 돈다. Launchpad와 Spotlight에는 보인다.
-  - **hook 등록은 앱이 첫 실행 때 직접 한다.** 사용자가 Gatekeeper를 허용해서 앱을 연 뒤에야 hook이 생기므로, 허용 전에 hook이 실행 파일을 부르다 막히는 일이 없다. 설치된 에이전트 목록과 에이전트별로 바꿀 설정 파일을 보여주고, 사용자가 고른 것만 등록한다(§6.8). 설정 파일은 백업한 뒤 병합한다. 에이전트가 hook 신뢰 확인을 요구하면(예: Codex의 `/hooks` 검토) 그 방법을 안내한다.
+  - **hook 등록은 앱이 첫 실행 때 직접 한다.** 사용자가 Gatekeeper를 허용해서 앱을 연 뒤에야 hook이 생기므로, 허용 전에 hook이 실행 파일을 부르다 막히는 일이 없다. 이 순서는 필수다: 계획 1에서 승인 전 hook 호출은 조용히 실패하지 않고 Gatekeeper 창에서 멈췄다가, 창을 닫자 종료 코드 137로 죽었다(`|| true`도 멈춤은 막지 못한다). 새 버전으로 실행 파일이 바뀌면 다시 승인이 필요할 수 있으므로(추정) 업데이트 안내에 "옮긴 뒤 에이전트를 쓰기 전에 앱을 한 번 열기"를 넣는다. 설치된 에이전트 목록과 에이전트별로 바꿀 설정 파일을 보여주고, 사용자가 고른 것만 등록한다(§6.8). 설정 파일은 백업한 뒤 병합한다. 에이전트가 hook 신뢰 확인을 요구하면(예: Codex의 `/hooks` 검토) 그 방법을 안내한다.
   - hook 명령은 앱 번들 안의 실행 파일 절대 경로(`/Applications/<앱>.app/Contents/MacOS/<실행 파일> hook --agent <id>`)를 가리킨다. 업데이트로 앱을 같은 자리에서 바꿔도 경로가 유지된다.
-  - **앱이 `/Applications`나 `~/Applications` 밖에서 실행되면 hook을 등록하지 않는다.** 다운로드 폴더나 dmg에서 바로 열면 App Translocation 때문에 임시 경로에서 실행되고, 그 경로를 hook에 적으면 깨진다. 이때는 "Applications 폴더로 옮긴 뒤 다시 열어 주세요"라고 안내만 한다.
-  - 로그인 시 자동 실행은 기본으로 켜고 메뉴에서 끌 수 있다. 앱이 LaunchAgent(`~/Library/LaunchAgents/<id>.plist`)를 만들고 지운다. 서명 없이도 동작하는 방식이다. 빌더가 더 나은 방식을 확인하면 바꿔도 된다.
-  - 메뉴의 "hook 제거"는 등록한 hook과 LaunchAgent만 지운다. 앱을 지우기 전에 쓰라고 README에 안내한다.
+  - **앱이 `/Applications`나 `~/Applications` 밖에서 실행되거나 App Translocation 상태이면 hook을 등록하지 않고 로그인 항목도 켜지 않는다(임시 경로가 로그인 항목에 등록되지 않게).** 다운로드 폴더나 dmg에서 바로 열면 App Translocation 때문에 임시 경로에서 실행되고, 그 경로를 hook에 적으면 깨진다. 이때는 "Finder에서 Applications 폴더로 끌어 옮긴 뒤 다시 열어 주세요"라고 안내만 한다.
+    - 감지: 실행 파일 경로에 `/AppTranslocation/`가 들어 있는지 본다. 계획 1에서 비공개 API `SecTranslocateIsTranslocatedURL`과 모든 경우 결과가 같아 그 API는 쓰지 않는다.
+    - `/Applications` 안이어도 translocation될 수 있다. 스크립트(Finder AppleScript `duplicate`)로 복사한 사본은 승인 뒤에도 translocation됐고, 사람이 Finder로 끌어 옮긴 사본만 풀렸다. 그래서 위치 검사와 translocation 검사를 둘 다 하고, README는 Finder 드래그만 안내한다.
+  - 로그인 시 자동 실행은 기본으로 켜고 메뉴에서 끌 수 있다. **`SMAppService.mainApp`의 `register`/`unregister`로 한다**(계획 1 질문 8). ad-hoc 서명 앱에서도 승인 요청 없이 `Enabled`가 됐고, 로그인 항목 화면에 앱 이름으로 보인다. LaunchAgent는 쓰지 않는다: 등록하자마자 두 번째 인스턴스가 뜨고, 실행 파일 이름으로 보이며, plist를 지운 뒤에도 "백그라운드 앱 활동"에 행이 남았다. 상태는 `Enabled`면 켜짐, `NotRegistered`·`NotFound`(등록 전 값)는 꺼짐으로 본다. 로그아웃 뒤 로그인할 때 실제로 뜨는지는 계획 1에서 확인하지 못해 계획 4에서 확인한다.
+  - 메뉴의 "모든 연결 해제"는 등록한 hook을 지우고 로그인 항목을 `unregister`한다. 앱을 지우기 전에 쓰라고 README에 안내한다.
 - **업데이트**: v1은 자동 업데이트를 넣지 않는다. 앱이 하루 한 번 GitHub Releases의 최신 버전을 확인하고, 새 버전이 있으면 메뉴에 "새 버전 있음"을 띄워 다운로드 페이지를 연다. 확인은 끌 수 있다. 사용자의 코드나 대화는 보내지 않고 버전 조회만 한다. §2의 "외부로 보내지 않는다"는 이 범위에서 지킨다.
 - **hook은 꺼진 앱을 자동 실행하지 않는다**: 매 도구 호출 지연을 막기 위해서다. 대신 메뉴와 `status` 하위 명령에서 hook 설치 상태를 보여준다.
-- **릴리스 파이프라인**: 태그를 푸시하면 GitHub Actions가 OS별 설치 파일을 만들어 draft 릴리스에 올린다. 사용자의 Repot `release.yml` 흐름(draft 릴리스, `(beta)` 이름, 다운로드 표)을 따른다. 설치 파일 도구는 빌더가 고른다. 예를 들어 `cargo-packager`는 dmg, NSIS/MSI, deb, AppImage를 만들 수 있다고 알려져 있으니 확인한다.
+- **릴리스 파이프라인**: 태그를 푸시하면 GitHub Actions가 OS별 설치 파일을 만들어 draft 릴리스에 올린다. 흐름은 draft 릴리스, 이름 끝의 `(beta)`, 릴리스 본문의 다운로드 표다. 설치 파일 도구는 빌더가 고른다. 예를 들어 `cargo-packager`는 dmg, NSIS/MSI, deb, AppImage를 만들 수 있다고 알려져 있으니 확인한다.
 - **다른 OS를 위한 구조** (§6.7):
   - 자동 실행, hook 등록 경로, 오버레이 창, 메뉴바(트레이)를 플랫폼 계층에 둔다. Windows는 시작 프로그램, Linux는 XDG autostart를 쓴다.
   - Windows의 hook 명령은 경로 인용과 셸 차이를 고려한다.
@@ -306,4 +369,4 @@ src/
 
 ## 10. 아직 정하지 않은 것
 - 정식 이름 (`agent-pet`은 기존 프로젝트와 겹침). 앱 이름, 번들 ID, 실행 파일 이름도 여기에 따라 정해진다. **계획 5를 시작하기 전에 정해야 한다.** 그 전까지는 `crates/app/src/brand.rs`의 임시 값을 쓴다.
-- 저장소 라이선스 (계획 5를 시작하기 전에 정한다. 사용자의 Repot은 Apache-2.0).
+- 저장소 라이선스 (계획 5를 시작하기 전에 정한다. 후보: Apache-2.0).

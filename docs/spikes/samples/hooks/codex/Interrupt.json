@@ -1,0 +1,44 @@
+{
+  "_note": "헤드리스 실행 c9: sleep 20 실행 중 codex exec에 SIGINT. 뒤에 PostToolUse·Stop 없이 SessionEnd만 옴. 홈 경로는 /Users/dev로 바꿨다.",
+  "agent": "codex",
+  "argv": [
+    "/Users/dev/agent-pet/spikes/probe/target/release/hooklog",
+    "--agent",
+    "codex"
+  ],
+  "env": {
+    "TERM": "xterm-256color"
+  },
+  "env_keys": [
+    "HOME",
+    "HOOKLOG_OUT",
+    "LANG",
+    "LOGNAME",
+    "OLDPWD",
+    "PATH",
+    "PWD",
+    "SHELL",
+    "SHLVL",
+    "TERM",
+    "USER",
+    "_",
+    "__CF_USER_TEXT_ENCODING"
+  ],
+  "input": {
+    "cwd": "/Users/dev/agent-pet/spikes/out/hook-lab",
+    "hook_event_name": "Interrupt",
+    "model": "gpt-6.2-sol",
+    "permission_mode": "default",
+    "session_id": "01a2781a-68ea-70b0-a740-f03a9fdb6c28",
+    "transcript_path": "/Users/dev/.codex/sessions/2026/12/15/rollout-2026-12-15T14-08-46-01a2781a-68ea-70b0-a740-f03a9fdb6c28.jsonl",
+    "turn_id": "01a2781a-6cb3-7b13-a072-f4730419531d"
+  },
+  "isatty": {
+    "stderr": false,
+    "stdin": false,
+    "stdout": false
+  },
+  "ppid": 76647,
+  "ts_ms": 1797311336643,
+  "warned": false
+}

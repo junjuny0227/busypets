@@ -1,0 +1,64 @@
+{
+  "_note": "대화형 실행(Task 3i, 실행자가 의사 터미널로 조작): 폴더 신뢰 창에서 '1. Yes'(이번 세션만)를 고른 뒤 첫 프롬프트를 보낼 때 온 sessionStart(new). env에 헤드리스에는 없던 COPILOT_LOADER_PID, COPILOT_RUN_APP가 있다. 임시 COPILOT_HOME은 /Users/dev/.copilot-lab-home, 홈 경로는 /Users/dev로 바꿨다.",
+  "agent": "copilot",
+  "argv": [
+    "/Users/dev/agent-pet/spikes/probe/target/release/hooklog",
+    "--agent",
+    "copilot",
+    "--event",
+    "sessionStart"
+  ],
+  "env": {
+    "CLAUDE_PROJECT_DIR": "/Users/dev/agent-pet/spikes/out/hook-lab",
+    "COPILOT_CLI": "1",
+    "COPILOT_CLI_BINARY_VERSION": "1.0.51",
+    "COPILOT_HOME": "/Users/dev/.copilot-lab-home",
+    "COPILOT_LOADER_PID": "14689",
+    "COPILOT_PROJECT_DIR": "/Users/dev/agent-pet/spikes/out/hook-lab",
+    "COPILOT_RUN_APP": "1",
+    "TERM": "xterm-256color"
+  },
+  "env_keys": [
+    "CLAUDE_PROJECT_DIR",
+    "COLUMNS",
+    "COPILOT_CLI",
+    "COPILOT_CLI_BINARY_VERSION",
+    "COPILOT_HOME",
+    "COPILOT_LOADER_PID",
+    "COPILOT_PROJECT_DIR",
+    "COPILOT_RUN_APP",
+    "GIT_CONFIG_COUNT",
+    "GIT_CONFIG_KEY_0",
+    "GIT_CONFIG_VALUE_0",
+    "HOME",
+    "HOOKLOG_OUT",
+    "HOOKLOG_WARN",
+    "LANG",
+    "LINES",
+    "LOGNAME",
+    "PATH",
+    "PWD",
+    "SHELL",
+    "SHLVL",
+    "TERM",
+    "USER",
+    "_",
+    "__CF_USER_TEXT_ENCODING"
+  ],
+  "input": {
+    "cwd": "/Users/dev/agent-pet/spikes/out/hook-lab",
+    "initialPrompt": "src/lib.rs를 읽고 요약해 줘",
+    "sessionId": "f58072fb-6ddb-4f63-9a1e-132ed652017a",
+    "source": "new",
+    "timestamp": 1797323081988
+  },
+  "isatty": {
+    "stderr": false,
+    "stdin": false,
+    "stdout": false
+  },
+  "parent_cmd": "/opt/homebrew/Caskroom/copilot-cli/1.0.51/copilot --no-auto-update",
+  "ppid": 14718,
+  "ts_ms": 1797323082000,
+  "warned": false
+}

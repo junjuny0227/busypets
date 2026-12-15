@@ -1,0 +1,54 @@
+{
+  "_note": "대화형 실행(Task 3i) 2번: apply_patch 수정 직전, HOOKLOG_WARN=1로 경고 출력(warned true). 승인 창 없음(workspace-write). 홈 경로는 /Users/dev로 바꿨다.",
+  "agent": "codex",
+  "argv": [
+    "/Users/dev/agent-pet/spikes/probe/target/release/hooklog",
+    "--agent",
+    "codex"
+  ],
+  "env": {
+    "TERM": "xterm-256color"
+  },
+  "env_keys": [
+    "COLUMNS",
+    "HOME",
+    "HOOKLOG_OUT",
+    "HOOKLOG_WARN",
+    "LANG",
+    "LINES",
+    "LOGNAME",
+    "OLDPWD",
+    "PATH",
+    "PWD",
+    "SHELL",
+    "SHLVL",
+    "TERM",
+    "USER",
+    "_",
+    "__CF_USER_TEXT_ENCODING"
+  ],
+  "input": {
+    "cwd": "/Users/dev/agent-pet/spikes/out/hook-lab",
+    "hook_event_name": "PreToolUse",
+    "model": "gpt-6.2-sol",
+    "permission_mode": "default",
+    "session_id": "01a278c6-f013-7860-9f74-63113b58e838",
+    "tool_input": {
+      "command": "*** Begin Patch\n*** Update File: src/lib.rs\n@@\n+// 두 정수의 합을 반환합니다.\n pub fn add(a: i32, b: i32) -> i32 {\n*** End Patch"
+    },
+    "tool_name": "apply_patch",
+    "tool_target_is_remote": false,
+    "tool_use_id": "exec-7d760634-8f28-4372-8066-c79a44f1b54c",
+    "transcript_path": "/Users/dev/.codex/sessions/2026/12/15/rollout-2026-12-15T17-17-13-01a278c6-f013-7860-9f74-63113b58e838.jsonl",
+    "turn_id": "01a278c9-476c-7182-a9dc-8d5bce00ad39"
+  },
+  "isatty": {
+    "stderr": false,
+    "stdin": false,
+    "stdout": false
+  },
+  "parent_cmd": "/Users/dev/.local/bin/codex -c model_reasoning_effort=low",
+  "ppid": 99622,
+  "ts_ms": 1797322790300,
+  "warned": true
+}

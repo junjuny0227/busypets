@@ -72,26 +72,26 @@
 - Produces: `spikes/probe` crate(`publish = false`, edition 2024). 이후 Task는 `src/bin/<이름>.rs`를 추가한다. 빌드 명령은 `cargo build --release --manifest-path spikes/probe/Cargo.toml`이고, 실행 파일은 `spikes/probe/target/release/<이름>`에 생긴다.
 - Produces: 결과 문서의 틀. 요약 표 열은 `질문 | 결과(통과/실패/부분) | 근거(측정값, 명령, 관찰) | 결정`이고, 질문마다 `## 질문 N` 절을 둔다.
 
-- [ ] **Step 1: 저장소를 만들고 스펙과 계획을 main에 커밋**
+- [x] **Step 1: 저장소를 만들고 스펙과 계획을 main에 커밋**
 
-Run: `cd /Users/junjuny/Developer/junjuny0227/agent-pet && git init -b main && git add docs/superpowers && git commit -m "docs: add agent-pet design and feasibility spike plan"`
+Run: `cd <레포> && git init -b main && git add docs/superpowers && git commit -m "docs: add agent-pet design and feasibility spike plan"`
 Expected: 커밋 1개가 생긴다.
 
-- [ ] **Step 2: `AGENTS.md` 작성**
+- [x] **Step 2: `AGENTS.md` 작성**
 
-Doorplate의 `AGENTS.md` 구조를 따른다: 기준 문서, 빌드와 테스트 표(처음 실행한 명령만 `verified (exit 0, <날짜>)`), 지켜야 할 경계, 함정, 규칙. 이 시점에 넣을 내용은 다음과 같다.
+`AGENTS.md`는 다음 구조로 쓴다: 기준 문서, 빌드와 테스트 표(처음 실행한 명령만 `verified (exit 0, <날짜>)`), 지켜야 할 경계, 함정, 규칙. 이 시점에 넣을 내용은 다음과 같다.
 - 기준 문서는 스펙 경로이고, 계획은 1 → 2 → (3 병행) → 4 → 5 순서다.
 - 계획 1의 결과 문서가 계획 2–5의 입력이다. 계획 2–5의 `[실험 N]` 표시는 실행 전에 결과대로 고친다.
 - 계획 실행 규칙: 계획 안의 Task와 Step을 순서대로 하고, 체크박스를 채운다. "(사용자)"로 표시된 단계에서는 멈추고 사용자에게 할 일을 한 번에 정리해 전달한 뒤 결과를 받는다. 계획과 다르게 정한 것은 그 계획의 "변경 기록"과 스펙에 함께 적는다.
 - 문서는 한국어, 커밋은 영어 Conventional Commits로 쓴다. push, 태그, 릴리스, 원격 저장소 생성은 사용자에게 먼저 묻는다.
 - 실험 중에는 에이전트의 사용자 전역 설정을 수정하지 않는다(Global Constraints).
 
-- [ ] **Step 3: 브랜치와 probe crate 뼈대**
+- [x] **Step 3: 브랜치와 probe crate 뼈대**
 
 Run: `git switch -c spike/feasibility && cargo new --vcs none spikes/probe`. 이어서 `main.rs`를 `src/bin/hello.rs`로 옮기고 `cargo build --release --manifest-path spikes/probe/Cargo.toml`을 실행한다.
 Expected: `spikes/probe/target/release/hello` 실행 시 `Hello, world!`가 출력된다.
 
-- [ ] **Step 4: 결과 문서 틀 작성 후 Commit**
+- [x] **Step 4: 결과 문서 틀 작성 후 Commit**
 
 ```bash
 git add .gitignore AGENTS.md CLAUDE.md spikes/probe docs/spikes
@@ -112,7 +112,7 @@ git commit -m "chore(spike): set up the probe crate and results template"
 - Produces: `docs/spikes/samples/hooks/<agent>/<EventName>.json` 샘플. 계획 2가 이 샘플을 연결부의 이벤트 변환 테스트 fixture로 쓴다.
 - Produces: 결과 문서 "질문 1" 절의 **공통 이벤트 대응표**. 행은 6.8절 공통 이벤트, 열은 에이전트 4개, 칸은 그 에이전트의 이벤트 이름과 판별 조건(또는 "없음")이다. Task 3이 나머지 열을 채운다.
 
-- [ ] **Step 1: 공식 문서 확인**
+- [x] **Step 1: 공식 문서 확인**
 
 Claude Code hooks 문서(Context7 또는 `claude-code-guide` 에이전트)를 보고, 3절의 이벤트 12개 각각에 대해 결과 문서 "질문 1" 절에 다음을 표로 적는다.
 - 존재 여부와 matcher 지원 여부
@@ -120,7 +120,7 @@ Claude Code hooks 문서(Context7 또는 `claude-code-guide` 에이전트)를 �
 - PreToolUse에서 막지 않고 컨텍스트를 덧붙이는 출력 형식(질문 2)
 - hook timeout 설정 방법과 기본값
 
-- [ ] **Step 2: `hooklog` 구현과 실험 폴더 만들기**
+- [x] **Step 2: `hooklog` 구현과 실험 폴더 만들기**
 
 `spikes/hook-lab.sh`는 다음을 한다.
 - `spikes/out/hook-lab/`에 작은 Rust 프로젝트(`cargo new`)를 만들고 `git init`한다. 함수가 2개 있는 `src/lib.rs`와 실패하는 테스트 1개를 넣는다.
@@ -129,7 +129,7 @@ Claude Code hooks 문서(Context7 또는 `claude-code-guide` 에이전트)를 �
 Run: `cargo build --release --manifest-path spikes/probe/Cargo.toml && sh spikes/hook-lab.sh && cat spikes/out/hook-lab/.claude/settings.local.json`
 Expected: 이벤트 12개가 등록된 JSON이 보인다.
 
-- [ ] **Step 3 (사용자): 대화형 시나리오 실행**
+- [x] **Step 3 (사용자): 대화형 시나리오 실행**
 
 실행자는 아래 목록을 사용자에게 전달한다. 사용자는 `cd spikes/out/hook-lab && HOOKLOG_WARN=1 claude`로 세션 하나를 열고 다음을 차례로 한다.
 1. "src/lib.rs를 읽고 요약해 줘" (Read: Thinking 판단용)
@@ -146,12 +146,12 @@ Expected: 이벤트 12개가 등록된 JSON이 보인다.
 
 Expected: `spikes/out/hooks.jsonl`에 줄이 쌓인다. 사용자가 3번 답변(에이전트가 인용한 문구)을 실행자에게 붙여 준다.
 
-- [ ] **Step 4: 헤드리스 비교**
+- [x] **Step 4: 헤드리스 비교**
 
 Run: `cd spikes/out/hook-lab && HOOKLOG_OUT=$PWD/../hooks-headless.jsonl claude -p "src/lib.rs 줄 수를 세 줘" --allowedTools Read,Bash`
 Expected: `hooks-headless.jsonl`이 생긴다. 대화형 줄과 비교해 다른 필드, 환경 변수, `isatty` 값을 결과 문서 "질문 3"에 적는다. 구별할 수 없으면 "구별 불가"와 스펙 8-6의 대안(첫 이벤트 후 10초 안에 끝나는 세션은 펫을 띄우지 않음)을 그대로 쓴다고 적는다.
 
-- [ ] **Step 5: 분석 기록과 샘플 저장**
+- [x] **Step 5: 분석 기록과 샘플 저장**
 
 결과 문서 질문 1–3 절에 다음을 적는다.
 - 이벤트별로 실제로 왔는지, 시나리오 번호
@@ -163,7 +163,7 @@ Expected: `hooks-headless.jsonl`이 생긴다. 대화형 줄과 비교해 다른
 
 공통 이벤트 대응표의 Claude Code 열을 채운다. 이벤트마다 대표 줄 1개를 `docs/spikes/samples/hooks/claude/<EventName>.json`으로 저장한다. 홈 경로는 `/Users/dev`로 바꾼다.
 
-- [ ] **Step 6: Commit**
+- [x] **Step 6: Commit**
 
 ```bash
 git add spikes/probe/src/bin/hooklog.rs spikes/hook-lab.sh docs/spikes
@@ -183,7 +183,7 @@ git commit -m "chore(spike): record Claude Code hook events and warning injectio
 - Consumes: Task 2의 `hooklog --agent <id>`, `spikes/hook-lab.sh`, 공통 이벤트 대응표
 - Produces: 공통 이벤트 대응표의 나머지 3열, 에이전트별 기능 수준(6.8절 표의 전체 / 경고 없음 / 상태만) 판정
 
-- [ ] **Step 1: 공식 문서 확인**
+- [x] **Step 1: 공식 문서 확인**
 
 에이전트 3개 각각에 대해 결과 문서 "질문 1" 절에 다음을 적는다(Context7, 공식 문서, `<에이전트> --help`).
 - hook 설정 파일 위치와 프로젝트 범위 지원 여부
@@ -194,13 +194,13 @@ git commit -m "chore(spike): record Claude Code hook events and warning injectio
 
 참고: Codex CLI는 `.codex/hooks.json`(PreToolUse의 `additionalContext`, `additionalContextLimit`), Gemini CLI는 `.gemini/settings.json`의 `BeforeTool`(허용 시 `decision: "allow"`를 명시), Copilot CLI는 `hooks.json`이다.
 
-- [ ] **Step 2: 실험 폴더에 3개 설정 추가**
+- [x] **Step 2: 실험 폴더에 3개 설정 추가**
 
 `spikes/hook-lab.sh`가 Step 1에서 확인한 프로젝트 범위 위치에 `hooklog --agent <id>`를 그 에이전트의 모든 이벤트로 등록하게 한다. 프로젝트 범위가 없는 에이전트는 Global Constraints의 백업과 복원 절차를 따른다.
 Run: `sh spikes/hook-lab.sh && find spikes/out/hook-lab -maxdepth 3 -name '*.json' -path '*/.*'`
 Expected: 4개 에이전트의 설정 파일이 보인다.
 
-- [ ] **Step 3 (사용자): 에이전트별 핵심 시나리오**
+- [x] **Step 3 (사용자): 에이전트별 핵심 시나리오**
 
 실행자는 아래 목록을 사용자에게 전달한다. 사용자는 에이전트마다 `cd spikes/out/hook-lab && HOOKLOG_WARN=1 <codex|gemini|copilot>`으로 세션을 열고 다음을 한다. hook 신뢰 확인을 요구하면 승인하고, 그 절차를 기록한다.
 1. "src/lib.rs를 읽고 요약해 줘"
@@ -213,15 +213,15 @@ Expected: 4개 에이전트의 설정 파일이 보인다.
 
 Expected: `spikes/out/hooks.jsonl`에 에이전트별 줄이 쌓인다. 사용자가 에이전트마다 3번 답변을 붙여 준다.
 
-- [ ] **Step 4: 헤드리스 비교**
+- [x] **Step 4: 헤드리스 비교**
 
 에이전트마다 헤드리스 명령(`codex exec "…"`, `gemini -p "…"`, `copilot -p "…"`, 정확한 옵션은 Step 1에서 확인)으로 "src/lib.rs 줄 수를 세 줘"를 실행하고, `HOOKLOG_OUT`을 에이전트별 파일로 나눈다. 대화형과 다른 필드와 환경 변수를 결과 문서 "질문 3"에 적는다.
 
-- [ ] **Step 5: 분석 기록과 샘플 저장**
+- [x] **Step 5: 분석 기록과 샘플 저장**
 
 공통 이벤트 대응표의 3열을 채운다. 에이전트마다 기능 수준과 근거, 나타나지 않는 상태(예: 승인 대기 이벤트가 없음)를 적는다. 샘플을 `docs/spikes/samples/hooks/<agent>/`에 저장한다. 홈 경로는 `/Users/dev`로 바꾼다. 전역 설정을 백업했다면 복원과 `diff` 결과도 적는다.
 
-- [ ] **Step 6: Commit**
+- [x] **Step 6: Commit**
 
 ```bash
 git add spikes/hook-lab.sh spikes/probe/src/bin/hooklog.rs docs/spikes
@@ -245,12 +245,12 @@ git commit -m "chore(spike): record Codex, Gemini and Copilot hook events"
 - Produces: `fake_app --mode <normal|hang>`. 소켓을 연다. `normal`이면 받은 즉시 빈 줄을 답하고, `hang`이면 받기만 하고 답하지 않는다.
 - Produces: `latency --runs 50 -- <명령…>`. 명령을 N번 띄워(stdin은 Task 2의 PreToolUse 샘플) 벽시계 시간 p50/p95/max(ms), 종료 코드 분포, stdout 바이트 수를 출력한다.
 
-- [ ] **Step 1: 세 bin 구현과 빌드**
+- [x] **Step 1: 세 bin 구현과 빌드**
 
 Run: `cargo build --release --manifest-path spikes/probe/Cargo.toml`
 Expected: 경고 없이 빌드된다.
 
-- [ ] **Step 2: 네 가지 상태 측정**
+- [x] **Step 2: 네 가지 상태 측정**
 
 각 상태에서 `latency --runs 50 -- spikes/probe/target/release/hook_client`를 실행한다.
 - `absent`: 소켓 파일 없음
@@ -260,7 +260,7 @@ Expected: 경고 없이 빌드된다.
 
 Expected: 질문 4의 통과 기준을 충족한다. 네 줄의 p50/p95/max, 종료 코드 분포, stdout 바이트 수를 결과 문서 "질문 4"에 적는다. 기준을 넘으면 원인(프로세스 시작 시간과 연결 시간)을 나눠 측정하고 결정란에 대안을 적는다(예: 제한을 50ms로 낮추기).
 
-- [ ] **Step 3: Commit**
+- [x] **Step 3: Commit**
 
 ```bash
 git add spikes/probe/src/bin/{hook_client,fake_app,latency}.rs docs/spikes/01-feasibility.md
@@ -287,12 +287,12 @@ git commit -m "chore(spike): measure hook client latency"
   - 커서 아래 픽셀의 알파가 0이 아닐 때만 `set_cursor_hittest(true)`로 바꾼다. 원을 클릭하면 stderr에 `clicked pet N`을 쓴다.
   - 메뉴바 아이콘과 메뉴는 `tray-icon`(안 되면 objc2 `NSStatusItem`)으로 만든다. 메뉴에는 1초마다 바뀌는 행 `tick N`, 체크 항목 `이름표 표시`, `종료`가 있다.
 
-- [ ] **Step 1: `overlay` 구현과 실행**
+- [x] **Step 1: `overlay` 구현과 실행**
 
 Run: `cargo run --release --manifest-path spikes/probe/Cargo.toml --bin overlay`
 Expected: 화면 아래에 원 3개가 움직이고, 메뉴바에 아이콘이 생긴다. Dock 아이콘은 없다.
 
-- [ ] **Step 2 (사용자): 체크리스트**
+- [x] **Step 2 (사용자): 체크리스트**
 
 결과 문서 "질문 5, 6"에 항목마다 예/아니오와 관찰을 적는다.
 1. Safari나 터미널을 전체화면으로 바꿔도 원이 보인다
@@ -304,11 +304,11 @@ Expected: 화면 아래에 원 3개가 움직이고, 메뉴바에 아이콘이 �
 7. 디스플레이 해상도를 바꾸거나 보조 모니터를 연결·해제해도 주 모니터 아래에 붙어 있다
 8. Dock 자동 숨김을 켜고 끌 때 원이 Dock 위에 머무는지, 가려지는지 적는다
 
-- [ ] **Step 3: 실패 항목 대안 확인**
+- [x] **Step 3: 실패 항목 대안 확인**
 
 실패한 항목마다 대안을 한 번 시도한다. 예: 창 레벨 상수 바꾸기, `NSPanel`의 `nonactivatingPanel`, 메뉴 행 갱신을 메뉴가 열릴 때로 미루기. 그 결과를 결정란에 적는다.
 
-- [ ] **Step 4: Commit**
+- [x] **Step 4: Commit**
 
 ```bash
 git add spikes/probe/src docs/spikes/01-feasibility.md
@@ -328,7 +328,7 @@ git commit -m "chore(spike): check the overlay window and menu bar"
 - Consumes: Task 5의 `overlay`, `macos::*`
 - Produces: `palette --src <green.png> --base <7색> --to <7색> --out <png>`. RGBA 픽셀의 RGB가 기준 팔레트의 색과 정확히 같으면 대상 색으로 바꾼다. 일치하지 않는 픽셀 수와 그 비율을 출력한다.
 
-- [ ] **Step 1: 시트 굽기**
+- [x] **Step 1: 시트 굽기**
 
 `spikes/assets.sh`는 pixelfx를 clone하고 다음 두 시트를 `spikes/out/assets/`에 굽는다.
 - `node tools/render.mjs critters/slime --sheet`: 초록, 기본 팔레트 `["#061412","#0b2f2b","#12594a","#1f8f4f","#47c752","#a6f06a","#f0ffd2"]`
@@ -336,7 +336,7 @@ git commit -m "chore(spike): check the overlay window and menu bar"
 
 Expected: `slime.png`와 `slime.json` 두 벌이 생긴다.
 
-- [ ] **Step 2: 팔레트 치환 비교**
+- [x] **Step 2: 팔레트 치환 비교**
 
 Run: `palette --src <초록 시트> --base <초록 7색> --to <파랑 7색> --out spikes/out/assets/slime-blue-runtime.png`
 Expected: 일치하지 않는 픽셀 비율이 출력된다. 런타임 결과와 pixelfx가 구운 파랑 시트를 나란히 놓은 비교 이미지를 만들어 눈으로 확인한다. 결정란에는 다음 중 하나를 적는다.
@@ -344,12 +344,12 @@ Expected: 일치하지 않는 픽셀 비율이 출력된다. 런타임 결과와
 - "에이전트 색마다 미리 굽기(8색 × 상태 수)"
 - "색 픽셀만 치환하고 glow는 따로 굽기"
 
-- [ ] **Step 3: CPU와 메모리 측정**
+- [x] **Step 3: CPU와 메모리 측정**
 
 `overlay --pets 7 --fps 12 --sheet …`와 `--fps 30`을 각각 60초 실행한다. 1초마다 `ps -o %cpu=,rss= -p <pid>`를 기록해 평균과 최대를 낸다. 2배율이고 Retina 주 모니터 기준이다. 펫이 0마리일 때(프레임 타이머 정지)도 같은 방법으로 측정한다.
 Expected: 12fps에서 평균 CPU 1% 미만, RSS 50MB 미만이다. 넘으면 원인(전체 띠를 매 프레임 다시 그리는지, 바뀐 영역만 그리는지)을 나눠 측정하고, 결정란에 렌더 방식(`softbuffer` 유지, 바뀐 영역만 갱신, 또는 `wgpu`)을 적는다.
 
-- [ ] **Step 4: Commit**
+- [x] **Step 4: Commit**
 
 ```bash
 git add spikes/assets.sh spikes/probe/src docs/spikes/01-feasibility.md
@@ -374,12 +374,12 @@ git commit -m "chore(spike): measure render cost and palette swap"
   - `codesign --force --deep --sign -`
   - `hdiutil create -volname ProbeAgentPet -srcfolder … -format UDZO spikes/out/ProbeAgentPet.dmg`
 
-- [ ] **Step 1: 번들과 dmg 만들기**
+- [x] **Step 1: 번들과 dmg 만들기**
 
 Run: `sh spikes/bundle.sh && codesign -dv spikes/out/ProbeAgentPet.app 2>&1 | grep Signature`
 Expected: `Signature=adhoc`, `spikes/out/ProbeAgentPet.dmg`가 생긴다.
 
-- [ ] **Step 2 (사용자): 실제 다운로드 경로 흉내**
+- [x] **Step 2 (사용자): 실제 다운로드 경로 흉내**
 
 실행자는 다운로드 격리 표시를 붙인 사본을 만든다: `cp spikes/out/ProbeAgentPet.dmg ~/Downloads/ && xattr -w com.apple.quarantine "0083;$(printf %x $(date +%s));Safari;" ~/Downloads/ProbeAgentPet.dmg`. 그 뒤 사용자가 다음을 한다.
 1. dmg를 열고 **dmg 안에서 바로** 앱을 실행한다. 차단되면 "그래도 열기"까지 진행한다. 로그에서 `/AppTranslocation/` 여부를 확인한다.
@@ -391,14 +391,14 @@ Expected: `Signature=adhoc`, `spikes/out/ProbeAgentPet.dmg`가 생긴다.
 Expected: 결과 문서 "질문 8"에 단계마다 관찰을 적는다. 결정란에는 다음을 적는다.
 - (a) 첫 실행 hook 등록 흐름이 9.2절대로 가능한지. 승인 전 hook 호출이 막히는지는 기록만 한다. 앱이 먼저 실행돼야 등록되므로 실제로는 일어나지 않는다.
 - (b) App Translocation 감지 방법
-- (c) 로그인 항목 방식 하나. Doorplate 실험(질문 9)에서는 ad-hoc 앱의 `SMAppService`가 동작했다.
+- (c) 로그인 항목 방식 하나.
 
-- [ ] **Step 3: 정리**
+- [x] **Step 3: 정리**
 
 Run: `rm -rf /Applications/ProbeAgentPet.app ~/Downloads/ProbeAgentPet.dmg ~/Library/LaunchAgents/io.github.junjuny0227.agentpet.probe.plist` (실험에서 만든 것만 지운다)
 Expected: `launchctl list | grep agentpet.probe`에 아무것도 나오지 않는다.
 
-- [ ] **Step 4: Commit**
+- [x] **Step 4: Commit**
 
 ```bash
 git add spikes/bundle.sh spikes/probe/src docs/spikes/01-feasibility.md
@@ -418,7 +418,7 @@ git commit -m "chore(spike): check unsigned app bundle, hook path and login item
 - Produces: `conflict enclosing <파일> <줄 범위 a-b>`. tree-sitter로 파싱해서, 그 줄 범위와 겹치는 가장 안쪽 함수·메서드의 이름과 줄 범위를 출력한다. 언어는 확장자로 고르고, 지원하지 않는 확장자면 `unsupported`를 출력한다.
 - Produces: `conflict merge <worktree A> <worktree B>`. 각 worktree의 커밋하지 않은 변경을 포함한 트리를 만든다. 임시 `GIT_INDEX_FILE`에 `git add -A`를 하고 `git write-tree`를 쓰며, 실제 index와 작업 파일은 바꾸지 않는다. 그다음 두 트리를 임시 커밋으로 만들고 `git merge-tree --write-tree --merge-base <merge-base> <A> <B>`를 실행해 충돌 파일 목록과 걸린 시간(ms)을 출력한다.
 
-- [ ] **Step 1: 함수 찾기 fixture와 구현**
+- [x] **Step 1: 함수 찾기 fixture와 구현**
 
 fixture마다 다음 경우를 넣고, 기대하는 답을 파일 첫 줄 주석에 적는다.
 - 최상위 함수 2개
@@ -429,18 +429,18 @@ fixture마다 다음 경우를 넣고, 기대하는 답을 파일 첫 줄 주석
 Run: 각 fixture에서 기대값 줄 범위로 `conflict enclosing`을 실행한다.
 Expected: 5개 파일의 모든 경우가 기대값과 맞는다. TS와 JS는 화살표 함수를 변수에 넣은 경우(`const f = () => {}`)의 이름이 무엇으로 나오는지 결과 문서에 적는다.
 
-- [ ] **Step 2: 미커밋 merge-tree**
+- [x] **Step 2: 미커밋 merge-tree**
 
 `spikes/merge-lab.sh`는 `spikes/out/merge-lab/`에 레포 하나와 worktree 2개(`feat-a`, `feat-b`)를 만든다. 같은 함수의 같은 줄을 서로 다르게 고친 상태로 두되, **커밋하지 않는다**.
 Run: `sh spikes/merge-lab.sh && conflict merge spikes/out/merge-lab/feat-a spikes/out/merge-lab/feat-b && git -C spikes/out/merge-lab/feat-a status --short`
 Expected: 충돌 파일이 1개 출력된다. 두 worktree의 `git status`는 실험 전과 같다(index가 바뀌지 않았다).
 
-- [ ] **Step 3: 실제 레포에서 시간 측정**
+- [x] **Step 3: 실제 레포에서 시간 측정**
 
-사용자의 Repot 레포를 `git clone --local /Users/junjuny/Developer/junjuny0227/Repot spikes/out/repot-clone`으로 복사한다. 원본은 건드리지 않는다. worktree 2개를 만들고 각각 파일 3개를 고친 상태에서 `conflict merge`를 10번 실행한다. 중앙값과 최대를 결과 문서 "질문 9"에 적는다. 큰 파일(1,000줄 이상) 하나로 `enclosing` 시간도 함께 잰다.
+사용자가 고른 실제 레포 하나를 `git clone --local <그 레포> spikes/out/real-clone`으로 복사한다. 원본은 건드리지 않는다. worktree 2개를 만들고 각각 파일 3개를 고친 상태에서 `conflict merge`를 10번 실행한다. 중앙값과 최대를 결과 문서 "질문 9"에 적는다. 큰 파일(1,000줄 이상) 하나로 `enclosing` 시간도 함께 잰다.
 Expected: 한 번 계산이 500ms 이하다. 넘으면 결정란에 대안(3단계는 주기적 계산에서 빼고 PostToolUse 때만 계산하기 등)을 적는다.
 
-- [ ] **Step 4: Commit**
+- [x] **Step 4: Commit**
 
 ```bash
 git add spikes/probe/src/bin/conflict.rs spikes/probe/fixtures spikes/merge-lab.sh docs/spikes/01-feasibility.md
@@ -457,19 +457,19 @@ git commit -m "chore(spike): check tree-sitter enclosing functions and merge-tre
 - Modify: `AGENTS.md`
 - Delete: `spikes/`
 
-- [ ] **Step 1: 요약 표 완성**
+- [x] **Step 1: 요약 표 완성**
 
 결과 문서 요약 표의 9행과 공통 이벤트 대응표를 모두 채운다. "부분"이나 "실패"인 행에는 결정란에 어떻게 할지 적는다. 문서 머리에는 측정 기간, 기기, 도구 버전, `spikes/`를 지우기 직전 커밋 해시와 `git show <해시>:spikes/…`로 원본을 보는 방법을 적는다.
 
-- [ ] **Step 2: 스펙 반영**
+- [x] **Step 2: 스펙 반영**
 
 결정이 스펙과 다르거나 스펙을 구체화하면 해당 절을 고친다. 예: 6.2절 에이전트별 경고 출력 형식, 6.3절 상태 판단에 쓰는 실제 필드, 6.8절 공통 이벤트와 에이전트별 기능 수준, 6.5절 팔레트 방식, 6.6절 창 레벨 상수, 8-6절 헤드리스 판별, 9.2절 로그인 항목 방식. 바꾼 절 목록은 결과 문서 끝 "스펙 변경" 표(절, 전, 후, 근거 질문 번호)에 적는다.
 
-- [ ] **Step 3: `AGENTS.md` 갱신**
+- [x] **Step 3: `AGENTS.md` 갱신**
 
 이 계획에서 실제로 쓴 명령을 빌드와 테스트 표에 `verified (exit 0, <날짜>)`로 남긴다. `spikes/`가 지워지므로 그 명령들은 "계획 1에서만 사용"으로 표시한다. 실험에서 겪은 함정이 있으면 "함정"에 적는다.
 
-- [ ] **Step 4: 실험 코드 삭제와 Commit**
+- [x] **Step 4: 실험 코드 삭제와 Commit**
 
 Run: `git rm -r spikes && git status --short`
 Expected: `spikes/`만 삭제되고 `docs/spikes/`는 남는다.
@@ -482,3 +482,14 @@ git commit -m "docs: record feasibility results and update the spec"
 - [ ] **Step 5: 사용자에게 보고**
 
 질문 9개의 결과와 결정, 스펙 변경 표를 한국어로 요약해 전달한다. `main`에 합칠지 묻는다. 합친 뒤에는 계획 2–5의 `[실험 N]` 표시를 결과대로 고친다(실행 전에).
+
+## 변경 기록
+
+- 2026-12-15: 체크박스는 실행 중에 채우지 않고 실행 원장으로 추적했다. Task 9에서 끝난 Step을 한꺼번에 채웠다. Task 9 Step 5(사용자 보고)는 아직이다.
+- 2026-12-15: "(사용자)" 단계 중 대화형 에이전트 세션(Task 2 Step 3, Task 3 Step 3)은 사용자 요청으로 실행자가 의사 터미널(python `pty`)로 조작했다. 화면을 눈으로 보는 체크리스트(Task 5 Step 2, Task 6의 실제 화면 확인)는 사용자 요청으로 실행자가 컴퓨터 사용(화면 캡처, 전역 마우스·키 이벤트)으로 대신 했다. 판단만 가능한 항목은 결과 문서에 "추정"으로 적었다.
+- 2026-12-15: Task 2에서 Claude Code hook에 `Interrupt`를 더 등록했다(Esc 관찰용). 헤드리스 실행에는 사용자 전역 hook을 빼려고 `--setting-sources project,local`을 붙였다.
+- 2026-12-15: Gemini CLI는 설치되어 있지 않아(설치에 네트워크와 계정 로그인이 필요) 문서와 소스로만 확인했다. Task 3 Step 3·4의 Gemini 실측은 사용자 선택으로 생략했다. 결과 문서의 Gemini 칸은 모두 "문서 기준, 실측 대기"다.
+- 2026-12-15: Task 5 Step 2의 항목 7(해상도·모니터 변경)은 하지 않았다. 계획 4로 넘겼다.
+- 2026-12-15: Task 7 Step 2는 사람이 Gatekeeper 승인과 Finder 드래그만 했고 나머지는 실행자가 했다. 로그아웃 뒤 로그인 자동 실행 시험은 하지 않았다(미확인, 계획 4로 넘김). Gatekeeper 창 문구는 캡처하지 못했다.
+- 2026-12-15: Task 9 Step 4에서 `spikes/`와 함께 `docs/spikes/user-checklist.md`(사람용 체크리스트, 지운 실험 코드를 부르는 명령들)도 지웠다. Global Constraints의 "`docs/spikes/01-feasibility.md`와 `docs/spikes/samples/`만 남긴다"를 따른 것이다. 원본은 `git show eff3f4f:docs/spikes/user-checklist.md`.
+- 2026-12-15: 최종 검토 반영 (2026-12-15): 커밋되는 문서에서 사용자의 홈 경로와 다른 프로젝트 이름을 일반화했다(`cd <레포>`, `AGENTS.md` 구조 설명, 로그인 항목 참고 문장 삭제, 실제 레포 복제본 `spikes/out/real-clone`). 최종 검토 C3.
