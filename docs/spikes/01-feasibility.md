@@ -7,7 +7,7 @@
 
 - 측정 기간:
 - 기기: macOS 27.2 arm64(질문 4는 `--release` 빌드로 측정)
-- 도구 버전: Rust / macOS / Claude Code 2.1.347 / Codex CLI 0.177.4 / Gemini CLI 설치 안 됨(Task 3 시점. 사용자가 설치하면 `gemini --version`을 적는다) / Copilot CLI 1.0.51 / git
+- 도구 버전: Rust 1.98.1 / macOS / Claude Code 2.1.347 / Codex CLI 0.177.4 / Gemini CLI 설치 안 됨(Task 3 시점. 사용자가 설치하면 `gemini --version`을 적는다) / Copilot CLI 1.0.51 / git
 
 ## 요약
 
@@ -19,7 +19,7 @@
 | 4. hook 실행 파일의 전체 실행 시간은 어느 정도인가? | 통과 | `--release`, 50회씩(macOS 27.2 arm64). p95: 앱 없음 4.2ms, 정상 4.4ms, 소켓만 남음 3.1ms(기준 30ms), 응답 없음 109.2ms(기준 120ms). 종료 코드 전부 0, stdout 0바이트 | hook 전체 제한은 100ms 그대로 쓴다. 연결·쓰기·읽기는 별도 스레드 + `recv_timeout`으로 합산 제한한다 |
 | 5. `winit`과 `objc2`로 만든 투명 창이 전체화면 앱 위, 모든 Space에 보이고, 포커스를 뺏지 않고, 펫 픽셀 밖의 클릭은 아래로 통과시키는가? | 부분(자동 확인만. 체크리스트 1–5, 7, 8은 대기: 사용자 체크리스트 (user-checklist.md Task 5)) | `overlay` 실행 + `screencapture`: 주 모니터 아래 투명 띠에 원 3개, 창 레벨 1000, 앱 종류 `UIElement`(Dock 아이콘 없음), 실행 뒤 앞 앱 그대로. softbuffer 0.4.8은 macOS에서 알파를 버려 쓸 수 없음 | 잠정: 레벨 `NSScreenSaverWindowLevel`, 그리기는 CALayer에 premultiplied CGImage. 클릭 통과는 전역 커서 위치 폴링(30Hz/4Hz) + `set_cursor_hittest`. 포커스는 기본과 `--panel`을 사용자 결과로 고른다 |
 | 6. 메뉴바 아이콘과 메뉴(체크 항목, 동적 행)가 `winit` 이벤트 루프와 함께 동작하는가? | 부분(아이콘 생성만 자동 확인. 메뉴 열기·체크·`tick N` 갱신은 대기: 사용자 체크리스트 (user-checklist.md Task 5)) | `tray-icon` 0.28.0을 `StartCause::Init`에서 생성, 메뉴바 캡처에 아이콘 확인 | 잠정: `tray-icon` 사용(NSStatusItem 직접 구현은 필요 없음) |
-| 7. 펫 7마리를 그릴 때 CPU와 메모리가 예산 안에 드는가? | | | |
+| 7. 펫 7마리를 그릴 때 CPU와 메모리가 예산 안에 드는가? | 렌더: 통과(조건부: malloc 큰 블록 캐시를 끌 때) / 팔레트: 계획 방식은 실패, 대안 통과 | 펫 7마리 12fps, 펫마다 CALayer + 시트 IOSurface(`surfaces`): CPU 평균 0.42%(배율 1)·0.78%(배율 2), physical footprint 31MB(`MallocLargeCache=0`, 기본이면 53MB). 띠 전체 그리기 5.4%·19.1%. 구운 시트 정확 일치 치환은 일치 0%, color 층 치환 + 색별 glow는 pixelfx 시트와 6색 모두 바이트 단위로 같음 | 그리기는 `surfaces`(펫마다 CALayer, `contentsRect`만 바꿈), 메모리는 footprint로 판정. 팔레트: 색 픽셀만 치환하고 glow는 따로 굽기 |
 | 8. 서명하지 않은(ad-hoc) `.app`을 `.dmg`로 받았을 때 "그래도 열기" 뒤에 hook이 앱 안의 실행 파일을 문제없이 부르는가? | | | |
 | 9. tree-sitter로 Rust, TS/JS, Python, Go의 "바뀐 줄을 감싸는 함수"를 찾을 수 있는가? | | | |
 
@@ -548,7 +548,7 @@ p3부터는 **임시 `COPILOT_HOME`**(스크래치 폴더, 내용은 `{"trustedF
 - 기기: macOS 27.2 arm64. 주 모니터는 1920×1080(배율 1) 외장 모니터, 보조로 내장 Retina 화면이 연결된 상태.
 - 실험 bin: `spikes/probe/src/bin/overlay.rs`, 공용 함수 `spikes/probe/src/macos.rs`(`probe::macos`, `src/lib.rs`에서 `#[cfg(target_os = "macos")] pub mod macos;`로 공개).
 - crate: `winit` 0.30.13(`ApplicationHandler`), `objc2` 0.6.5, `objc2-app-kit`·`objc2-foundation`·`objc2-core-graphics`·`objc2-quartz-core`·`objc2-core-foundation` 0.3.2, `tray-icon` 0.28.0(`muda` 0.22.2). winit 0.30은 내부에서 objc2 0.5를 써서 타입을 공유하지 않는다. winit 창의 `AppKitWindowHandle.ns_view` 포인터로 NSView → NSWindow를 얻어 objc2 0.6으로 설정했다.
-- **softbuffer를 쓰지 않았다.** softbuffer 0.4.8(최신 릴리스)의 macOS 백엔드는 CGImage를 `kCGImageAlphaNoneSkipFirst`로 만든다(`src/backends/cg.rs`). 알파를 버리므로 투명 창의 빈 곳이 검게 칠해진다. 같은 방식(창 view의 하위 CALayer에 CGImage를 `contents`로 넣기)을 `macos::LayerPresenter`로 직접 쓰되 `kCGImageAlphaPremultipliedFirst | Order32Little`로 만들었다. 캡처에서 원 밖은 아래 앱이 그대로 보였다.
+- **softbuffer를 쓰지 않았다.** softbuffer 0.4.8(최신 릴리스)의 macOS 백엔드는 CGImage를 `kCGImageAlphaNoneSkipFirst`로 만든다(`src/backends/cg.rs`). 알파를 버리므로 투명 창의 빈 곳이 검게 칠해진다. 같은 방식(창 view의 하위 CALayer에 CGImage를 `contents`로 넣기)을 `macos::LayerPresenter`(Task 6에서 `StripPresenter`로 이름을 바꿈)로 직접 쓰되 `kCGImageAlphaPremultipliedFirst | Order32Little`로 만들었다. 캡처에서 원 밖은 아래 앱이 그대로 보였다.
 - 창 설정(`macos::configure_overlay`): 레벨 `NSScreenSaverWindowLevel`(로그 `window level = 1000`), collectionBehavior `canJoinAllSpaces | fullScreenAuxiliary | stationary | ignoresCycle`, `hasShadow = false`, `opaque = false` + `clearColor` 배경, `hidesOnDeactivate = false`, 마지막에 `orderFrontRegardless`(앱을 활성화하지 않고 앞에 띄움). 창 위치는 `NSScreen.screens[0]`(메뉴 막대 화면)의 `frame` 아래 200pt(`macos::place_bottom_strip`). `frame`을 쓰므로 Dock 영역과 겹친다(항목 8에서 본다). 1초마다 다시 확인해 화면이 바뀌면 다시 붙인다(항목 7).
 - winit 기본값 두 가지를 껐다. winit 0.30은 번들이 아닌 실행 파일에 `applicationDidFinishLaunching`에서 `Regular` 정책을 걸고 `activateIgnoringOtherApps(true)`를 부른다. 그러면 Dock 아이콘이 잠깐 생기고 시작할 때 포커스를 뺏는다. `EventLoopBuilderExtMacOS`의 `with_activation_policy(Accessory)`, `with_activate_ignoring_other_apps(false)`, `with_default_menu(false)`를 쓰고, `StartCause::Init`에서 `macos::set_accessory_policy()`(objc2로 `setActivationPolicy(Accessory)`)도 부른다. 창은 `with_visible(false)`, `with_active(false)`로 만든다. winit의 `set_visible(true)`는 `makeKeyAndOrderFront`를 불러 포커스를 뺏기 때문이다.
 - 자동 확인(명령과 결과):
@@ -600,9 +600,117 @@ p3부터는 **임시 `COPILOT_HOME`**(스크래치 폴더, 내용은 `{"trustedF
 
 ### 결과
 
+- **렌더 비용: 통과(`surfaces` 방식, 조건 하나).** 펫 7마리, 12fps에서 평균 CPU 0.42%(주 모니터, 배율 1) / 0.78%(내장 Retina, 배율 2), physical footprint 31.2 / 31.3MB(peak 40.1MB). 30fps에서도 평균 CPU 0.93% / 1.03%. 펫이 없을 때(프레임 타이머 정지)는 CPU 0.02%, footprint 16.0MB.
+  - 조건: 시트를 읽고 합성할 때 쓴 큰 임시 버퍼가 macOS malloc의 큰 블록 캐시로 남아 footprint에 21MB 잡힌다. 그대로 두면 `surfaces`도 52.7–53.1MB로 예산을 조금 넘는다. 위 31MB는 `MallocLargeCache=0`으로 그 캐시를 끄고 잰 값이다(CPU는 캐시와 상관없이 0.7–0.9%로 1% 아래). 앱에서 이 임시 버퍼를 만들지 않거나 같은 설정을 주어야 한다(결정 참고).
+  - 계획대로 띠 전체를 매 프레임 그리는 방식(`strip`, Task 5 방식에서 매 프레임 할당·복사만 없앤 것)은 12fps에서 5.4%(배율 1)·19.1%(배율 2)로 예산의 5–19배다.
+  - 펫마다 CALayer를 두는 방식은 CPU가 0.3–1.0%로 내려가지만, 내용을 어떻게 주느냐에 따라 메모리가 갈린다. 시트 CGImage를 `contents`로 두면(`layers`, `cells`) CoreAnimation이 시트를 한 벌 더 가져 footprint가 54–61MB로 예산을 넘는다. 매 프레임 잘라 낸 CGImage를 주면(`frames`) 메모리는 33–41MB지만 CPU가 3.0–3.2%다. 시트를 IOSurface에 담아 `contents`로 주면(`surfaces`) 시트가 IOSurface 한 곳에만 들고 CPU도 1% 아래다.
+- **메모리 지표: physical footprint로 판정한다.** 활동 모니터의 "메모리" 열과 같은 값이다. `ps`의 RSS는 공유 프레임워크 페이지까지 세서 펫이 없어도 74MB다(footprint는 16MB). 스펙 8-3의 "메모리 50MB 미만"과 계획의 "RSS 50MB 미만"은 footprint로 읽는다(Task 6 지시).
+- **팔레트: 계획의 런타임 치환(구운 시트의 RGB 정확 일치)은 쓸 수 없다.** 일치하는 픽셀이 0%다. pixelfx는 glow를 몸 위에까지 빛으로 더해 굽기 때문이다. 대신 pixelfx의 color 층과 glow(light) 층을 따로 구워, color 층만 런타임에 치환하고 glow는 색마다 구운 것을 쓰면 pixelfx가 그 색으로 구운 시트와 **6색 모두 바이트 단위로 같다**.
+
 ### 근거
 
+#### 측정 환경과 방법
+
+- 기기 Mac17,2(Apple M5, 10코어), macOS 27.2, Rust 1.98.1 `--release`. 화면: 주 모니터 ULTRON 2758+ 1920×1080(배율 1, `--screen 0`), 내장 Liquid Retina XDR 1512×982pt(배율 2, `--screen 1`), 보조 1920×1080(배율 1).
+- 계획은 "2배율 Retina 주 모니터 기준"이다. 이 기기의 주 모니터는 배율 1이라, 시스템 설정을 바꾸지 않고 `overlay --screen 1`로 띠를 내장 Retina 화면 아래에 두어 배율 2를 따로 쟀다. 띠 크기는 배율 1에서 1920×200px, 배율 2에서 3024×400px.
+- 펫: `--pets 7 --sheet spikes/out/assets/layers`. 펫 1은 초록 그대로, 펫 2–7은 시작할 때 color 층을 그 색으로 치환하고 그 색의 glow 층과 합성한다(아래 팔레트 결정의 실제 경로, 7마리 합성 29–40ms). 시트 1px = 1pt, 시트 프레임은 30fps 시간에 맞춰 고르고, 펫마다 위치를 물리 픽셀에 맞춘다.
+- 실행마다 3초 기다린 뒤 60초 동안 1초마다 `ps -o %cpu=,rss= -p <pid>`. 평균과 최대는 이 60개 표본. "CPU 시간"은 60초 동안의 `ps -o time=` 차이를 60초로 나눈 값(가장 정확한 평균). footprint는 60초 뒤 `vmmap --summary <pid>`의 `Physical footprint`와 `(peak)`. 측정 스크립트는 `spikes/out/q7/measure.sh`(커밋하지 않음).
+- 실행자는 측정 중 마우스와 키보드를 건드리지 않았다. 사용자가 그 시간에 기기를 썼는지는 통제하지 못했다(배율 2 `layers` 12fps 첫 실행의 최대 6.8%처럼 튀는 표본이 있다).
+
+#### 방식별 측정 (펫 7마리)
+
+`--present` 방식:
+- `strip`: 띠 전체 CGImage 하나를 CALayer `contents`로(Task 5 방식). 이번에 매 프레임의 `to_vec()` 할당·복사와 띠 전체 `fill`을 없앴다. 버퍼 몇 개를 돌려 쓰고(CA가 놓아 준 것만, 실제로 2–3개), 그 버퍼에 지난번 그린 사각형만 지운다.
+- `layers`: 펫마다 CALayer 하나. `contents`는 그 펫의 시트 전체 CGImage(한 번), 매 프레임 `contentsRect`와 `frame`만 바꾼다.
+- `cells`: 펫마다 CALayer 하나. 프레임마다 CGImage를 미리 만들어 두고(시트 버퍼 안을 stride로 가리킴) 매 프레임 `contents`만 바꾼다.
+- `frames`: 펫마다 CALayer 하나. 매 프레임 `CGImageCreateWithImageInRect`로 잘라 낸 CGImage를 `contents`로 넣는다.
+- `surfaces`: 펫마다 CALayer 하나. 시트를 IOSurface(BGRA)에 한 번 복사해 `contents`로 넣고 매 프레임 `contentsRect`와 `frame`만 바꾼다. 앱 쪽 시트 사본은 버린다.
+- layer 방식은 모두 위치·내용 변경을 한 `CATransaction`에 넣고 `setDisableActions(true)`로 암묵 애니메이션을 끈다. 확대 필터는 `kCAFilterNearest`.
+
+| 화면 | 방식 | fps | CPU 평균(ps) | CPU 최대(ps) | CPU 시간 기준 평균 | RSS 평균 / 최대 | footprint / peak |
+|---|---|---|---|---|---|---|---|
+| 배율 1 | 펫 0(타이머 정지) | – | 0.00% | 0.0% | 0.02% | 74.4 / 74.8MB | 16.0 / 16.4MB |
+| 배율 1 | strip | 12 | 5.50% | 9.0% | 5.43% | 100.9 / 106.7MB | 38.2 / 49.7MB |
+| 배율 1 | strip | 30 | 7.34% | 8.5% | 7.75% | 106.7 / 107.1MB | 48.3 / 50.1MB |
+| 배율 1 | layers | 12 | 0.20% | 0.3% | 0.30% | 115.1 / 115.4MB | 56.6 / 57.1MB |
+| 배율 1 | layers(재측정) | 12 | 0.31% | 0.4% | 0.38% | 112.5 / 112.6MB | 54.0 / 54.2MB |
+| 배율 1 | layers | 30 | 0.61% | 0.8% | 0.73% | 115.0 / 115.3MB | 56.5 / 57.0MB |
+| 배율 1 | cells | 12 | 0.39% | 2.6% | 0.47% | 114.5 / 114.8MB | 56.3 / 56.7MB |
+| 배율 1 | frames | 12 | 2.73% | 6.7% | 3.00% | 99.3 / 106.6MB | 40.7 / 41.2MB |
+| 배율 1 | frames | 30 | 6.86% | 8.8% | 6.98% | 95.1 / 96.8MB | 34.3 / 38.6MB |
+| 배율 1 | **surfaces** | 12 | 0.67% | 3.3% | 0.72% | 111.2 / 111.3MB | 52.7 / 53.0MB |
+| 배율 1 | surfaces | 30 | 0.78% | 2.1% | 0.93% | 111.3 / 111.3MB | 52.8 / 53.0MB |
+| 배율 1 | surfaces, `MallocLargeCache=0` | 12 | **0.35%** | 2.8% | **0.42%** | 90.2 / 90.3MB | **31.2** / 40.1MB |
+| 배율 2 | 펫 0(타이머 정지) | – | 0.00% | 0.0% | 0.02% | 74.4 / 74.7MB | 15.9 / 16.5MB |
+| 배율 2 | strip | 12 | 19.09% | 23.7% | 19.10% | 114.4 / 119.0MB | 53.9 / 63.3MB |
+| 배율 2 | strip | 30 | 35.62% | 42.0% | 35.22% | 118.4 / 124.9MB | 54.5 / 68.0MB |
+| 배율 2 | layers | 12 | 0.84% | 6.8% | 0.90% | 115.4 / 118.8MB | 57.6 / 57.9MB |
+| 배율 2 | layers(재측정) | 12 | 0.62% | 5.0% | 0.83% | 120.0 / 123.9MB | 60.7 / 61.3MB |
+| 배율 2 | layers | 30 | 0.89% | 3.3% | 1.02% | 116.8 / 118.9MB | 57.6 / 57.8MB |
+| 배율 2 | frames | 12 | 3.07% | 7.0% | 3.17% | 96.5 / 100.3MB | 32.9 / 39.5MB |
+| 배율 2 | frames | 30 | 7.23% | 11.9% | 7.40% | 96.0 / 100.5MB | 33.1 / 39.8MB |
+| 배율 2 | **surfaces** | 12 | 0.67% | 4.5% | 0.75% | 111.7 / 111.9MB | 53.1 / 53.6MB |
+| 배율 2 | surfaces | 30 | 0.89% | 3.6% | 1.03% | 109.2 / 111.4MB | 46.7 / 53.2MB |
+| 배율 2 | surfaces, `MallocLargeCache=0` | 12 | **0.73%** | 5.0% | **0.78%** | 90.2 / 90.3MB | **31.3** / 40.1MB |
+
+`layers` 첫 측정은 시트를 `Vec`에서 `Arc`로 한 번 더 복사하던 빌드였다. 재측정은 그 복사를 없애고 클릭 판정을 몸 알파로 바꾼 빌드다. 나머지 방식은 모두 뒤 빌드로 쟀다.
+
+#### 메모리 내역 (`footprint <pid>`, 펫 7마리, 배율 1)
+
+| 방식 | footprint | 주요 항목 |
+|---|---|---|
+| 펫 0 | 16MB | Malloc Small 10MB(AppKit·메뉴바 등), 나머지 1MB 안팎 |
+| layers | 54–55MB | Malloc Large 23MB, **CoreAnimation 15MB**, Malloc Small 10–11MB |
+| cells | 56MB | Malloc Large 21MB, **CoreAnimation 18MB**(397영역), Malloc Small 11MB |
+| frames | 38–39MB | Malloc Large 21MB, CoreAnimation 0.6MB, Malloc Small 11MB |
+| surfaces | 53MB | Malloc Large 21MB, **IOSurface 15MB**, Malloc Small 11MB |
+| `MallocLargeCache=0`로 실행: surfaces / frames / layers | 31 / 31 / 46MB | surfaces: IOSurface 15MB + Malloc Small 10MB, Malloc Large 0. frames: Malloc Large 15MB. layers: CoreAnimation 15MB + Malloc Large 15MB |
+
+- 합성한 시트 한 장은 784×704×4 = 2.2MB, 7마리면 15.4MB다. 이것이 들어갈 자리는 하나면 된다. `layers`·`cells`는 앱 메모리(Malloc Large)와 CoreAnimation(렌더 서버에 넘기려고 CA가 만드는 사본)에 두 번 든다. `surfaces`는 IOSurface 한 곳에만 든다.
+- `surfaces`에서 앱 쪽 시트를 다 버린 뒤에도 Malloc Large가 21MB로 남았다. `heap <pid>`로 보면 살아 있는 malloc은 11.6MB뿐이고 544KB보다 큰 블록이 없다. macOS malloc이 해제한 큰 블록을 캐시에 두고, 그 페이지가 footprint에 잡힌 것이다. `malloc_zone_pressure_relief(NULL, 0)`는 0바이트를 돌려줬다. 환경 변수 `MallocLargeCache=0`로 그 캐시를 끄면 사라진다(위 표). 앱에서는 시트를 읽고 합성할 때 큰 임시 버퍼를 만들지 않거나(PNG를 IOSurface 줄에 바로 풀기), 앱 번들 `Info.plist`의 `LSEnvironment`로 `MallocLargeCache=0`을 주면 된다.
+
+#### 그리기 결과가 같은지 (화면 기록 권한 없이)
+
+이 실행 환경은 화면 기록 권한이 없어 `screencapture`가 배경화면만 찍었다(Task 5 때는 있었다. 원 3개를 띄워도 찍히지 않았다). 그래서 `overlay --frame K --snapshot <png>`로 layer 트리를 프로세스 안에서 그려(`CALayer renderInContext`) 방식끼리 비교했다. `--frame K`는 모든 펫을 K번 프레임에 고정하고 움직이지 않게 한다.
+
+- 배율 1: `--frame 52`와 `3`에서 `strip` = `layers`, `--frame 40`에서 `strip` = `frames`, `--frame 45`에서 `strip` = `layers` = `cells` = `frames` = `surfaces`가 픽셀 단위로 같다(다른 픽셀 0). 스냅샷은 `spikes/out/q7/snap*.png`. `layers`의 `contentsRect` 방향(루트 layer `geometryFlipped = true`)도 이것으로 확인했다.
+- 처음에는 펫 위치가 소수점 pt라 17%가 달랐다(CA가 반 픽셀 위치를 보간). 그리는 위치를 물리 픽셀에 맞추자(`snap`) 0이 됐다. 픽셀 아트는 앱에서도 위치를 물리 픽셀에 맞춰야 한다.
+- 배율 2(`--screen 1`): 가장 잘 맞는 어긋남이 (0, 0)이고 53%가 조금씩 다르다. `renderInContext`가 확대할 때 `kCAFilterNearest`를 따르지 않고 보간하는 것으로 보인다(`strip`은 확대 없이 물리 픽셀로 직접 그림). 실제 화면에서 각진 픽셀로 보이는지는 사용자 체크리스트(user-checklist.md Task 6)로 확인한다.
+
+#### 팔레트 치환 (Step 2)
+
+시트: `spikes/assets.sh`(pixelfx `5294518`, `node tools/render.mjs critters/slime --sheet`, 54프레임 112×88, 30fps, 시트 784×704). 초록(기본 팔레트)과 파랑(계획의 팔레트) 외에 비교용으로 보라·주황·분홍·청록·노랑 5색을 같은 밝기 단계로 정해 함께 구웠다(값은 `spikes/assets.sh`, 계획 3에서 확정).
+
+| 방식 | 내용 | 기준 팔레트와 정확히 일치한 픽셀 | pixelfx가 구운 시트와 다른 픽셀 | 눈으로 본 결과 |
+|---|---|---|---|---|
+| A. 구운 시트에 런타임 치환(계획 그대로) | `palette --src green/slime.png --base 초록 --to 파랑` | 0 / 397,207 (0.00%). 불일치: 불투명 16,422(4.13%), 반투명 380,785(95.87%) | 407,580 / 408,180 (99.85%), 최대 채널 차 164 | 바뀐 것이 없다. 런타임 행이 원본 초록과 똑같다. 파랑과 바로 구별된다 |
+| C-1. color 층만 치환 + glow는 색마다 따로 구움 | `spikes/layers.mjs`로 color 층과 light 층을 따로 굽고 `palette --color … --light slime-light-<색>.png --glow <색>` | color 층 39,253 / 39,257 (99.99%). 남은 4픽셀도 결과는 같다 | 6색 모두 0 / 408,180 (0.00%), 최대 채널 차 0 | 바이트 단위로 같다 |
+| C-2. color 층만 치환 + 초록 glow의 색상(hue)만 돌림 | `palette --color … --light slime-light.png`(기준 glow) | 위와 같음 | 87.3–97.6%가 다르다. 최대 채널 차 35–51, 평균 3.8–5.1 | 파랑은 나란히 놓아도 구별하기 어렵다. 보라는 작은 빛 알갱이 몇 개가 푸르스름하게 보인다(나란히 놓을 때만) |
+
+일치가 0%인 이유(pixelfx 소스 `src/core/fx.js` `composite`, `tools/lib/fxlib.mjs` `renderFrames`·`spriteSheet`):
+
+- pixelfx는 그릴 때 버퍼 두 개를 쓴다. **color**에는 팔레트 색을 그대로 넣는다(반투명은 디더로 처리하고 몸은 알파 0.92). **light**에는 `glow()`가 빛을 RGB로 더한다(`p.glow(x, y, r, C[3|4|5], k)`).
+- `--sheet`는 둘을 합성해 한 장으로 굽는다. 불투명 픽셀에는 빛을 RGB에 더한다(`r + lr`). 투명 위에서는 빛의 가장 밝은 채널을 알파로 삼고 RGB를 그 알파로 나눈다. 슬라임은 몸 위에도 glow가 깔려 있어서, 불투명한 몸 픽셀조차 팔레트 색이 아니다.
+- `spriteSheet`는 프레임을 투명 검정 캔버스 위에 `rgb*a`로 얹는다. 그래서 **시트 PNG의 RGB는 알파가 곱해진(premultiplied) 값이다.** PNG 규약대로 straight로 읽으면 반투명 glow가 한 번 더 어두워져, 밝은 배경에서 회색 얼룩이 된다(비교 이미지 7행). premultiplied로 읽어 합성하면 그 색의 옅은 빛으로 보인다(5·6행). 스펙 6.5절 "밝은 배경 대응"에서 말한 얼룩의 큰 원인이 이것이다.
+- 보이는 픽셀의 74.6%(397,207 / 532,224)에 light 값이 있다. 몸 둘레 반지름 64px까지 번진다.
+
+비교 이미지(`spikes/out/`, 커밋하지 않음):
+- 계획 Step 2 그대로(A): `spikes/out/assets/slime-blue-compare.png`
+- C-2(색상 회전 glow): `spikes/out/assets/slime-<색>-c-compare.png` (blue, purple, orange, pink, teal, yellow)
+- 행: 1–3 원본/런타임/구운 것(어두운 배경), 4–6 같은 순서(밝은 배경, premultiplied로 합성), 7 구운 것을 straight로 읽었을 때(밝은 배경), 8 차이 지도(검정 = 같음, 노랑 = 작은 차이, 빨강 = 큰 차이). 프레임 0, 8, 16, 24, 32, 40, 48을 3배로 키웠다.
+
 ### 결정
+
+- **그리기: `surfaces` 방식으로 한다.** 펫마다 CALayer 하나를 두고, 그 펫의 현재 상태 시트를 IOSurface 하나에 담아 `contents`로 준다. 매 프레임 `frame`과 `contentsRect`만 바꾸고, 모두 한 `CATransaction`에 넣어 `setDisableActions(true)`로 암묵 애니메이션을 끈다. 확대 필터는 `kCAFilterNearest`, 위치는 물리 픽셀에 맞춘다. 펫이 하나도 없으면 프레임 타이머를 멈춘다.
+  - 띠 전체를 그리는 방식(`strip`)은 쓰지 않는다. 12fps에서도 5.4%(배율 1)·19.1%(배율 2)다.
+  - 시트 CGImage를 `contents`로 주는 방식(`layers`, `cells`)은 CPU는 되지만 CoreAnimation이 시트를 한 벌 더 가져 footprint가 50MB를 넘는다. 매 프레임 CGImage를 새로 만드는 방식(`frames`)은 CPU가 3%다.
+- **메모리 예산은 physical footprint 50MB로 본다(RSS 아님).** 앱에서는 상태가 바뀔 때 그 상태 시트만 IOSurface에 올리고 앞 시트는 놓는다(슬라임 한 상태 2.2MB × 7마리). 시트를 읽을 때 큰 임시 버퍼가 malloc 캐시로 남으므로, PNG를 IOSurface에 바로 풀거나 `MallocLargeCache=0`을 앱 환경에 준다(계획 4에서 하나를 고른다).
+- **팔레트: 색 픽셀만 치환하고 glow는 따로 굽기**
+  - 에셋은 pixelfx에서 color 층(초록 기본 팔레트) 한 장과, 에이전트 색마다 light(glow) 층을 굽는다. 앱은 시작할 때(또는 상태 시트를 올릴 때) color 층의 팔레트 색을 정확 일치로 바꾸고, 그 색의 light 층과 pixelfx `composite`와 같은 식으로 합성한다. 결과는 pixelfx가 그 색으로 구운 시트와 같다.
+  - glow를 색마다 굽지 않고 초록 glow의 색상만 돌리는 방법도 눈으로는 거의 같다(파랑은 구별하기 어렵다). 에셋 크기가 문제가 되면 이것으로 바꿀 수 있다.
+- **시트는 premultiplied로 읽는다.** pixelfx 시트 PNG의 RGB는 알파가 이미 곱해져 있다. straight로 읽어 합성하면 밝은 배경에서 glow가 회색 얼룩이 된다.
+- **클릭 판정은 몸(color 층) 알파로 한다.** glow는 프레임 사각형의 74.6%를 덮으므로 합성 시트의 알파로 판정하면 펫 둘레의 빈 곳까지 클릭을 가로챈다.
+- 스펙에 반영할 곳(계획 1 마지막 Task에서 고친다): 6.5절 "에이전트 색"과 "밝은 배경 대응", 6.6절 "클릭 통과"(불투명 픽셀 → 몸 알파)와 "렌더링", 8-3(메모리는 physical footprint).
 
 ## 질문 8
 
