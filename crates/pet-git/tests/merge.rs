@@ -1,0 +1,201 @@
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+use pet_git::merge_conflict_files;
+use tempfile::TempDir;
+
+/// 테스트 저장소용 git. 사용자 전역 설정을 읽지 않는다.
+fn git(dir: &Path, args: &[&str]) -> String {
+    let out = Command::new("git")
+        .arg("-C")
+        .arg(dir)
+        .args([
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@t",
+            "-c",
+            "commit.gpgsign=false",
+        ])
+        .args(args)
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env_remove("GIT_DIR")
+        .env_remove("GIT_WORK_TREE")
+        .env_remove("GIT_INDEX_FILE")
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "git {args:?} failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    String::from_utf8(out.stdout).unwrap()
+}
+
+fn tempdir() -> (TempDir, PathBuf) {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().canonicalize().unwrap();
+    (tmp, root)
+}
+
+fn numbered(n: usize) -> String {
+    (1..=n).map(|i| format!("line {i}\n")).collect()
+}
+
+/// `repo`(main)와 worktree `a`(feat-a), `b`(feat-b). `src/lib.rs`는 30줄.
+fn setup() -> (TempDir, PathBuf, PathBuf) {
+    let (tmp, root) = tempdir();
+    let repo = root.join("repo");
+    std::fs::create_dir_all(repo.join("src")).unwrap();
+    git(&repo, &["init", "-q", "-b", "main"]);
+    std::fs::write(repo.join("src/lib.rs"), numbered(30)).unwrap();
+    std::fs::write(repo.join("other.txt"), "other\n").unwrap();
+    git(&repo, &["add", "-A"]);
+    git(&repo, &["commit", "-q", "-m", "init"]);
+    let (a, b) = (root.join("a"), root.join("b"));
+    git(
+        &repo,
+        &["worktree", "add", "-q", "-b", "feat-a", a.to_str().unwrap()],
+    );
+    git(
+        &repo,
+        &["worktree", "add", "-q", "-b", "feat-b", b.to_str().unwrap()],
+    );
+    (tmp, a, b)
+}
+
+fn edit_line(wt: &Path, line: usize, text: &str) {
+    let path = wt.join("src/lib.rs");
+    let src = std::fs::read_to_string(&path).unwrap();
+    let out: String = src
+        .lines()
+        .enumerate()
+        .map(|(i, l)| {
+            if i + 1 == line {
+                format!("{text}\n")
+            } else {
+                format!("{l}\n")
+            }
+        })
+        .collect();
+    std::fs::write(path, out).unwrap();
+}
+
+fn index_path(wt: &Path) -> PathBuf {
+    let p = git(
+        wt,
+        &["rev-parse", "--path-format=absolute", "--git-path", "index"],
+    );
+    PathBuf::from(p.trim())
+}
+
+/// worktree의 실제 index 내용과 `git status --porcelain` 출력.
+fn state(wt: &Path) -> (Vec<u8>, String) {
+    (
+        std::fs::read(index_path(wt)).unwrap(),
+        git(wt, &["--no-optional-locks", "status", "--porcelain"]),
+    )
+}
+
+/// 임시 index가 생길 수 있는 곳(각 worktree의 index 폴더)에 남은 `busypets-index-*` 파일.
+fn leftover_temp_indexes(wts: &[&Path]) -> Vec<PathBuf> {
+    let mut left = Vec::new();
+    for wt in wts {
+        let dir = index_path(wt).parent().unwrap().to_path_buf();
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let entry = entry.unwrap();
+            if entry
+                .file_name()
+                .to_string_lossy()
+                .starts_with("busypets-index-")
+            {
+                left.push(entry.path());
+            }
+        }
+    }
+    left
+}
+
+#[test]
+fn uncommitted_conflict_found() {
+    let (_tmp, a, b) = setup();
+    edit_line(&a, 10, "line 10 from a");
+    edit_line(&b, 10, "line 10 from b");
+    std::fs::write(a.join("new_in_a.txt"), "new\n").unwrap();
+    let before = (state(&a), state(&b));
+
+    let files = merge_conflict_files(&a, &b).unwrap();
+    assert_eq!(files, vec!["src/lib.rs".to_string()]);
+
+    assert_eq!((state(&a), state(&b)), before);
+    // 새 파일은 여전히 추적되지 않은 채다
+    assert!(before.0.1.contains("?? new_in_a.txt"));
+    assert!(leftover_temp_indexes(&[&a, &b]).is_empty());
+}
+
+#[test]
+fn no_conflict_when_different_lines() {
+    let (_tmp, a, b) = setup();
+    edit_line(&a, 3, "line 3 from a");
+    edit_line(&b, 27, "line 27 from b");
+    std::fs::write(a.join("new_in_a.txt"), "a\n").unwrap();
+    std::fs::write(b.join("new_in_b.txt"), "b\n").unwrap();
+    let before = (state(&a), state(&b));
+
+    assert_eq!(merge_conflict_files(&a, &b).unwrap(), Vec::<String>::new());
+
+    assert_eq!((state(&a), state(&b)), before);
+    assert!(leftover_temp_indexes(&[&a, &b]).is_empty());
+}
+
+#[test]
+fn merge_error_is_not_conflict() {
+    let (_tmp, a, b) = setup();
+    edit_line(&a, 10, "line 10 from a");
+    edit_line(&b, 10, "line 10 from b");
+
+    // git 저장소가 아닌 경로
+    let (_plain_tmp, plain) = tempdir();
+    assert!(merge_conflict_files(&a, &plain).is_err());
+    assert!(merge_conflict_files(&plain, &b).is_err());
+
+    // HEAD가 없는 저장소
+    let (_empty_tmp, empty) = tempdir();
+    git(&empty, &["init", "-q", "-b", "main"]);
+    std::fs::write(empty.join("x.txt"), "x\n").unwrap();
+    assert!(merge_conflict_files(&a, &empty).is_err());
+    assert!(merge_conflict_files(&empty, &b).is_err());
+
+    // 객체를 공유하지 않는 다른 저장소(merge-base 실패)
+    let (_other_tmp, other) = tempdir();
+    git(&other, &["init", "-q", "-b", "main"]);
+    std::fs::write(other.join("y.txt"), "y\n").unwrap();
+    git(&other, &["add", "-A"]);
+    git(&other, &["commit", "-q", "-m", "other"]);
+    assert!(merge_conflict_files(&a, &other).is_err());
+
+    assert!(leftover_temp_indexes(&[&a, &b, &empty, &other]).is_empty());
+}
+
+#[test]
+fn concurrent_checks_use_distinct_index_files() {
+    let (_tmp, a, b) = setup();
+    edit_line(&a, 10, "line 10 from a");
+    edit_line(&b, 10, "line 10 from b");
+    std::fs::write(a.join("new_in_a.txt"), "new\n").unwrap();
+    let before = (state(&a), state(&b));
+
+    let results: Vec<_> = std::thread::scope(|s| {
+        let handles: Vec<_> = (0..4)
+            .map(|_| s.spawn(|| merge_conflict_files(&a, &b)))
+            .collect();
+        handles.into_iter().map(|h| h.join().unwrap()).collect()
+    });
+    for r in results {
+        assert_eq!(r.unwrap(), vec!["src/lib.rs".to_string()]);
+    }
+
+    assert_eq!((state(&a), state(&b)), before);
+    assert!(leftover_temp_indexes(&[&a, &b]).is_empty());
+}

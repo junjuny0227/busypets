@@ -5,9 +5,13 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 pub mod edit;
+pub mod enclosing;
+pub mod merge;
 pub mod repo;
 
 pub use edit::locate_lines;
+pub use enclosing::{Enclosing, enclosing_function};
+pub use merge::merge_conflict_files;
 pub use repo::{RepoCache, RepoInfo, is_ignored, relative_path, repo_info};
 
 /// git 호출 오류. 충돌과 구별되는 "판단 못 함"이다.
