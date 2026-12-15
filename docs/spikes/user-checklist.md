@@ -21,7 +21,7 @@
 - 결과는 절마다 따로 돌려줘도 되고, 한꺼번에 줘도 된다. `spikes/out` 아래 로그는 실행자가 직접 읽는다.
 - 대화형 세션은 사용자의 전역 hook이 켜진 채로 돈다. 전역 hook이 어떤 동작을 막을 수 있다. 그러면 에이전트가 다시 시도하게 한다.
 
-## Task 2 — Claude Code 대화형 시나리오
+## Task 2 — Claude Code 대화형 시나리오 — 완료 (실행자가 대신 수행, 2026-12-15)
 
 목적: 헤드리스 실행(`claude -p`)으로는 볼 수 없는 이벤트를 대화형 세션에서 기록한다. Esc 뒤의 이벤트 순서, 승인 창의 PermissionRequest와 Notification, `/compact`, `/clear`, `claude --resume`을 본다. hook은 `spikes/out/hook-lab/.claude/settings.local.json`(프로젝트 범위)에만 등록되어 있고, 사용자 전역 설정은 바꾸지 않았다.
 
