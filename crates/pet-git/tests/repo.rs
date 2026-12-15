@@ -1,7 +1,7 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use pet_git::{RepoCache, is_ignored, locate_lines, relative_path, repo_info};
+use pet_git::{RepoCache, file_matches_head, is_ignored, locate_lines, relative_path, repo_info};
 
 // 테스트용 git. 사용자 전역 설정과 서명 설정을 쓰지 않고 로컬 identity를 준다.
 fn git(dir: &Path, args: &[&str]) {
@@ -131,4 +131,49 @@ fn locate_lines_multiline() {
     assert_eq!(locate_lines(content, "four"), Some((4, 4)));
     assert_eq!(locate_lines(content, "six"), None);
     assert_eq!(locate_lines(content, ""), None);
+}
+
+#[test]
+fn file_matches_head_after_revert() {
+    let (_tmp, root) = temp_repo("repo");
+    let a = root.join("src/a.rs");
+    assert!(file_matches_head(&root, "src/a.rs").unwrap(), "clean file");
+
+    // 고친 파일은 HEAD와 다르고, 작업 파일을 되돌리면 다시 같다
+    std::fs::write(&a, "fn a() { 1 }\n").unwrap();
+    assert!(!file_matches_head(&root, "src/a.rs").unwrap(), "modified");
+    git(&root, &["checkout", "--", "src/a.rs"]);
+    assert!(file_matches_head(&root, "src/a.rs").unwrap(), "reverted");
+
+    // stage만 한 변경도 HEAD와 다르다
+    std::fs::write(&a, "fn a() { 2 }\n").unwrap();
+    git(&root, &["add", "src/a.rs"]);
+    assert!(!file_matches_head(&root, "src/a.rs").unwrap(), "staged");
+    git(&root, &["checkout", "HEAD", "--", "src/a.rs"]);
+    assert!(file_matches_head(&root, "src/a.rs").unwrap());
+
+    // 추적하는 파일을 지우면 HEAD와 다르다(수정·삭제 충돌이 될 수 있다)
+    std::fs::remove_file(&a).unwrap();
+    assert!(
+        !file_matches_head(&root, "src/a.rs").unwrap(),
+        "deleted tracked"
+    );
+    git(&root, &["checkout", "--", "src/a.rs"]);
+
+    // 새 파일(추적 안 함)은 HEAD와 다르고, 지우면 HEAD와 같은 상태다
+    std::fs::write(root.join("src/new.rs"), "fn n() {}\n").unwrap();
+    assert!(!file_matches_head(&root, "src/new.rs").unwrap(), "new file");
+    std::fs::remove_file(root.join("src/new.rs")).unwrap();
+    assert!(
+        file_matches_head(&root, "src/new.rs").unwrap(),
+        "new file removed"
+    );
+
+    // 판단할 수 없으면 Err(호출한 쪽은 되돌렸다고 보지 않는다)
+    let tmp = tempfile::tempdir().unwrap();
+    assert!(
+        file_matches_head(tmp.path(), "src/a.rs").is_err(),
+        "not a repo"
+    );
+    assert!(file_matches_head(&root.join("missing"), "src/a.rs").is_err());
 }

@@ -4,7 +4,7 @@ use std::collections::HashMap;
 use std::path::{Component, Path, PathBuf};
 use std::process::Stdio;
 
-use crate::git_command;
+use crate::{GitError, git_command};
 
 /// 레포 정보 캐시 유지 시간. 브랜치가 바뀔 수 있어 짧게 둔다.
 const CACHE_MS: u64 = 5_000;
@@ -133,6 +133,81 @@ pub fn is_ignored(root: &Path, rel: &str) -> bool {
         .stderr(Stdio::null())
         .status()
         .is_ok_and(|s| s.success())
+}
+
+/// worktree의 `rel`(레포 루트 기준) 파일이 HEAD와 같은 상태인가(되돌린 수정 찾기).
+/// - HEAD에 있는 파일: 작업 파일 내용(clean 필터를 거친 blob 해시)이 HEAD의 blob과 같으면 true.
+///   stage만 한 변경도 다르다고 본다. 지운 추적 파일은 HEAD와 다르다(false).
+/// - HEAD에 없는 파일(새 파일): 작업 폴더에도 없으면 true, 있으면 false.
+///
+/// 읽기만 한다(`ls-tree`, `-w` 없는 `hash-object`, `--no-optional-locks`): 사용자 index와 objects를 바꾸지 않는다.
+/// 저장소가 아니거나 HEAD가 없거나 git이 실패하면 `Err`(판단 못 함, 되돌렸다고 보지 않는다).
+pub fn file_matches_head(worktree: &Path, rel: &str) -> Result<bool, GitError> {
+    // HEAD의 blob 해시(없으면 None). `--full-tree`로 경로를 루트 기준으로 본다.
+    let out = git_command(worktree)
+        .args([
+            "--no-optional-locks",
+            "--literal-pathspecs",
+            "ls-tree",
+            "-z",
+            "--full-tree",
+            "HEAD",
+            "--",
+            rel,
+        ])
+        .stdin(Stdio::null())
+        .output()?;
+    if !out.status.success() {
+        return Err(exit_error(&out));
+    }
+    let listing = String::from_utf8_lossy(&out.stdout);
+    let mut in_head = false;
+    let mut head_blob = None;
+    for entry in listing.split('\0') {
+        // `<mode> <type> <oid>\t<path>`
+        let Some((meta, path)) = entry.split_once('\t') else {
+            continue;
+        };
+        if path != rel {
+            continue;
+        }
+        in_head = true;
+        let mut parts = meta.split(' ');
+        if let (Some(_mode), Some("blob"), Some(oid)) = (parts.next(), parts.next(), parts.next()) {
+            head_blob = Some(oid.to_string());
+        }
+    }
+
+    let path = worktree.join(rel);
+    match std::fs::symlink_metadata(&path) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(!in_head),
+        Err(e) => return Err(GitError::Io(e)),
+        Ok(meta) if !meta.is_file() => return Ok(false),
+        Ok(_) => {}
+    }
+    let Some(head_blob) = head_blob else {
+        // 새 파일이 아직 있거나, HEAD에서는 파일이 아니었다(폴더, 서브모듈).
+        return Ok(false);
+    };
+    let out = git_command(worktree)
+        .arg("--no-optional-locks")
+        .arg("hash-object")
+        .arg(format!("--path={rel}"))
+        .arg("--")
+        .arg(&path)
+        .stdin(Stdio::null())
+        .output()?;
+    if !out.status.success() {
+        return Err(exit_error(&out));
+    }
+    Ok(String::from_utf8_lossy(&out.stdout).trim() == head_blob)
+}
+
+fn exit_error(out: &std::process::Output) -> GitError {
+    GitError::Exit {
+        code: out.status.code(),
+        stderr: String::from_utf8_lossy(&out.stderr).into_owned(),
+    }
 }
 
 /// cwd별 레포 정보 캐시. 레포가 아니라는 결과(None)도 같은 시간 동안 기억한다.

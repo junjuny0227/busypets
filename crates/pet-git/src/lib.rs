@@ -14,7 +14,7 @@ pub use enclosing::{
     Enclosing, FunctionSpan, enclosing_function, function_spans, innermost_function,
 };
 pub use merge::{merge_conflict_files, merge_supported};
-pub use repo::{RepoCache, RepoInfo, is_ignored, relative_path, repo_info};
+pub use repo::{RepoCache, RepoInfo, file_matches_head, is_ignored, relative_path, repo_info};
 
 /// git 호출 오류. 충돌과 구별되는 "판단 못 함"이다.
 #[derive(Debug)]

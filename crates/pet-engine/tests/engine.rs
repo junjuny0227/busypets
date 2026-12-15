@@ -1016,6 +1016,86 @@ fn detached_heads_compare_commits() {
     assert_eq!(run(true), 1, "different HEAD commits: merge check");
 }
 
+/// 머지 확인이 늘 `src/lib.rs` 충돌을 내는 엔진에서 A와 B가 같은 함수 `add`를 고친 상태(3단계).
+fn both_edited_add_level_3(lab: &Lab) -> Engine {
+    let e = Engine::new(
+        EngineConfig::new(
+            PathBuf::from("/nonexistent-data"),
+            "busypets".into(),
+            AppConfig::default(),
+        ),
+        all_connectors(),
+    )
+    .with_proc_info(|_| None)
+    .with_merge_check(|_, _| Ok(vec!["src/lib.rs".to_string()]));
+    a_edited_add_b_prompted(&e, lab);
+    codex_pre(&e, lab, &lab.b, CODEX_B, ADD_BODY, ADD_B, T0 + 30);
+    codex_post(&e, lab, &lab.b, CODEX_B, ADD_BODY, ADD_B, T0 + 40);
+    assert_eq!(levels(&e.snapshot()), vec![2]);
+    e.recompute(T0 + 50);
+    assert_eq!(levels(&e.snapshot()), vec![3]);
+    e
+}
+
+#[test]
+fn reverted_edit_clears_conflict() {
+    let _g = serial();
+    let lab = lab();
+    let e = both_edited_add_level_3(&lab);
+
+    // 에이전트 밖에서 B의 수정을 되돌린다. 재계산 전에는 그대로다(수정 직전 경로는 git을 부르지 않는다).
+    git(&lab.b, &["checkout", "--", "src/lib.rs"]);
+    e.tick(T0 + 60);
+    assert_eq!(levels(&e.snapshot()), vec![3]);
+
+    // 파일을 읽지 못하면(판단 못 함) 되돌렸다고 보지 않는다.
+    let file = lab.b.join("src/lib.rs");
+    let mode = |m: u32| {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(m)).unwrap();
+    };
+    mode(0o000);
+    e.recompute(T0 + 5_050);
+    mode(0o644);
+    assert_eq!(levels(&e.snapshot()), vec![3], "unknown is not reverted");
+
+    e.recompute(T0 + 10_050);
+    let snap = e.snapshot();
+    assert!(snap.conflicts.is_empty(), "{:?}", snap.conflicts);
+    assert_eq!(snap.sessions.len(), 2);
+    for s in &snap.sessions {
+        assert!(
+            !matches!(s.info.state, PetState::Conflict { .. }),
+            "{:?}",
+            s.info.state
+        );
+    }
+
+    // A의 Touch는 남았다. B가 다시 고치면 2단계로 돌아오고, 확정됐던 3단계는 남지 않았다.
+    codex_pre(&e, &lab, &lab.b, CODEX_B, ADD_BODY, ADD_B, T0 + 10_060);
+    codex_post(&e, &lab, &lab.b, CODEX_B, ADD_BODY, ADD_B, T0 + 10_070);
+    assert_eq!(levels(&e.snapshot()), vec![2]);
+}
+
+#[test]
+fn modified_file_keeps_touch() {
+    let _g = serial();
+    let lab = lab();
+    let e = both_edited_add_level_3(&lab);
+
+    // B가 `mul`도 고친 뒤 `mul`만 손으로 되돌린다. 파일은 아직 HEAD와 다르다.
+    codex_pre(&e, &lab, &lab.b, CODEX_B, MUL_BODY, MUL_B, T0 + 60);
+    codex_post(&e, &lab, &lab.b, CODEX_B, MUL_BODY, MUL_B, T0 + 70);
+    replace_in_file(&lab.b.join("src/lib.rs"), MUL_B, MUL_BODY);
+    e.recompute(T0 + 10_070);
+    assert_eq!(levels(&e.snapshot()), vec![3]);
+
+    // B가 수정을 커밋하면 파일은 HEAD와 같지만 HEAD가 바뀌었으므로 되돌린 것이 아니다.
+    git(&lab.b, &["commit", "-q", "-am", "b"]);
+    e.recompute(T0 + 20_070);
+    assert_eq!(levels(&e.snapshot()), vec![3]);
+}
+
 #[test]
 fn merge_available_reflects_git() {
     let _g = serial();

@@ -40,6 +40,11 @@ impl TouchStore {
         before != self.touches.len()
     }
 
+    /// `keep`이 false인 Touch를 지운다.
+    pub fn retain(&mut self, keep: impl Fn(&Touch) -> bool) {
+        self.touches.retain(|t| keep(t));
+    }
+
     /// 이 레포에서 수정된 파일(레포 루트 기준 상대 경로).
     pub fn files_in_repo(&self, repo_id: &str) -> BTreeSet<String> {
         self.touches

@@ -31,8 +31,8 @@ use pet_core::session::{SessionInfo, Tracker, TrackerConfig};
 use pet_core::view::{RepoLabel, SessionView, Snapshot, name_tags};
 use pet_core::warning::{ConflictView, WarnPolicy, warning_text};
 use pet_git::{
-    GitError, RepoInfo, function_spans, innermost_function, locate_lines, merge_conflict_files,
-    merge_supported, relative_path, repo_info,
+    GitError, RepoInfo, file_matches_head, function_spans, innermost_function, locate_lines,
+    merge_conflict_files, merge_supported, relative_path, repo_info,
 };
 use pet_ipc::{HookReply, HookRequest};
 
@@ -77,6 +77,17 @@ type RepoFn = Box<dyn Fn(&Path) -> Option<RepoInfo> + Send + Sync>;
 type PairFile = (SessionKey, SessionKey, String);
 /// (a, b, a의 worktree, b의 worktree)
 type PairWorktrees = (SessionKey, SessionKey, PathBuf, PathBuf);
+/// Touch 하나의 자리: (세션, worktree, 파일, 함수). `TouchStore`가 이 자리마다 하나만 둔다.
+type TouchId = (SessionKey, PathBuf, String, Option<String>);
+
+fn touch_id(t: &Touch) -> TouchId {
+    (
+        t.key.clone(),
+        t.worktree.clone(),
+        t.file.clone(),
+        t.function.clone(),
+    )
+}
 
 /// hook 명령을 띄우는 셸. hook의 부모가 이것이면 한 단계 위가 에이전트다.
 const SHELLS: [&str; 5] = ["sh", "bash", "zsh", "dash", "fish"];
@@ -184,6 +195,9 @@ struct State {
     slow_repos: HashSet<String>,
     /// 마지막 재계산 뒤 수정이 끝난 레포.
     edited_repos: HashSet<String>,
+    /// Touch 자리 → 그 수정을 기록했을 때 worktree의 HEAD 커밋.
+    /// 파일이 HEAD와 같아졌을 때 HEAD가 그대로면 되돌린 것이고, 바뀌었으면 커밋한 것이다.
+    edit_heads: HashMap<TouchId, Option<String>>,
 }
 
 impl State {
@@ -247,6 +261,13 @@ impl State {
         self.pending_edit.retain(|k, _| live.contains(k));
         let pids: HashSet<u32> = self.agent_pid.values().copied().collect();
         self.procs.retain(|p, _| pids.contains(p));
+        self.prune_edit_heads();
+    }
+
+    /// Touch가 없는 자리의 HEAD 기록을 지운다.
+    fn prune_edit_heads(&mut self) {
+        let alive: HashSet<TouchId> = self.touches.all().iter().map(touch_id).collect();
+        self.edit_heads.retain(|k, _| alive.contains(k));
     }
 
     /// 지금 Touch로 충돌을 다시 계산한다(git 없음). 확인된 3단계는 아직 겹친 파일만 남긴다.
@@ -421,6 +442,7 @@ impl Engine {
                 pending_edit: HashMap::new(),
                 slow_repos: HashSet::new(),
                 edited_repos: HashSet::new(),
+                edit_heads: HashMap::new(),
             }),
             repos: Mutex::new(HashMap::new()),
             functions: Mutex::new(FunctionCache::default()),
@@ -668,12 +690,13 @@ impl Engine {
             .filter(|s| !s.is_empty())
     }
 
-    /// 충돌을 다시 계산한다. 서로 다른 브랜치(detached HEAD면 서로 다른 HEAD 커밋)의 겹친 쌍만
+    /// 충돌을 다시 계산한다. 먼저 에이전트 밖에서 되돌린 수정(파일이 다시 HEAD와 같고 HEAD는 그대로)의
+    /// Touch를 지운다. 서로 다른 브랜치(detached HEAD면 서로 다른 HEAD 커밋)의 겹친 쌍만
     /// 머지 확인으로 3단계를 확인한다. git이 머지 확인을 지원하지 않으면 2단계까지만 낸다.
     pub fn recompute(&self, now_ms: u64) {
         let _gate = lock(&self.recompute_gate);
         let _ = now_ms;
-        let (touches, ignore, slow, edited) = {
+        let (mut touches, ignore, slow, edited, edit_heads) = {
             let mut st = lock(&self.state);
             let edited = std::mem::take(&mut st.edited_repos);
             (
@@ -681,13 +704,17 @@ impl Engine {
                 st.ignore.clone(),
                 st.slow_repos.clone(),
                 edited,
+                st.edit_heads.clone(),
             )
         };
 
+        // worktree → HEAD 커밋(이번 재계산 안에서 한 번).
+        let mut heads: HashMap<PathBuf, Option<String>> = HashMap::new();
+        let reverted = Self::reverted_touches(&touches, &edit_heads, &mut heads);
+        touches.retain(|t| !reverted.contains(t));
+
         // (a, b, a의 worktree, b의 worktree) → 레포, 겹친 파일
         let mut pairs: BTreeMap<PairWorktrees, (String, BTreeSet<String>)> = BTreeMap::new();
-        // worktree → HEAD 커밋(브랜치가 없는 쌍만 조회한다, 이번 재계산 안에서 한 번).
-        let mut heads: HashMap<PathBuf, Option<String>> = HashMap::new();
         for c in detect(&touches, &ignore, &HashSet::new()) {
             let find = |k: &SessionKey| touches.iter().find(|t| &t.key == k && t.file == c.file);
             let (Some(ta), Some(tb)) = (find(&c.a), find(&c.b)) else {
@@ -754,13 +781,55 @@ impl Engine {
 
         {
             let mut st = lock(&self.state);
+            // 되돌린 Touch를 지운다. 그 사이 다시 기록된 Touch(시각이 다르다)는 남는다.
+            st.touches.retain(|t| !reverted.contains(t));
+            st.confirmed.retain(|(a, b, f)| {
+                !reverted
+                    .iter()
+                    .any(|t| (&t.key == a || &t.key == b) && &t.file == f)
+            });
+            st.prune_edit_heads();
             st.slow_repos.extend(newly_slow);
             st.confirmed
                 .retain(|(a, b, _)| !checked.contains(&(a.clone(), b.clone())));
             st.confirmed.extend(found);
             st.refresh_conflicts();
         }
+        if !reverted.is_empty() {
+            self.prune_functions();
+        }
         self.publish();
+    }
+
+    /// 에이전트 밖에서 되돌린 수정의 Touch(잠금 없이 git을 부른다). 파일이 HEAD와 같고, 수정을 기록할 때의
+    /// HEAD가 지금과 같아야 한다(HEAD가 바뀌었으면 커밋이나 브랜치 이동이라 되돌린 것이 아니다).
+    /// 판단하지 못하면(`Err`, HEAD를 모름) 남긴다.
+    fn reverted_touches(
+        touches: &[Touch],
+        edit_heads: &HashMap<TouchId, Option<String>>,
+        heads: &mut HashMap<PathBuf, Option<String>>,
+    ) -> Vec<Touch> {
+        // (worktree, 파일) → HEAD와 같은가
+        let mut same: HashMap<(PathBuf, String), bool> = HashMap::new();
+        let mut reverted = Vec::new();
+        for t in touches {
+            let Some(Some(base)) = edit_heads.get(&touch_id(t)) else {
+                continue;
+            };
+            let head = heads
+                .entry(t.worktree.clone())
+                .or_insert_with(|| Self::head_commit(&t.worktree));
+            if head.as_ref() != Some(base) {
+                continue;
+            }
+            let matches = *same
+                .entry((t.worktree.clone(), t.file.clone()))
+                .or_insert_with(|| matches!(file_matches_head(&t.worktree, &t.file), Ok(true)));
+            if matches {
+                reverted.push(t.clone());
+            }
+        }
+        reverted
     }
 
     pub fn snapshot(&self) -> Snapshot {
@@ -996,6 +1065,13 @@ impl Engine {
         self.warm(warm);
 
         if !new_touches.is_empty() {
+            // 수정한 worktree의 HEAD(잠금 밖에서 git). 나중에 되돌림과 커밋을 가른다.
+            let mut heads: HashMap<PathBuf, Option<String>> = HashMap::new();
+            for t in &new_touches {
+                heads
+                    .entry(t.worktree.clone())
+                    .or_insert_with(|| Self::head_commit(&t.worktree));
+            }
             {
                 let mut st = lock(&self.state);
                 let live: HashSet<SessionKey> =
@@ -1003,6 +1079,8 @@ impl Engine {
                 for t in new_touches {
                     if live.contains(&t.key) {
                         st.edited_repos.insert(t.repo_id.clone());
+                        let head = heads.get(&t.worktree).cloned().flatten();
+                        st.edit_heads.insert(touch_id(&t), head);
                         st.touches.record(t);
                     }
                 }
