@@ -74,12 +74,12 @@
 
 - [x] **Step 1: 저장소를 만들고 스펙과 계획을 main에 커밋**
 
-Run: `cd /Users/junjuny/Developer/junjuny0227/agent-pet && git init -b main && git add docs/superpowers && git commit -m "docs: add agent-pet design and feasibility spike plan"`
+Run: `cd <레포> && git init -b main && git add docs/superpowers && git commit -m "docs: add agent-pet design and feasibility spike plan"`
 Expected: 커밋 1개가 생긴다.
 
 - [x] **Step 2: `AGENTS.md` 작성**
 
-Doorplate의 `AGENTS.md` 구조를 따른다: 기준 문서, 빌드와 테스트 표(처음 실행한 명령만 `verified (exit 0, <날짜>)`), 지켜야 할 경계, 함정, 규칙. 이 시점에 넣을 내용은 다음과 같다.
+`AGENTS.md`는 다음 구조로 쓴다: 기준 문서, 빌드와 테스트 표(처음 실행한 명령만 `verified (exit 0, <날짜>)`), 지켜야 할 경계, 함정, 규칙. 이 시점에 넣을 내용은 다음과 같다.
 - 기준 문서는 스펙 경로이고, 계획은 1 → 2 → (3 병행) → 4 → 5 순서다.
 - 계획 1의 결과 문서가 계획 2–5의 입력이다. 계획 2–5의 `[실험 N]` 표시는 실행 전에 결과대로 고친다.
 - 계획 실행 규칙: 계획 안의 Task와 Step을 순서대로 하고, 체크박스를 채운다. "(사용자)"로 표시된 단계에서는 멈추고 사용자에게 할 일을 한 번에 정리해 전달한 뒤 결과를 받는다. 계획과 다르게 정한 것은 그 계획의 "변경 기록"과 스펙에 함께 적는다.
@@ -391,7 +391,7 @@ Expected: `Signature=adhoc`, `spikes/out/ProbeAgentPet.dmg`가 생긴다.
 Expected: 결과 문서 "질문 8"에 단계마다 관찰을 적는다. 결정란에는 다음을 적는다.
 - (a) 첫 실행 hook 등록 흐름이 9.2절대로 가능한지. 승인 전 hook 호출이 막히는지는 기록만 한다. 앱이 먼저 실행돼야 등록되므로 실제로는 일어나지 않는다.
 - (b) App Translocation 감지 방법
-- (c) 로그인 항목 방식 하나. Doorplate 실험(질문 9)에서는 ad-hoc 앱의 `SMAppService`가 동작했다.
+- (c) 로그인 항목 방식 하나.
 
 - [x] **Step 3: 정리**
 
@@ -437,7 +437,7 @@ Expected: 충돌 파일이 1개 출력된다. 두 worktree의 `git status`는 �
 
 - [x] **Step 3: 실제 레포에서 시간 측정**
 
-사용자의 Repot 레포를 `git clone --local /Users/junjuny/Developer/junjuny0227/Repot spikes/out/repot-clone`으로 복사한다. 원본은 건드리지 않는다. worktree 2개를 만들고 각각 파일 3개를 고친 상태에서 `conflict merge`를 10번 실행한다. 중앙값과 최대를 결과 문서 "질문 9"에 적는다. 큰 파일(1,000줄 이상) 하나로 `enclosing` 시간도 함께 잰다.
+사용자가 고른 실제 레포 하나를 `git clone --local <그 레포> spikes/out/real-clone`으로 복사한다. 원본은 건드리지 않는다. worktree 2개를 만들고 각각 파일 3개를 고친 상태에서 `conflict merge`를 10번 실행한다. 중앙값과 최대를 결과 문서 "질문 9"에 적는다. 큰 파일(1,000줄 이상) 하나로 `enclosing` 시간도 함께 잰다.
 Expected: 한 번 계산이 500ms 이하다. 넘으면 결정란에 대안(3단계는 주기적 계산에서 빼고 PostToolUse 때만 계산하기 등)을 적는다.
 
 - [x] **Step 4: Commit**
@@ -492,3 +492,4 @@ git commit -m "docs: record feasibility results and update the spec"
 - 2026-12-15: Task 5 Step 2의 항목 7(해상도·모니터 변경)은 하지 않았다. 계획 4로 넘겼다.
 - 2026-12-15: Task 7 Step 2는 사람이 Gatekeeper 승인과 Finder 드래그만 했고 나머지는 실행자가 했다. 로그아웃 뒤 로그인 자동 실행 시험은 하지 않았다(미확인, 계획 4로 넘김). Gatekeeper 창 문구는 캡처하지 못했다.
 - 2026-12-15: Task 9 Step 4에서 `spikes/`와 함께 `docs/spikes/user-checklist.md`(사람용 체크리스트, 지운 실험 코드를 부르는 명령들)도 지웠다. Global Constraints의 "`docs/spikes/01-feasibility.md`와 `docs/spikes/samples/`만 남긴다"를 따른 것이다. 원본은 `git show eff3f4f:docs/spikes/user-checklist.md`.
+- 2026-12-15: 최종 검토 반영 (2026-12-15): 커밋되는 문서에서 사용자의 홈 경로와 다른 프로젝트 이름을 일반화했다(`cd <레포>`, `AGENTS.md` 구조 설명, 로그인 항목 참고 문장 삭제, 실제 레포 복제본 `spikes/out/real-clone`). 최종 검토 C3.

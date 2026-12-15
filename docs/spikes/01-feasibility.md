@@ -72,7 +72,7 @@
 | 6. 메뉴바 아이콘과 메뉴(체크 항목, 동적 행)가 `winit` 이벤트 루프와 함께 동작하는가? | 통과(메뉴 열기·체크 토글·열린 메뉴의 `tick N` 갱신을 사용자 요청으로 실행자가 컴퓨터 사용으로 대신 확인(사용자 체크리스트 Task 5)) | `tray-icon` 0.28.0을 `StartCause::Init`에서 생성, 메뉴바 캡처에 아이콘 확인. 열린 메뉴에서 `tick 381` → `tick 390`, `menu: 이름표 표시 = false`/`true`와 다시 연 메뉴의 체크 해제. 노치 화면에서는 아이콘이 macOS 27 메뉴바 오버플로(`≪`)에 들어가 처음에 보이지 않음(질문 8에서도 같음) | 계획 4: `tray-icon` 사용(NSStatusItem 직접 구현과 `menuWillOpen` 갱신은 필요 없음). 노치 맥에서 아이콘이 숨으므로 첫 실행 때 아이콘 위치(오버플로 `≪`)를 알려 주고, 다른 진입점(예: 펫 클릭 메뉴)이 필요한지 정한다 |
 | 7. 펫 7마리를 그릴 때 CPU와 메모리가 예산 안에 드는가? | 부분(렌더 CPU 통과. footprint는 기본 malloc에서 53MB로 초과, `MallocLargeCache=0`일 때 31MB. 팔레트: 계획 방식은 실패, 대안 통과. 실제 화면 보기: 통과, 밝은 배경은 추정(사용자 체크리스트 Task 6, 사용자 요청으로 실행자가 컴퓨터 사용으로 대신 확인)) | 펫 7마리 12fps, 펫마다 CALayer + 시트 IOSurface(`surfaces`): CPU 평균 0.42%(배율 1)·0.78%(배율 2), physical footprint 31MB(`MallocLargeCache=0`, 기본이면 53MB). 띠 전체 그리기 5.4%·19.1%. 구운 시트 정확 일치 치환은 일치 0%, color 층 치환 + 색별 glow는 pixelfx 시트와 6색 모두 바이트 단위로 같음 | 그리기는 `surfaces`(펫마다 CALayer, `contentsRect`만 바꿈), 메모리는 footprint로 판정. 계획 4에서 실제 로드 경로(상태 전환 때 시트를 다시 올리는 것 포함)로 footprint를 다시 재서 기본 malloc에서 50MB 아래인지 확인한다. 먼저 큰 임시 버퍼를 없앤다(PNG를 IOSurface에 바로 풀기, 버퍼 재사용). `LSEnvironment`의 `MallocLargeCache=0`은 효과가 확인될 때만 쓴다. 팔레트: 색 픽셀만 치환하고 glow는 따로 굽기(계획 3이 color 층과 색별 glow 층을 굽고, 계획 4가 premultiplied로 읽어 합성) |
 | 8. 서명하지 않은(ad-hoc) `.app`을 `.dmg`로 받았을 때 "그래도 열기" 뒤에 hook이 앱 안의 실행 파일을 문제없이 부르는가? | 통과(세 가지 모두 동작, 방식 하나로 정함). 미확인: Gatekeeper 창 문구, 로그아웃 뒤 로그인 자동 실행 | 격리 표시를 붙인 dmg로 시험. 승인 전 hook은 Gatekeeper 창에서 멈췄다가 창을 닫자 종료 코드 137. 승인 뒤 hook은 0, 출력 없음, 대화형 Claude PreToolUse가 `/Applications/…/probe_app hook`을 불러 `event=PreToolUse bytes=744`. Translocation: dmg에서 바로 열면 됨, Finder AppleScript `duplicate` 사본(`00c3`)도 됨, 사람이 Finder로 끌어 옮긴 사본(`01c3`)은 안 됨. 경로 문자열과 `SecTranslocateIsTranslocatedURL`이 모든 경우 일치. `SMAppService` `register=ok status=Enabled`(승인 요청 없음), LaunchAgent는 `bootstrap` 즉시 두 번째 인스턴스가 뜨고 지운 뒤에도 백그라운드 항목에 `probe_app` 행이 남음 | 계획 4: 첫 실행 hook 등록은 앱을 승인해 연 뒤에만, `/AppTranslocation/` 경로면 hook을 등록하지 않고 Finder로 옮기라고 안내, 로그인 항목은 `SMAppService.mainApp`. 계획 5: README 설치 순서를 "끌어 옮기기 → 열기·승인 → 에이전트 연결"로 쓴다 |
-| 9. tree-sitter로 Rust, TS/JS, Python, Go의 "바뀐 줄을 감싸는 함수"를 찾을 수 있는가? | 통과 | 5개 fixture 32개 경우 모두 일치(`sh spikes/check-enclosing.sh`). 미커밋 변경 2개 worktree에서 `git merge-tree` 충돌 1개 검출, index·status 불변. Repot(파일 388개)에서 `conflict merge` 10회 중앙값 69.6ms, 최대 95.5ms(기준 500ms). 1,149줄 파일 `enclosing` 약 5ms | tree-sitter 0.27.3 + 임시 `GIT_INDEX_FILE` 스냅샷 + `merge-tree --write-tree`로 간다. 이름은 `Type::method`(Rust), `Class.method`(TS/JS/Python/Go). 익명 클로저는 바깥 이름 있는 함수로 보고한다. 계산이 500ms보다 훨씬 짧아 3단계를 주기 계산에서 빼지 않는다. 계획 2: merge-tree 종료 코드 1(충돌)과 2 이상(오류)을 나누고, 임시 index 이름을 겹치지 않게 만든다 |
+| 9. tree-sitter로 Rust, TS/JS, Python, Go의 "바뀐 줄을 감싸는 함수"를 찾을 수 있는가? | 통과 | 5개 fixture 32개 경우 모두 일치(`sh spikes/check-enclosing.sh`). 미커밋 변경 2개 worktree에서 `git merge-tree` 충돌 1개 검출, index·status 불변. 실제 레포(추적 파일 388개)에서 `conflict merge` 10회 중앙값 69.6ms, 최대 95.5ms(기준 500ms). 1,149줄 파일 `enclosing` 약 5ms | tree-sitter 0.27.3 + 임시 `GIT_INDEX_FILE` 스냅샷 + `merge-tree --write-tree`로 간다. 이름은 `Type::method`(Rust), `Class.method`(TS/JS/Python/Go). 익명 클로저는 바깥 이름 있는 함수로 보고한다. 계산이 500ms보다 훨씬 짧아 3단계를 주기 계산에서 빼지 않는다. 계획 2: merge-tree 종료 코드 1(충돌)과 2 이상(오류)을 나누고, 임시 index 이름을 겹치지 않게 만든다 |
 
 ## 질문 1
 
@@ -1123,7 +1123,7 @@ p3부터는 **임시 `COPILOT_HOME`**(스크래치 폴더, 내용은 `{"trustedF
 |---|---|
 | 4개 언어 함수 찾기 | fixture 5개(rs, ts, js, py, go)의 32개 경우가 모두 기대값과 같다 |
 | 미커밋 충돌 검출 | worktree 두 개에서 같은 줄을 서로 다르게 고친 채(커밋 없음, 새 파일 포함) `conflicts: 1`, `calc.rs`. 두 worktree의 index sha256과 `git status --porcelain`이 실행 전후로 같다 |
-| 시간 | Repot 복제본(추적 파일 388개)에서 파일 3개씩 고친 worktree 2개로 `conflict merge` 10회: 중앙값 69.6ms, 최대 95.5ms, 최소 67.6ms. 1,149줄 파일 `enclosing`은 프로세스 전체 약 5ms(중앙값 4.8ms, 최대 5.3ms, 20회) |
+| 시간 | 실제 레포 복제본(추적 파일 388개)에서 파일 3개씩 고친 worktree 2개로 `conflict merge` 10회: 중앙값 69.6ms, 최대 95.5ms, 최소 67.6ms. 1,149줄 파일 `enclosing`은 프로세스 전체 약 5ms(중앙값 4.8ms, 최대 5.3ms, 20회) |
 
 ### 근거
 
@@ -1135,8 +1135,8 @@ p3부터는 **임시 `COPILOT_HOME`**(스크래치 폴더, 내용은 `{"trustedF
 - TS/JS 화살표 함수 `const arrow = (n) => {..}`는 변수 이름 `arrow`(범위 17-19, 화살표 함수 노드)로 나온다. `{ key: () => {} }`는 키, 클래스 필드는 필드 이름을 쓴다. 이름 있는 화살표 함수가 다른 함수 안에 있으면 그 이름이 이긴다.
 - 지원하지 않는 확장자(`README.md`)는 `unsupported`.
 - `conflict merge` 절차: 각 worktree의 실제 index를 임시 파일로 복사 → `GIT_INDEX_FILE=<임시>`로 `git add -A`, `git write-tree`, `git commit-tree <트리> -p HEAD` → 임시 index 삭제. 두 worktree HEAD의 `git merge-base` → `git merge-tree --write-tree --name-only --merge-base <base> <A> <B>`. 충돌 시 종료 코드 1이고 첫 줄이 트리, 이어서 충돌 파일 이름이 나온다. 출력 예(merge-lab): `clean: false`, `conflicts: 1`, `calc.rs`, `ms: total=73.8 snapshot=52.9 merge-tree=20.9`, `unchanged A: index-sha256=true status=true`, `unchanged B: …=true`.
-- 시간 분해(Repot): 스냅샷(복사, add -A, write-tree, commit-tree 두 번)이 약 55–65ms, `merge-tree`가 약 11–15ms(최대 31ms). 대부분 `git add -A`가 차지한다.
-- Repot 원본은 `git clone --local` 복제본(`spikes/out/repot-clone`)에서만 건드렸다. 원본 `git status`에는 실험 전부터 있던 `.DS_Store`만 있고 원본 worktree 목록은 그대로다.
+- 시간 분해(실제 레포): 스냅샷(복사, add -A, write-tree, commit-tree 두 번)이 약 55–65ms, `merge-tree`가 약 11–15ms(최대 31ms). 대부분 `git add -A`가 차지한다.
+- 원본 레포는 `git clone --local` 복제본(`spikes/out/real-clone`)에서만 건드렸다. 원본 `git status`에는 실험 전부터 있던 `.DS_Store`만 있고 원본 worktree 목록은 그대로다.
 
 ### 결정
 
@@ -1151,7 +1151,7 @@ p3부터는 **임시 `COPILOT_HOME`**(스크래치 폴더, 내용은 `{"trustedF
 
 ## 스펙 변경
 
-스펙 `docs/superpowers/specs/2026-12-15-agent-pet-design.md`에서 계획 1 결과로 고친 곳이다(2026-12-15).
+스펙 `docs/superpowers/specs/2026-12-15-agent-pet-design.md`에서 계획 1 결과로 고친 곳이다(2026-12-15). 근거가 "계획 2–4 정리"인 행은 계획 2–5를 결과에 맞춘 뒤 최종 검토(2026-12-15)에서 고친 곳이고, 괄호는 검토 항목 번호다.
 
 | 절 | 전 | 후 | 근거 질문 번호 |
 |---|---|---|---|
@@ -1181,5 +1181,22 @@ p3부터는 **임시 `COPILOT_HOME`**(스크래치 폴더, 내용은 `{"trustedF
 | 9.2 `/Applications` 밖 실행 | 위치만 검사 | translocation 검사 추가(`/AppTranslocation/` 문자열), `/Applications` 안이어도 스크립트 복사는 translocation, Finder 드래그만 안내 | 8 |
 | 9.2 로그인 시 자동 실행 | LaunchAgent | `SMAppService.mainApp`. 상태값 해석, 로그인 때 실제 실행은 계획 4에서 확인 | 8 |
 | 9.2 "hook 제거" | hook과 LaunchAgent를 지움 | hook을 지우고 로그인 항목을 `unregister` | 8 |
+| 5.5 메뉴바 진입점 | 아이콘 말고 다른 진입점이 필요한지는 계획 4에서 정함 | v1은 다른 진입점을 만들지 않고, 첫 실행 알림과 "이미 실행 중" 알림에 `≪` 위치를 적음 | 계획 2–4 정리(S1) |
+| 6.1 구성 | `agent-pet`, `hook`, `status` | `agent-pet serve`(UI 없이 엔진만, 개발·확인용) 추가 | 계획 2–4 정리(S11) |
+| 6.2 hook 처리 시간 제한 | 연결과 응답 타임아웃 약 100ms | 합친 마감, 계획 2 내부 마감 90ms(100ms 마감의 최악 110.5ms) | 계획 2–4 정리(S2) |
+| 6.3 `/clear`와 에이전트 pid | `CLAUDE_PID`가 같으면 새 id로 옮김 | hook 명령이 셸을 거치므로 hook 부모는 셸. 앱이 세션마다 에이전트 pid를 정해 `/clear`, 헤드리스 판별의 부모 argv, 끝난 세션 정리에 씀 | 계획 2–4 정리(S3, C1) |
+| 6.3 첫 프롬프트 때 시작 | Codex·Copilot은 첫 프롬프트 때 시작 | Copilot은 처음 보는 `sessionId`로 펫을 만들지 않으므로 세션 도중에 켜진 앱은 다음 프롬프트 때 펫을 만듦 | 계획 2–4 정리(S3) |
+| 6.3 턴 끝·시간 기반 복귀 | 시간 값은 계획 2에서 정함 | Stop은 완료(약 3초), `Interrupt`는 바로 Idle. 시간 값 Claude Code·Codex 120초/30분/30분, Copilot·Gemini 60초/10분/10분 | 계획 2–4 정리(S3) |
+| 6.5 펫 폴더 | `idle.png/.json`, 파일 이름은 계획 3에서 정함 | `pet.toml` 키, `<상태>.png`(color 층), `<상태>.glow.p0–p7.png`, `<상태>.json`, 공용 이펙트는 합성 시트 한 장 | 계획 2–4 정리(S4) |
+| 6.6 클릭 통과 | `set_cursor_hittest` 토글 | 창이 클릭을 받을지 토글(winit 창은 `set_cursor_hittest`, NSPanel은 `setIgnoresMouseEvents`). 포커스 항목의 해결 문구는 계획 4 Task 6 통과 뒤 붙임 | 계획 2–4 정리(S5) |
+| 6.7 구조 | `src/core` 등 한 crate 구조, `interprocess` 같은 IPC 크레이트 | crate 7개(`pet-core`, `pet-git`, `pet-ipc`, `pet-agents`, `pet-engine`, `pet-render`, `app`), IPC는 std Unix 소켓 | 계획 2–4 정리(S6) |
+| 6.8 설치 시점(Codex) | `Source`가 agent-pet인 hook만 신뢰 | 앱을 옮겨 명령이 바뀌면 다시 신뢰해야 하고, 다시 설치하면 안내를 알림창으로 다시 보여 줌 | 계획 2–4 정리(S7) |
+| 6.9 설정과 데이터 | 설정 항목 5개, 네트워크 통신 없음 | 무시 목록·새 버전 확인·첫 실행 완료 여부 추가, 모르는 키 보존. 네트워크는 새 버전 확인만 | 계획 2–4 정리(S8) |
+| 8-5 별도 클론 | 특정 도구 이름을 들어 worktree를 쓰는 이유를 설명 | "병렬 에이전트 도구들이 대개 worktree를 쓰기 때문" | 계획 2–4 정리(S12, M12) |
+| 9.2 배포 방식·서명 안내 | 사용자의 다른 프로젝트와 같은 방식, 그 README 문구 참고 | 다른 프로젝트 언급 삭제 | 계획 2–4 정리(S9, C3) |
+| 9.2 `/Applications` 밖 실행 | hook을 등록하지 않음 | 로그인 항목도 켜지 않음(임시 경로가 로그인 항목에 등록되지 않게) | 계획 2–4 정리(S9) |
+| 9.2 메뉴 항목 이름 | "hook 제거" | "모든 연결 해제" | 계획 2–4 정리(S9) |
+| 9.2 릴리스 파이프라인 | 사용자의 다른 프로젝트 `release.yml` 흐름을 따름 | 흐름만 적음(draft 릴리스, 이름 끝 `(beta)`, 다운로드 표) | 계획 2–4 정리(S9, C3) |
+| 10 저장소 라이선스 | 사용자의 다른 프로젝트 라이선스를 예로 듦 | "후보: Apache-2.0" | 계획 2–4 정리(S10, C3) |
 
 바꾸지 않은 곳: §8의 7–10항 중 8–10항(방해 금지, 같은 브랜치 이름표, 앱 문구·README 언어)은 실험과 관계없어 그대로다. 7항은 Copilot 인자만 더했다.

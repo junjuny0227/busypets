@@ -5,13 +5,13 @@
 
 - 제품 결정의 기준은 `docs/superpowers/specs/2026-12-15-agent-pet-design.md`이다. 구현 순서와 인터페이스는 `docs/superpowers/plans/2026-12-15-0[1-5]-*.md`를 따른다. 각 계획 첫머리의 Global Constraints와 Review Focus를 먼저 읽는다.
 - 계획은 1(실현 가능성 실험) → 2(Core) → (3 아트, 2와 병행 가능) → 4(App, macOS) → 5(배포) 순서다.
-- 계획 1의 결과 문서 `docs/spikes/01-feasibility.md`가 계획 2–5의 입력이다. 계획 2–5의 `[실험 N]` 표시는 실행 전에 결과 문서대로 고치고, 그 계획 끝 "변경 기록"에 적는다.
+- 계획 1의 결과 문서 `docs/spikes/01-feasibility.md`가 계획 2–5의 입력이다. 계획 2–5의 `[실험 N]` 표시는 2026-12-15에 모두 고쳤다. 실행 중 결과 문서와 다른 점을 찾으면 그 계획 끝 "변경 기록"에 적는다.
 - 계획 실행 규칙: 계획 안의 Task와 Step을 순서대로 하고 체크박스를 채운다. "(사용자)"로 표시된 단계에서는 멈추고 사용자에게 할 일을 한 번에 정리해 전달한 뒤 결과를 받는다. 계획과 다르게 정한 것은 그 계획의 "변경 기록"과 스펙에 함께 적는다.
 
 ## 현재 상태와 다음 할 일
 
-- 계획 1(실현 가능성 실험)은 끝났다. 결과는 `docs/spikes/01-feasibility.md`, 스펙은 그 결과로 고쳤다. 계획 2–5의 `[실험 N]` 표시는 2026-12-15에 결과대로 모두 고쳤다.
-- 다음은 계획 2(Core)다. 브랜치 `feat/core`를 `main`에서 만든다. 지금 `main`에는 계획 1 결과가 없으므로, 먼저 `spike/feasibility`를 `main`에 합친다(사용자 확인 뒤).
+- 계획 1(실현 가능성 실험)은 끝났다. 결과는 `docs/spikes/01-feasibility.md`, 스펙은 그 결과로 고쳤다.
+- 다음은 계획 2(Core)다. 브랜치 `feat/core`를 `main`에서 만든다. 지금 `main`에는 계획 1 결과가 없으므로, 먼저 `spike/feasibility`를 `main`에 합친다(사용자 확인 뒤). 합친 뒤 이 줄과 위 줄을 고친다.
 - 계획 3(아트, `feat/art`)은 계획 2와 병행할 수 있다. 계획 4는 2와 3이 합쳐진 뒤, 계획 5는 4 뒤다.
 - 계획 4는 펫 클릭이 포커스를 뺏는 문제를 푸는 Task 6(차단)을 통과해야 이어 갈 수 있다.
 - 사용자가 아직 정하지 않은 것: 정식 이름(앱 이름, 번들 ID, 저장소)과 저장소 라이선스. 계획 5를 시작하기 전에 묻는다.
@@ -39,7 +39,8 @@
 
 ## 지켜야 할 경계
 
-- 에이전트의 사용자 전역 설정(`~/.claude/`, `~/.codex/`, `~/.gemini/`, `~/.copilot/`)을 수정하지 않는다. hook 실험은 실험 폴더의 프로젝트 범위 설정에만 등록한다(계획 1은 `spikes/out/hook-lab/`).
+- 에이전트의 사용자 전역 설정(`~/.claude/`, `~/.codex/`, `~/.gemini/`, `~/.copilot/`)을 수정하지 않는다. 테스트는 임시 home(`tempfile`)에만 설치한다. hook 실험은 실험 폴더의 프로젝트 범위 설정에만 등록한다(계획 1은 `spikes/out/hook-lab/`, 계획 2는 `target/e2e/hook-lab/`).
+- 예외는 계획에 "(사용자)"로 표시하고 이 예외를 적어 둔 단계뿐이다: 계획 2 Task 10·12 Step 0, Task 11 Step 5, Task 14 Step 5의 신뢰 기록 정리, 계획 4에서 `/Applications`의 앱으로 에이전트를 연결하는 확인 단계(Task 10 Step 5, Task 12 Step 2). 이때는 ① 바꿀 파일, 바꿀 내용, 되돌리는 방법을 사용자에게 보여 주고 ② 사용자가 그 단계에 명시적으로 동의한 뒤에만 ③ 원본을 `<파일>.agent-pet-probe.bak`으로 백업하고(파일이 없었으면 없었다고 적는다) ④ 끝나면 되돌리고 `cmp`로 원본과 같은지 확인하고(원래 없던 파일은 지운다) ⑤ 결과를 그 계획의 "변경 기록"에 적는다. 동의하지 않으면 그 단계를 건너뛰고 계획에 적힌 대안을 쓴다.
 - 관리자 권한(`sudo`)을 쓰지 않는다.
 - 측정 출력(`spikes/out/` 등)은 커밋하지 않는다. 커밋하는 샘플(`docs/spikes/samples/`)은 홈 경로를 `/Users/dev`로 바꾼다.
 - `.superpowers/`는 git이 무시하는 작업 폴더다. 커밋하지 않고 지우지 않는다.
@@ -61,10 +62,13 @@
 - macOS 27 노치 화면에서는 메뉴바 아이콘이 오버플로(`≪`)에 숨는다. 화면 클릭 자동화가 안 되면 접근성 API(AXPress)로 연다.
 - 메모리는 `ps` RSS가 아니라 `vmmap --summary`의 physical footprint로 잰다. 큰 버퍼를 해제해도 malloc 캐시가 footprint에 남는다.
 - winit 창을 만든 뒤 `object_setClass`로 클래스를 바꾸지 않는다. 종료 때 KVO crash가 난다.
+- 앱이 등록하는 hook 명령은 셸(`… || true`)을 거치므로 hook의 부모 프로세스는 에이전트가 아니라 셸이다. 계획 1 샘플의 `ppid`·`parent_cmd`는 셸 없이 잰 값이다(계획 2 Task 13 "에이전트 pid").
+- 샘플 fixture는 세션 id가 에이전트마다 하나다. 펫 여러 마리를 띄우려면 `jq`로 `session_id`(Copilot은 `sessionId`)를 바꿔 보낸다. Claude는 hook 환경에 `CLAUDE_CODE_ENTRYPOINT=cli`가 없으면 10초 동안 숨는다.
+- AppKit 창을 만드는 테스트는 `harness = false`로 메인 스레드에서 돌린다.
 
 ## 규칙
 
-- 브랜치는 계획마다 정해져 있다. 계획 1은 `spike/feasibility`이다.
+- 브랜치는 계획마다 정해져 있다: 1 `spike/feasibility`, 2 `feat/core`, 3 `feat/art`, 4 `feat/app`, 5 `ci/release`. 모두 그때의 `main`에서 만든다.
 - 문서는 한국어, 커밋 메시지는 영어 Conventional Commits(`chore(spike): …`, `docs: …`)로 쓴다.
 - push, 태그, 릴리스, 원격 저장소 생성은 실행 전에 사용자에게 확인을 받는다.
 <!-- omh:agent-instructions:end -->
