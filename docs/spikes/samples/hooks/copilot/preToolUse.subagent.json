@@ -1,5 +1,5 @@
 {
-  "_note": "헤드리스 실행 p8b: 서브에이전트 안의 bash. sessionId가 부모 세션 id가 아니라 task 호출 id(call_…)다. 홈 경로는 /Users/dev로 바꿨다.",
+  "_note": "헤드리스 실행 p8b: 서브에이전트 안의 bash. sessionId가 부모 세션 id가 아니라 call_… 값이다(부모 세션 기록의 task toolCallId와 같지만 부모 쪽 hook payload에는 없음). 홈 경로는 /Users/dev로 바꿨다.",
   "agent": "copilot",
   "argv": [
     "/Users/dev/agent-pet/spikes/probe/target/release/hooklog",
