@@ -2,7 +2,7 @@
 
 - 작성일: 2026-12-15
 - 상태: 사용자 검토 전 초안. 계획 1(실현 가능성 실험) 결과를 반영했다(2026-12-15). 계획 2–5를 맞춘 뒤 최종 검토(2026-12-15)로 고친 곳도 있다. 바뀐 절 목록은 둘 다 `docs/spikes/01-feasibility.md` 끝의 "스펙 변경" 표에 있다.
-- 2026-12-16 변경: Gemini CLI가 종료되고 Antigravity CLI(`agy`)로 바뀌어, v1 연결부의 Gemini CLI를 Antigravity CLI로 바꿨다(사용자 승인). 고친 절: 2 목표 6, 3, 6.1, 6.2, 6.3, 6.7, 6.8, 8-6, 8-7. 근거는 2026-12-16 실측(agy 1.5.31, `agy -p`, 워크스페이스 `.agents/hooks.json`)과 공식 문서 https://antigravity.google/docs/hooks.md?tab=cli 다. 계획 1의 Gemini 관련 문장(문서 기준)은 당시 기록으로 둔다.
+- 2026-12-16 변경: Gemini CLI가 종료되고 Antigravity CLI(`agy`)로 바뀌어, v1 연결부의 Gemini CLI를 Antigravity CLI로 바꿨다(사용자 승인). 고친 절: 2 목표 6, 3, 6.1, 6.2, 6.3, 6.7, 6.8, 8-6, 8-7. 근거는 2026-12-16 실측(agy 1.5.31, `agy -p`, 워크스페이스 `.agents/hooks.json`)과 공식 문서 https://antigravity.google/docs/hooks.md?tab=cli 다. 계획 1의 Gemini 관련 문장(문서 기준)은 당시 기록으로 둔다. 같은 날 리뷰 수정으로 6.3(Antigravity Stop이 남은 서브에이전트 수를 지움), 6.8(수준 "전체(경고는 수정 직후)", IDE·앱 세션, 문서 값 fixture)을 더 고쳤다.
 - 이름: `busypets`(2026-12-15 사용자 결정). 처음 쓰던 임시 이름 `agent-pet`은 같은 이름의 오픈소스(MoraLin/agent-pet, ntd4996/agentpet)와 겹쳐 바꿨다. 사용자는 이름의 중심을 충돌 감지가 아니라 에이전트 상태 표시(바쁨, 기다림, 끝남)에 두기로 했다. 이 문서 파일 이름은 기존 참조를 지키려고 그대로 둔다
 
 ## 1. 의도와 이유
@@ -169,7 +169,7 @@ busypets serve        # UI 없이 엔진만 띄우고 snapshot을 JSON 줄로 �
 - 서브에이전트 수는 에이전트마다 다르게 센다(계획 1 질문 1).
   - Claude Code·Codex: SubagentStart에서 본 `agent_id` 집합. 모르는 `agent_id`의 SubagentStop(예: `/compact` 요약기)은 무시한다. Stop이 와도 열린 `agent_id`가 남아 있으면 Juggling/Conducting을 유지한다(background 서브에이전트).
   - Copilot: `subagentStart`/`subagentStop`에 id가 없으므로 세션마다 열린 `task` 호출 수(`preToolUse(task)` +1, `postToolUse(task)` −1)로 센다. `mode: background` 서브에이전트는 끝 이벤트가 없어 잡히지 않는다.
-  - Antigravity: 서브에이전트 전용 이벤트가 없다. `invoke_subagent` 도구는 서브에이전트를 만들자마자 끝나므로(2026-12-16 실측) 그 짝으로 세지 않는다. 대신 서브에이전트 대화의 이벤트는 자기 `conversationId`와 최상위 대화의 `rootConversationId`를 함께 싣는다(최상위 대화에서는 둘이 같다). 그래서 세션 키는 `rootConversationId`로 잡고, `conversationId`가 다른 SessionStart/Stop을 SubagentStart/Stop으로 보며 그 안의 도구 호출은 부모 펫에 넣는다(새 펫을 만들지 않는다).
+  - Antigravity: 서브에이전트 전용 이벤트가 없다. `invoke_subagent` 도구는 서브에이전트를 만들자마자 끝나므로(2026-12-16 실측) 그 짝으로 세지 않는다. 대신 서브에이전트 대화의 이벤트는 자기 `conversationId`와 최상위 대화의 `rootConversationId`를 함께 싣는다(최상위 대화에서는 둘이 같다). 그래서 세션 키는 `rootConversationId`로 잡고, `conversationId`가 다른 SessionStart/Stop을 SubagentStart/Stop으로 보며 그 안의 도구 호출은 부모 펫에 넣는다(새 펫을 만들지 않는다). 루트 Stop은 `fullyIdle`이 true일 때(모든 비동기 작업이 끝남, 공식 문서)만 응답 완료로 보므로, 그 Stop에서 남은 서브에이전트 수를 지운다. Stop 없이 끝난 서브에이전트(kill, 취소)가 남지 않게 하기 위해서다(계획 2 `TrackerConfig.stop_clears_subagents`). 다른 에이전트의 Stop은 서브에이전트 수를 지우지 않는다(background 서브에이전트).
 - 서브에이전트 안의 도구 호출은 부모 세션의 펫 상태에 넣는다. Claude Code·Codex는 부모 `session_id` + `agent_id`로 온다. **Copilot은 `sessionId`가 `call_…` 값으로 온다.** 처음 보는 `sessionId`로는 절대 펫을 만들지 않고, 같은 `cwd`에서 열린 `task` 호출이 있는 Copilot 세션에 붙인다(여럿이면 가장 최근 것).
 - 같은 `session_id`의 SessionStart(`resume`, `compact`)는 기존 펫을 그대로 쓴다. Claude Code `/clear`는 SessionEnd(`clear`, 옛 id) 바로 뒤 SessionStart(`clear`, 새 id)가 오고 hook env의 `CLAUDE_PID`가 같다. 이때 펫을 새로 만들지 않고 새 id로 옮긴다. 등록하는 hook 명령은 셸(`… || true`, §8-7)을 거치므로 hook의 부모 프로세스는 셸이다. 앱은 세션마다 한 번 에이전트 pid를 정한다(Claude는 `CLAUDE_PID`, 그 밖은 부모가 셸이면 그 부모). `/clear` 이어 붙이기, 헤드리스 판별의 부모 argv, 끝난 세션 정리는 이 pid를 쓴다.
 - Codex·Copilot 대화형은 세션 시작 이벤트가 세션을 연 때가 아니라 첫 프롬프트 때 온다. 터미널만 열어 둔 세션에는 펫이 없다. Copilot은 처음 보는 `sessionId`로 펫을 만들지 않으므로(서브에이전트 `call_…` 때문), 앱이 세션 도중에 켜지면 그 세션의 펫은 다음 프롬프트 때 생긴다.
@@ -278,6 +278,7 @@ crates/
 | 수준 | 조건 | 되는 것 |
 |---|---|---|
 | 전체 | 수정한 파일 경로를 알 수 있고, 수정 직전에 컨텍스트를 넣을 수 있다 | 펫 상태, 충돌 감지, 에이전트 경고 |
+| 전체(경고는 수정 직후) | 수정한 파일 경로를 알 수 있고, 수정 직전에는 컨텍스트를 넣을 수 없지만 수정 직후 도구 결과에 붙일 수 있다(Antigravity, §6.2) | 펫 상태, 충돌 감지, 에이전트 경고(수정이 끝난 뒤에 닿는다). 코드의 `Capability::PostEditWarning` |
 | 경고 없음 | 수정한 파일 경로는 알 수 있지만 컨텍스트를 넣을 수 없다 | 펫 상태, 충돌 감지(상대 에이전트에게만 경고) |
 | 상태만 | 파일 경로를 알 수 없다 | 펫 상태 |
 
@@ -289,12 +290,12 @@ crates/
   | Claude Code | 전체 | 없음 |
   | Codex CLI | 전체 | **에러(일시)**: 실패 이벤트와 종료 코드가 없다. 셸 명령으로 고친 파일은 경로를 모른다. 설치 뒤 Codex의 hook 신뢰 검토가 필요하다(아래 "설치 시점") |
   | Copilot CLI | 전체 | 끊기(Ctrl+C)에 이벤트가 없어 시간 기반 복귀에 기댄다(§6.3). 압축 끝 이벤트 없음. background 서브에이전트는 끝 이벤트가 없다. 서브에이전트 도구 호출은 `call_…` sessionId라 추정으로 붙인다(§6.3). 경고 필드가 문서화가 덜 됐다(§6.2) |
-  | Antigravity CLI | 전체(예외: 경고는 수정 직후 도구 결과로 닿는다, §6.2) | **승인 대기**: 이벤트가 없다. 세션 끝·컨텍스트 압축 이벤트가 없어 세션 끝은 시간 기반 복귀(§6.3)와 프로세스 정리에 기댄다. 서브에이전트 전용 이벤트가 없다(§6.3). 실패 전용 이벤트 없이 PostToolUse `error`로 본다. 실측은 `agy -p`(1.5.31)로 했다 |
+  | Antigravity CLI | 전체(경고는 수정 직후, §6.2) | **승인 대기**: 이벤트가 없다. 세션 끝·컨텍스트 압축 이벤트가 없어 세션 끝은 시간 기반 복귀(§6.3)와 프로세스 정리에 기댄다. 서브에이전트 전용 이벤트가 없다(§6.3). 실패 전용 이벤트 없이 PostToolUse `error`로 본다. 실측은 `agy -p`(1.5.31)로 했다. 취소(`USER_CANCELED`)와 에러(`ERROR`) Stop은 만들지 못해, 그 fixture는 측정한 Stop에서 `terminationReason`만 문서 값으로 바꾼 것이다(대응은 문서 기준) |
 - **헤드리스 판별**(§8-6)은 연결부마다 한다.
 - **설치 시점**: 앱이 첫 실행 때 **컴퓨터에 설치된 에이전트만** 찾아서 목록으로 보여주고, 사용자가 고른 것만 연결한다(§9.2). 나중에 메뉴의 "에이전트 연결 ▸"에서 켜고 끈다.
   - Codex: 사용자 범위 `~/.codex/hooks.json`에 넣어도 hook마다 신뢰가 필요하다. 새 hook이 있으면 Codex 세션을 열 때 "Hooks need review" 창이 뜬다. 안내에는 "`Source`가 busypets인 hook만 신뢰"(사용자의 다른 hook까지 신뢰하지 않게)를 적는다. 신뢰 해시를 busypets이 직접 써 넣지 않는다(규칙이 문서에 없음). 신뢰는 명령의 해시로 기록되므로, 앱을 옮겨 hook 명령이 바뀌면 다시 신뢰해야 한다. 신뢰가 없으면 Codex는 경고 없이 그 hook을 건너뛴다. 그래서 앱이 위치가 바뀐 것을 보고 다시 설치하면 이 안내를 알림창으로 다시 보여 준다(계획 4 Task 9).
   - Copilot: 사용자 범위 `~/.copilot/hooks/busypets.json`(camelCase 형식)에 넣는다. 저장소 범위는 폴더 신뢰가 필요해 쓰지 않는다. `notification`을 꼭 등록한다(승인 대기).
-  - Antigravity: 사용자 범위 `~/.gemini/config/hooks.json`에 넣는다. 최상위 키가 hook 이름이고, busypets는 `"busypets"` 키 하나 아래에 모든 이벤트를 둔다(지울 때 그 키만 뺀다). 이 파일은 Antigravity CLI·IDE·앱이 함께 쓴다. 워크스페이스 범위 `.agents/hooks.json`은 폴더 신뢰가 필요해 쓰지 않는다. `~/.gemini/antigravity-cli/settings.json`의 hook은 읽히지 않았다. hook은 `sh -c "<명령>"`으로 돈다(부모는 sh, 그 부모가 agy). 실측에서 hook 프로세스의 cwd는 `.agents` 폴더였으므로 레포는 payload `cwd`로 찾는다. hook 환경 변수는 걸러지지 않고(`BUSYPETS_DATA_DIR`가 전달됨) `ANTIGRAVITY_CONVERSATION_ID`가 들어온다(모두 2026-12-16 실측).
+  - Antigravity: 사용자 범위 `~/.gemini/config/hooks.json`에 넣는다. 최상위 키가 hook 이름이고, busypets는 `"busypets"` 키 하나 아래에 모든 이벤트를 둔다(지울 때 그 키만 뺀다). 이 파일은 Antigravity CLI·IDE·앱이 함께 쓴다. 그래서 연결하면 IDE·앱의 에이전트 세션도 펫과 경고 대상이 된다. IDE·앱의 payload는 재지 않았다. 워크스페이스 범위 `.agents/hooks.json`은 폴더 신뢰가 필요해 쓰지 않는다. `~/.gemini/antigravity-cli/settings.json`의 hook은 읽히지 않았다. hook은 `sh -c "<명령>"`으로 돈다(부모는 sh, 그 부모가 agy). 실측에서 hook 프로세스의 cwd는 `.agents` 폴더였으므로 레포는 payload `cwd`로 찾는다. hook 환경 변수는 걸러지지 않고(`BUSYPETS_DATA_DIR`가 전달됨) `ANTIGRAVITY_CONVERSATION_ID`가 들어온다(모두 2026-12-16 실측).
 - **이후 추가 후보**: Cursor, opencode(플러그인 방식), Kiro, Qwen Code, Pi, Hermes 등. Clawd on Desk의 연동 방식 문서를 참고한다.
 
 ### 6.9 설정과 데이터
