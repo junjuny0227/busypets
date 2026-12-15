@@ -73,7 +73,7 @@ cd spikes/out/hook-lab && HOOKLOG_WARN=1 claude
 5. 12번을 실행했다는 알림.
 6. 끝났다는 알림. 기록 파일 `spikes/out/hooks.jsonl`(1–11번)과 `spikes/out/hooks-tty-p.jsonl`(12번)은 실행자가 직접 읽으므로 붙이지 않아도 된다.
 
-## Task 3 — Codex / Gemini / Copilot 대화형 시나리오
+## Task 3 — Codex / Gemini / Copilot 대화형 시나리오 — 완료 (실행자가 대신 수행, 2026-12-15; Gemini는 생략)
 
 목적: 헤드리스 실행(`codex exec`, `copilot -p`)으로 볼 수 없는 것을 대화형 세션에서 기록한다. hook 신뢰 절차, 대화형에서 받은 경고 인용, 승인 창의 이벤트, Esc 뒤의 이벤트 순서, `/compact`, 이어 열기, 그리고 질문 3용 대화형 hook 값이다. hook은 `spikes/out/hook-lab/` 안의 프로젝트 범위 파일(`.codex/hooks.json`, `.github/hooks/hooklog.json`, `.gemini/settings.json`)에만 있다. 실행자는 에이전트의 전역 설정 파일을 고치지 않았다. 에이전트가 스스로 쓴 것은 결과 문서 질문 1 "에이전트가 스스로 바꾼 전역 상태"에 적었다.
 

@@ -1,0 +1,48 @@
+{
+  "_note": "대화형 실행(Task 3i): /compact. PreCompact(manual) 뒤 PostCompact가 오고 SessionStart(compact)는 없었다. 홈 경로는 /Users/dev로 바꿨다.",
+  "agent": "codex",
+  "argv": [
+    "/Users/dev/agent-pet/spikes/probe/target/release/hooklog",
+    "--agent",
+    "codex"
+  ],
+  "env": {
+    "TERM": "xterm-256color"
+  },
+  "env_keys": [
+    "COLUMNS",
+    "HOME",
+    "HOOKLOG_OUT",
+    "HOOKLOG_WARN",
+    "LANG",
+    "LINES",
+    "LOGNAME",
+    "OLDPWD",
+    "PATH",
+    "PWD",
+    "SHELL",
+    "SHLVL",
+    "TERM",
+    "USER",
+    "_",
+    "__CF_USER_TEXT_ENCODING"
+  ],
+  "input": {
+    "cwd": "/Users/dev/agent-pet/spikes/out/hook-lab",
+    "hook_event_name": "PreCompact",
+    "model": "gpt-6.2-sol",
+    "session_id": "01a278c6-f013-7860-9f74-63113b58e838",
+    "transcript_path": "/Users/dev/.codex/sessions/2026/12/15/rollout-2026-12-15T17-17-13-01a278c6-f013-7860-9f74-63113b58e838.jsonl",
+    "trigger": "manual",
+    "turn_id": "01a278cc-3871-7b62-9c5c-753b7b266bc3"
+  },
+  "isatty": {
+    "stderr": false,
+    "stdin": false,
+    "stdout": false
+  },
+  "parent_cmd": "/Users/dev/.local/bin/codex -c model_reasoning_effort=low",
+  "ppid": 99622,
+  "ts_ms": 1797322979503,
+  "warned": false
+}

@@ -1,0 +1,48 @@
+{
+  "_note": "대화형 실행(Task 3i) 6번: sleep 20 실행 3초 뒤 Esc. Stop·PostToolUse 없이 Interrupt만 왔다. SessionEnd도 오지 않는다(세션은 계속). 홈 경로는 /Users/dev로 바꿨다.",
+  "agent": "codex",
+  "argv": [
+    "/Users/dev/agent-pet/spikes/probe/target/release/hooklog",
+    "--agent",
+    "codex"
+  ],
+  "env": {
+    "TERM": "xterm-256color"
+  },
+  "env_keys": [
+    "COLUMNS",
+    "HOME",
+    "HOOKLOG_OUT",
+    "HOOKLOG_WARN",
+    "LANG",
+    "LINES",
+    "LOGNAME",
+    "OLDPWD",
+    "PATH",
+    "PWD",
+    "SHELL",
+    "SHLVL",
+    "TERM",
+    "USER",
+    "_",
+    "__CF_USER_TEXT_ENCODING"
+  ],
+  "input": {
+    "cwd": "/Users/dev/agent-pet/spikes/out/hook-lab",
+    "hook_event_name": "Interrupt",
+    "model": "gpt-6.2-sol",
+    "permission_mode": "default",
+    "session_id": "01a278c6-f013-7860-9f74-63113b58e838",
+    "transcript_path": "/Users/dev/.codex/sessions/2026/12/15/rollout-2026-12-15T17-17-13-01a278c6-f013-7860-9f74-63113b58e838.jsonl",
+    "turn_id": "01a278ca-4548-7a82-8ff0-eb9b667a8038"
+  },
+  "isatty": {
+    "stderr": false,
+    "stdin": false,
+    "stdout": false
+  },
+  "parent_cmd": "/Users/dev/.local/bin/codex -c model_reasoning_effort=low",
+  "ppid": 99622,
+  "ts_ms": 1797322857673,
+  "warned": false
+}
