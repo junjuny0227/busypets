@@ -1,0 +1,35 @@
+# 공용 이펙트 목록(계획 3 Task 1, 항목은 Task 3–7). 시트는 <sheet>.png(premultiplied 합성 시트)와 <sheet>.json.
+# anchor: head(펫 시트 JSON meta.pixelfx.anchors.head) | feet(펫 pivot) | between(두 펫 사이, 충돌 장면)
+# 이펙트 시트의 pivot(meta.pixelfx.pivot)을 anchor 자리에 맞춘다.
+
+[effects.poof]           # Task 3: 연기 고리와 작은 별 부스러기(exit와 함께)
+sheet = "poof"
+anchor = "feet"
+
+[effects.think-bubble]   # Task 4: 머리 위 생각 거품 세 개(thinking 대체 규칙용)
+sheet = "think-bubble"
+anchor = "head"
+
+[effects.exclaim]        # Task 6: 느낌표(waiting, 커서 쪽으로 걸을 때)
+sheet = "exclaim"
+anchor = "head"
+
+[effects.sparkle]        # Task 6: 반짝임(done 대체 규칙용)
+sheet = "sparkle"
+anchor = "head"
+
+[effects.dizzy]          # Task 6: 머리 위 별 고리(error 대체 규칙용)
+sheet = "dizzy"
+anchor = "head"
+
+[effects.vein]           # Task 7: 화난 표시(glare)
+sheet = "vein"
+anchor = "head"
+
+[effects.fight-cloud]    # Task 7: 두 펫 사이 먼지 구름(fight)
+sheet = "fight-cloud"
+anchor = "between"
+
+[effects.lightning]      # Task 7: 두 펫 사이로 떨어지는 번개(shocked)
+sheet = "lightning"
+anchor = "between"
