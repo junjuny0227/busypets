@@ -6,9 +6,9 @@ mod protocol;
 mod server;
 
 pub use client::send;
-pub use path::socket_path;
+pub use path::{prepare_socket_dir, socket_path};
 pub use protocol::{
     FORWARDED_ENV, HOOK_BUDGET_MS, HookReply, HookRequest, PROTOCOL_VERSION, decode_reply,
     decode_request, encode_reply, encode_request,
 };
-pub use server::Server;
+pub use server::{Server, ServerHandle};

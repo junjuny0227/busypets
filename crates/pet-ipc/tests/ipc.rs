@@ -1,12 +1,14 @@
 use std::collections::BTreeMap;
 use std::io::ErrorKind;
-use std::os::unix::fs::MetadataExt;
+use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::os::unix::net::UnixListener;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use pet_ipc::{HOOK_BUDGET_MS, HookReply, HookRequest, Server, send, socket_path};
+use pet_ipc::{
+    HOOK_BUDGET_MS, HookReply, HookRequest, Server, prepare_socket_dir, send, socket_path,
+};
 use serde_json::json;
 
 // 소켓 경로 길이 제한(macOS 104바이트)을 넘지 않게 짧은 임시 폴더를 쓴다.
@@ -173,8 +175,70 @@ fn long_data_dir_falls_back_to_tmpdir() {
 
     let path = socket_path(&long);
     let uid = std::fs::metadata(&long).unwrap().uid();
+    // 공유 /tmp의 예측 가능한 파일 이름이 아니라 0700 비공개 폴더 안의 소켓이다.
+    let private = std::env::temp_dir().join(format!("busypets-{uid}"));
+    assert_eq!(path, private.join("pet.sock"));
+    // 순수 함수: 같은 입력이면 같은 값, 파일을 만들지 않는다.
+    assert_eq!(socket_path(&long), path);
+
+    prepare_socket_dir(&path).unwrap();
+    let meta = std::fs::symlink_metadata(&private).unwrap();
+    assert!(meta.is_dir());
+    assert_eq!(meta.uid(), uid);
+    assert_eq!(meta.permissions().mode() & 0o777, 0o700);
+}
+
+#[test]
+fn stop_ends_serve_and_removes_socket() {
+    let dir = short_dir();
+    let path = sock(&dir);
+    let server = Server::bind(&path).unwrap();
+    let handle = server.handle();
+    let (done_tx, done_rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        server.serve(|_| HookReply {
+            stdout: "up".into(),
+        });
+        let _ = done_tx.send(());
+    });
     assert_eq!(
-        path,
-        std::env::temp_dir().join(format!("busypets-{uid}.sock"))
+        send(&path, &request(), budget()),
+        Some(HookReply {
+            stdout: "up".into()
+        })
+    );
+
+    let start = Instant::now();
+    handle.stop();
+    done_rx
+        .recv_timeout(Duration::from_millis(500))
+        .expect("serve must return within 500ms of stop()");
+    eprintln!("took {:?}", start.elapsed());
+    assert!(
+        std::fs::symlink_metadata(&path).is_err(),
+        "socket file must be gone"
+    );
+    assert_eq!(send(&path, &request(), budget()), None);
+    // 두 번 불러도 괜찮다.
+    handle.stop();
+}
+
+#[test]
+fn stop_keeps_socket_of_newer_server() {
+    let dir = short_dir();
+    let path = sock(&dir);
+    let old = Server::bind(&path).unwrap();
+    let old_handle = old.handle();
+    // 이전 서버의 파일이 지워지고 새 서버가 같은 경로에 bind한 경우.
+    drop(old);
+    serve_in_background(&path, "new");
+
+    old_handle.stop();
+
+    assert_eq!(
+        send(&path, &request(), budget()),
+        Some(HookReply {
+            stdout: "new".into()
+        })
     );
 }
