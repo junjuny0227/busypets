@@ -1,0 +1,866 @@
+//! 엔진 통합 테스트. 임시 레포와 worktree 2개를 만들고, `pet-agents` fixture로 만든 요청을 `handle`에 넣는다.
+//! fixture의 `/Users/dev/…` 경로는 임시 레포 경로로 바꾼다.
+//!
+//! `pre_edit_reply_uses_cached_touches_only`가 프로세스 환경(`PATH`)을 바꾸므로 모든 테스트를 한 줄로 돌린다.
+
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::{Duration, Instant};
+
+use pet_agents::all_connectors;
+use pet_core::session::PetState;
+use pet_core::view::Snapshot;
+use pet_engine::{AppConfig, Engine, EngineConfig, ProcInfo, load_config, save_config};
+use pet_ipc::{FORWARDED_ENV, HookRequest};
+use serde_json::{Value, json};
+use tempfile::TempDir;
+
+static SERIAL: Mutex<()> = Mutex::new(());
+
+fn serial() -> MutexGuard<'static, ()> {
+    SERIAL.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// fixture가 기록된 실험 폴더.
+const LAB: &str = "/Users/dev/agent-pet/spikes/out/hook-lab";
+
+const SRC: &str = "pub fn add(a: i32, b: i32) -> i32 {
+    a + b
+}
+
+pub fn mul(a: i32, b: i32) -> i32 {
+    a * b
+}
+";
+
+const T0: u64 = 1_000_000;
+
+fn git(dir: &Path, args: &[&str]) {
+    let st = Command::new("git")
+        .arg("-C")
+        .arg(dir)
+        .args(["-c", "user.name=t", "-c", "user.email=t@t"])
+        .args(args)
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .output()
+        .unwrap();
+    assert!(st.status.success(), "git {args:?}: {st:?}");
+}
+
+/// 레포 `api`(main)와 linked worktree `api-b`(feat-b).
+struct Lab {
+    _tmp: TempDir,
+    root: PathBuf,
+    a: PathBuf,
+    b: PathBuf,
+    transcript: PathBuf,
+}
+
+fn lab() -> Lab {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().canonicalize().unwrap();
+    let a = root.join("api");
+    std::fs::create_dir_all(a.join("src")).unwrap();
+    git(&a, &["init", "-q", "-b", "main"]);
+    std::fs::write(a.join("src/lib.rs"), SRC).unwrap();
+    std::fs::write(a.join(".gitignore"), "target/\n").unwrap();
+    git(&a, &["add", "-A"]);
+    git(&a, &["commit", "-q", "-m", "init"]);
+    git(&a, &["worktree", "add", "-q", "../api-b", "-b", "feat-b"]);
+    let b = root.join("api-b");
+    // Codex 대화형 세션 기록 첫 줄(헤드리스 판별용).
+    let transcript = root.join("codex-cli.jsonl");
+    std::fs::copy(
+        fixture_path("codex", "transcript-head.cli.jsonl"),
+        &transcript,
+    )
+    .unwrap();
+    Lab {
+        _tmp: tmp,
+        root,
+        a,
+        b,
+        transcript,
+    }
+}
+
+fn fixture_path(agent: &str, name: &str) -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../pet-agents/tests/fixtures")
+        .join(agent)
+        .join(name)
+}
+
+/// fixture 기록을 읽어 `LAB`을 `cwd`로 바꾸고 `edit`로 고친 뒤 요청으로 만든다.
+fn req(agent: &str, name: &str, cwd: &Path, edit: impl FnOnce(&mut Value)) -> HookRequest {
+    let text = std::fs::read_to_string(fixture_path(agent, name)).unwrap();
+    let text = text.replace(LAB, cwd.to_str().unwrap());
+    let mut rec: Value = serde_json::from_str(&text).unwrap();
+    edit(&mut rec);
+    let arg = |flag: &str| {
+        let args = rec["argv"].as_array()?;
+        let i = args.iter().position(|a| a.as_str() == Some(flag))?;
+        args.get(i + 1)?.as_str().map(str::to_owned)
+    };
+    HookRequest {
+        agent: rec["agent"]
+            .as_str()
+            .map(str::to_owned)
+            .or_else(|| arg("--agent"))
+            .unwrap(),
+        event: arg("--event"),
+        ppid: rec["ppid"].as_u64().map(|p| p as u32),
+        env: rec["env"]
+            .as_object()
+            .map(|m| {
+                m.iter()
+                    .filter(|(k, _)| FORWARDED_ENV.contains(&k.as_str()))
+                    .filter_map(|(k, v)| Some((k.clone(), v.as_str()?.to_owned())))
+                    .collect()
+            })
+            .unwrap_or_default(),
+        payload: rec["input"].clone(),
+    }
+}
+
+const CLAUDE_A: &str = "aaaaaaaa-0000-0000-0000-000000000001";
+const CODEX_B: &str = "bbbbbbbb-0000-0000-0000-000000000002";
+
+fn engine(app: AppConfig) -> Engine {
+    engine_cfg(EngineConfig::new(
+        PathBuf::from("/nonexistent-data"),
+        "busypets".into(),
+        app,
+    ))
+}
+
+fn engine_cfg(cfg: EngineConfig) -> Engine {
+    Engine::new(cfg, all_connectors())
+        .with_proc_info(|_| None)
+        .with_merge_check(|_, _| Ok(vec![]))
+}
+
+/// claude 요청. `entry`는 `CLAUDE_CODE_ENTRYPOINT`(`cli` 대화형, `sdk-cli` 헤드리스).
+fn claude(
+    name: &str,
+    cwd: &Path,
+    session: &str,
+    entry: &str,
+    f: impl FnOnce(&mut Value),
+) -> HookRequest {
+    req("claude", name, cwd, |r| {
+        r["input"]["session_id"] = json!(session);
+        r["env"]["CLAUDE_CODE_ENTRYPOINT"] = json!(entry);
+        r["env"]["CLAUDE_PID"] = json!(pid_of(session).to_string());
+        r["ppid"] = json!(pid_of(session) + 1000);
+        f(r)
+    })
+}
+
+fn pid_of(session: &str) -> u64 {
+    session.bytes().map(u64::from).sum()
+}
+
+fn claude_edit(
+    name: &str,
+    cwd: &Path,
+    session: &str,
+    entry: &str,
+    old: &str,
+    new: &str,
+) -> HookRequest {
+    let file = cwd.join("src/lib.rs");
+    claude(name, cwd, session, entry, |r| {
+        r["input"]["tool_input"] = json!({
+            "file_path": file.to_str().unwrap(),
+            "old_string": old,
+            "new_string": new,
+            "replace_all": false,
+        });
+    })
+}
+
+/// claude 세션이 `src/lib.rs`의 `old`를 `new`로 고친다(Pre, 파일 쓰기, Post). Pre의 stdout을 돌려준다.
+fn claude_edits(
+    e: &Engine,
+    cwd: &Path,
+    session: &str,
+    entry: &str,
+    old: &str,
+    new: &str,
+    at: u64,
+) -> String {
+    let pre = e.handle(
+        claude_edit("PreToolUse.json", cwd, session, entry, old, new),
+        at,
+    );
+    replace_in_file(&cwd.join("src/lib.rs"), old, new);
+    e.handle(
+        claude_edit("PostToolUse.json", cwd, session, entry, old, new),
+        at + 1,
+    );
+    pre.stdout
+}
+
+fn claude_start(e: &Engine, cwd: &Path, session: &str, entry: &str, at: u64) {
+    e.handle(claude("SessionStart.json", cwd, session, entry, |_| {}), at);
+}
+
+fn replace_in_file(path: &Path, old: &str, new: &str) {
+    let text = std::fs::read_to_string(path).unwrap();
+    assert!(text.contains(old), "{old:?} not in {}", path.display());
+    std::fs::write(path, text.replacen(old, new, 1)).unwrap();
+}
+
+fn codex(
+    name: &str,
+    lab: &Lab,
+    cwd: &Path,
+    session: &str,
+    f: impl FnOnce(&mut Value),
+) -> HookRequest {
+    let transcript = lab.transcript.to_str().unwrap().to_owned();
+    req("codex", name, cwd, |r| {
+        r["input"]["session_id"] = json!(session);
+        r["input"]["transcript_path"] = json!(transcript);
+        f(r)
+    })
+}
+
+fn codex_prompt(e: &Engine, lab: &Lab, cwd: &Path, session: &str, at: u64) {
+    e.handle(
+        codex("UserPromptSubmit.json", lab, cwd, session, |_| {}),
+        at,
+    );
+}
+
+/// codex `apply_patch` 한 덩어리(경로는 cwd 기준 상대 경로).
+fn patch(old: &str, new: &str) -> String {
+    let mut p = String::from("*** Begin Patch\n*** Update File: src/lib.rs\n@@\n");
+    for l in old.lines() {
+        p.push_str(&format!("-{l}\n"));
+    }
+    for l in new.lines() {
+        p.push_str(&format!("+{l}\n"));
+    }
+    p.push_str("*** End Patch");
+    p
+}
+
+fn codex_pre(
+    e: &Engine,
+    lab: &Lab,
+    cwd: &Path,
+    session: &str,
+    old: &str,
+    new: &str,
+    at: u64,
+) -> String {
+    let cmd = patch(old, new);
+    e.handle(
+        codex("PreToolUse.json", lab, cwd, session, |r| {
+            r["input"]["tool_input"]["command"] = json!(cmd);
+        }),
+        at,
+    )
+    .stdout
+}
+
+fn codex_post(e: &Engine, lab: &Lab, cwd: &Path, session: &str, old: &str, new: &str, at: u64) {
+    let cmd = patch(old, new);
+    replace_in_file(&cwd.join("src/lib.rs"), old, new);
+    e.handle(
+        codex("PostToolUse.json", lab, cwd, session, |r| {
+            r["input"]["tool_input"]["command"] = json!(cmd);
+        }),
+        at,
+    );
+}
+
+fn context(stdout: &str) -> String {
+    let v: Value = serde_json::from_str(stdout).unwrap_or_else(|e| panic!("{stdout:?}: {e}"));
+    v["hookSpecificOutput"]["additionalContext"]
+        .as_str()
+        .unwrap()
+        .to_owned()
+}
+
+fn levels(s: &Snapshot) -> Vec<u8> {
+    s.conflicts.iter().map(|c| c.level).collect()
+}
+
+const ADD_BODY: &str = "    a + b\n";
+const ADD_A: &str = "    a + b + 1\n";
+const ADD_B: &str = "    a + b + 2\n";
+const MUL_BODY: &str = "    a * b\n";
+const MUL_B: &str = "    a * b * 1\n";
+
+/// claude A가 worktree a에서 `add`를 고치고, codex B가 worktree b에서 프롬프트를 받은 상태.
+fn a_edited_add_b_prompted(e: &Engine, lab: &Lab) {
+    claude_start(e, &lab.a, CLAUDE_A, "cli", T0);
+    let a_pre = claude_edits(e, &lab.a, CLAUDE_A, "cli", ADD_BODY, ADD_A, T0 + 10);
+    assert_eq!(a_pre, "", "A edits first and gets no warning");
+    codex_prompt(e, lab, &lab.b, CODEX_B, T0 + 20);
+}
+
+#[test]
+fn two_agents_same_function_warns_second_editor() {
+    let _g = serial();
+    let lab = lab();
+    let e = engine(AppConfig::default());
+    a_edited_add_b_prompted(&e, &lab);
+
+    let out = codex_pre(&e, &lab, &lab.b, CODEX_B, ADD_BODY, ADD_B, T0 + 30);
+    let text = context(&out);
+    assert!(
+        text.starts_with("⚠ busypets: Another agent is editing the same function."),
+        "{text}"
+    );
+    assert!(text.contains("claude · "), "{text}");
+    assert!(text.contains("`add()` in src/lib.rs"), "{text}");
+    assert!(
+        text.contains(&format!("git -C {} diff -- src/lib.rs", lab.a.display())),
+        "{text}"
+    );
+
+    codex_post(&e, &lab, &lab.b, CODEX_B, ADD_BODY, ADD_B, T0 + 40);
+    e.recompute(T0 + 50);
+    let snap = e.snapshot();
+    assert_eq!(levels(&snap), vec![2]);
+    let c = &snap.conflicts[0];
+    assert_eq!(c.function.as_deref(), Some("add"));
+    assert_eq!(c.file, "src/lib.rs");
+    assert_eq!(c.warned_at_ms, Some(T0 + 30));
+    for s in &snap.sessions {
+        assert_eq!(s.info.state, PetState::Conflict { level: 2 });
+    }
+}
+
+#[test]
+fn same_file_different_function_no_warning_but_glare() {
+    let _g = serial();
+    let lab = lab();
+    let e = engine(AppConfig::default());
+    a_edited_add_b_prompted(&e, &lab);
+
+    let out = codex_pre(&e, &lab, &lab.b, CODEX_B, MUL_BODY, MUL_B, T0 + 30);
+    assert_eq!(out, "");
+    codex_post(&e, &lab, &lab.b, CODEX_B, MUL_BODY, MUL_B, T0 + 40);
+    e.recompute(T0 + 50);
+    let snap = e.snapshot();
+    assert_eq!(levels(&snap), vec![1]);
+    assert_eq!(snap.conflicts[0].warned_at_ms, None);
+}
+
+#[test]
+fn same_worktree_same_file_warns() {
+    let _g = serial();
+    let lab = lab();
+    let e = engine(AppConfig::default());
+    claude_start(&e, &lab.a, CLAUDE_A, "cli", T0);
+    claude_edits(&e, &lab.a, CLAUDE_A, "cli", ADD_BODY, ADD_A, T0 + 10);
+    codex_prompt(&e, &lab, &lab.a, CODEX_B, T0 + 20);
+
+    let out = codex_pre(&e, &lab, &lab.a, CODEX_B, MUL_BODY, MUL_B, T0 + 30);
+    let text = context(&out);
+    assert!(
+        text.starts_with("⚠ busypets: Another agent is editing src/lib.rs in this same working directory (claude · "),
+        "{text}"
+    );
+}
+
+#[test]
+fn warnings_disabled_returns_empty_stdout() {
+    let _g = serial();
+    let lab = lab();
+    let e = engine(AppConfig {
+        conflict_warnings: false,
+        ..AppConfig::default()
+    });
+    a_edited_add_b_prompted(&e, &lab);
+    assert_eq!(
+        codex_pre(&e, &lab, &lab.b, CODEX_B, ADD_BODY, ADD_B, T0 + 30),
+        ""
+    );
+
+    // 다시 켜면 같은 상황에서 경고한다.
+    e.set_app_config(AppConfig::default());
+    assert_ne!(
+        codex_pre(&e, &lab, &lab.b, CODEX_B, ADD_BODY, ADD_B, T0 + 40),
+        ""
+    );
+}
+
+#[test]
+fn pre_edit_reply_uses_cached_touches_only() {
+    let _g = serial();
+    // 같은 상황을 git이 있는 환경과 없는 환경에서 각각 만들고 답을 비교한다.
+    let run = |strip_git: bool| -> (String, Duration, PathBuf) {
+        let lab = lab();
+        let e = engine(AppConfig::default());
+        a_edited_add_b_prompted(&e, &lab);
+        let empty = lab.root.join("empty-bin");
+        std::fs::create_dir_all(&empty).unwrap();
+        let saved = std::env::var_os("PATH");
+        if strip_git {
+            // SAFETY: 이 파일의 테스트는 SERIAL로 한 줄로 돌고, 엔진은 스레드를 띄우지 않았다.
+            unsafe { std::env::set_var("PATH", &empty) };
+        }
+        let started = Instant::now();
+        let out = codex_pre(&e, &lab, &lab.b, CODEX_B, ADD_BODY, ADD_B, T0 + 30);
+        let took = started.elapsed();
+        if strip_git {
+            match &saved {
+                Some(p) => unsafe { std::env::set_var("PATH", p) },
+                None => unsafe { std::env::remove_var("PATH") },
+            }
+        }
+        let root = lab.root.clone();
+        (out.replace(root.to_str().unwrap(), "<root>"), took, root)
+    };
+    let (with_git, _, _) = run(false);
+    let (without_git, took, _) = run(true);
+    assert!(context(&with_git).contains("`add()`"), "{with_git}");
+    assert_eq!(without_git, with_git);
+    assert!(
+        took <= Duration::from_millis(10),
+        "pre-edit reply took {took:?}"
+    );
+}
+
+#[test]
+fn session_end_clears_conflict() {
+    let _g = serial();
+    let lab = lab();
+    let e = engine(AppConfig::default());
+    a_edited_add_b_prompted(&e, &lab);
+    codex_pre(&e, &lab, &lab.b, CODEX_B, ADD_BODY, ADD_B, T0 + 30);
+    codex_post(&e, &lab, &lab.b, CODEX_B, ADD_BODY, ADD_B, T0 + 40);
+    e.recompute(T0 + 50);
+    assert_eq!(levels(&e.snapshot()), vec![2]);
+
+    e.handle(
+        claude("SessionEnd.json", &lab.a, CLAUDE_A, "cli", |_| {}),
+        T0 + 60,
+    );
+    let snap = e.snapshot();
+    assert!(snap.conflicts.is_empty(), "{:?}", snap.conflicts);
+    assert_eq!(snap.sessions.len(), 1);
+    assert_ne!(snap.sessions[0].info.state, PetState::Conflict { level: 2 });
+}
+
+#[test]
+fn merge_conflict_raises_to_level_3() {
+    let _g = serial();
+    let lab = lab();
+    // 실제 `git merge-tree`를 쓴다.
+    let e = Engine::new(
+        EngineConfig::new(
+            PathBuf::from("/nonexistent-data"),
+            "busypets".into(),
+            AppConfig::default(),
+        ),
+        all_connectors(),
+    )
+    .with_proc_info(|_| None);
+    a_edited_add_b_prompted(&e, &lab);
+    codex_pre(&e, &lab, &lab.b, CODEX_B, ADD_BODY, ADD_B, T0 + 30);
+    codex_post(&e, &lab, &lab.b, CODEX_B, ADD_BODY, ADD_B, T0 + 40);
+    assert_eq!(levels(&e.snapshot()), vec![2]);
+
+    e.recompute(T0 + 50);
+    let snap = e.snapshot();
+    assert_eq!(levels(&snap), vec![3]);
+    assert!(
+        snap.sessions
+            .iter()
+            .all(|s| s.info.state == PetState::Conflict { level: 3 })
+    );
+
+    // 10분 뒤 B가 같은 함수를 또 고치려 하면 3단계 문구로 경고한다.
+    let out = codex_pre(
+        &e,
+        &lab,
+        &lab.b,
+        CODEX_B,
+        ADD_B,
+        "    a + b + 3\n",
+        T0 + 30 + 600_000,
+    );
+    let text = context(&out);
+    assert!(
+        text.starts_with("⚠ busypets: A merge conflict with another agent is already certain."),
+        "{text}"
+    );
+}
+
+#[test]
+fn merge_error_keeps_level_2() {
+    let _g = serial();
+    let lab = lab();
+    let e = Engine::new(
+        EngineConfig::new(
+            PathBuf::from("/nonexistent-data"),
+            "busypets".into(),
+            AppConfig::default(),
+        ),
+        all_connectors(),
+    )
+    .with_proc_info(|_| None);
+    a_edited_add_b_prompted(&e, &lab);
+    codex_pre(&e, &lab, &lab.b, CODEX_B, ADD_BODY, ADD_B, T0 + 30);
+    codex_post(&e, &lab, &lab.b, CODEX_B, ADD_BODY, ADD_B, T0 + 40);
+    assert_eq!(levels(&e.snapshot()), vec![2]);
+
+    // worktree b를 지워 merge-tree 준비가 실패하게 한다.
+    std::fs::remove_dir_all(&lab.b).unwrap();
+    e.recompute(T0 + 50);
+    assert_eq!(levels(&e.snapshot()), vec![2]);
+}
+
+#[test]
+fn slow_repo_checks_merge_only_after_edit() {
+    let _g = serial();
+    let lab = lab();
+    let calls = Arc::new(AtomicUsize::new(0));
+    let counter = calls.clone();
+    let mut cfg = EngineConfig::new(
+        PathBuf::from("/nonexistent-data"),
+        "busypets".into(),
+        AppConfig::default(),
+    );
+    cfg.merge_slow_ms = 0;
+    let e = Engine::new(cfg, all_connectors())
+        .with_proc_info(|_| None)
+        .with_merge_check(move |_, _| {
+            counter.fetch_add(1, Ordering::SeqCst);
+            std::thread::sleep(Duration::from_millis(1));
+            Ok(vec![])
+        });
+    a_edited_add_b_prompted(&e, &lab);
+    codex_pre(&e, &lab, &lab.b, CODEX_B, ADD_BODY, ADD_B, T0 + 30);
+    codex_post(&e, &lab, &lab.b, CODEX_B, ADD_BODY, ADD_B, T0 + 40);
+
+    e.recompute(T0 + 50);
+    assert_eq!(
+        calls.load(Ordering::SeqCst),
+        1,
+        "first check runs and marks the repo slow"
+    );
+    e.recompute(T0 + 10_050);
+    assert_eq!(
+        calls.load(Ordering::SeqCst),
+        1,
+        "periodic recompute skips the slow repo"
+    );
+    e.recompute(T0 + 20_050);
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+
+    claude_edits(
+        &e,
+        &lab.a,
+        CLAUDE_A,
+        "cli",
+        "pub fn add",
+        "pub fn add ",
+        T0 + 20_100,
+    );
+    e.recompute(T0 + 30_100);
+    assert_eq!(
+        calls.load(Ordering::SeqCst),
+        2,
+        "recompute after an edit checks again"
+    );
+    e.recompute(T0 + 40_100);
+    assert_eq!(calls.load(Ordering::SeqCst), 2);
+}
+
+#[test]
+fn headless_session_never_warns_or_conflicts() {
+    let _g = serial();
+    let lab = lab();
+    let e = engine(AppConfig::default());
+    let b = "cccccccc-0000-0000-0000-000000000003";
+    claude_start(&e, &lab.a, CLAUDE_A, "sdk-cli", T0);
+    claude_edits(&e, &lab.a, CLAUDE_A, "sdk-cli", ADD_BODY, ADD_A, T0 + 10);
+    claude_start(&e, &lab.b, b, "cli", T0 + 20);
+
+    let out = claude_edits(&e, &lab.b, b, "cli", ADD_BODY, ADD_B, T0 + 30);
+    assert_eq!(out, "");
+    e.recompute(T0 + 50);
+    let snap = e.snapshot();
+    assert!(snap.conflicts.is_empty(), "{:?}", snap.conflicts);
+    let a = snap
+        .sessions
+        .iter()
+        .find(|s| s.info.key.id == CLAUDE_A)
+        .unwrap();
+    assert!(!a.info.visible);
+    let bv = snap.sessions.iter().find(|s| s.info.key.id == b).unwrap();
+    assert!(bv.info.visible);
+
+    // 헤드리스 세션이 나중에 고쳐도 경고받지 않는다.
+    let out = claude_edits(
+        &e,
+        &lab.a,
+        CLAUDE_A,
+        "sdk-cli",
+        "pub fn add",
+        "pub fn add ",
+        T0 + 60,
+    );
+    assert_eq!(out, "");
+}
+
+#[test]
+fn copilot_subagent_event_does_not_create_pet() {
+    let _g = serial();
+    let lab = lab();
+    let e = engine(AppConfig::default());
+    e.handle(
+        req("copilot", "userPromptSubmitted.json", &lab.a, |_| {}),
+        T0,
+    );
+    e.handle(req("copilot", "sessionStart.json", &lab.a, |_| {}), T0 + 1);
+    assert_eq!(e.snapshot().sessions.len(), 1);
+
+    e.handle(
+        req("copilot", "preToolUse.subagent.json", &lab.a, |_| {}),
+        T0 + 2,
+    );
+    let snap = e.snapshot();
+    assert_eq!(snap.sessions.len(), 1);
+    assert_eq!(snap.sessions[0].info.last_command, None);
+
+    // 열린 `task`가 있으면 그 세션에 붙는다.
+    e.handle(
+        req("copilot", "preToolUse.json", &lab.a, |r| {
+            r["input"]["toolName"] = json!("task");
+            r["input"]["toolArgs"] = json!("{\"description\":\"count\"}");
+        }),
+        T0 + 3,
+    );
+    e.handle(
+        req("copilot", "preToolUse.subagent.json", &lab.a, |_| {}),
+        T0 + 4,
+    );
+    let snap = e.snapshot();
+    assert_eq!(snap.sessions.len(), 1);
+    assert_eq!(
+        snap.sessions[0].info.last_command.as_deref(),
+        Some("wc -l < src/lib.rs")
+    );
+}
+
+#[test]
+fn interactive_checked_once_per_session() {
+    let _g = serial();
+    let lab = lab();
+    let calls: Arc<Mutex<HashMap<u32, usize>>> = Arc::default();
+    let seen = calls.clone();
+    let e = Engine::new(
+        EngineConfig::new(
+            PathBuf::from("/nonexistent-data"),
+            "busypets".into(),
+            AppConfig::default(),
+        ),
+        all_connectors(),
+    )
+    .with_merge_check(|_, _| Ok(vec![]))
+    .with_proc_info(move |pid| {
+        *seen.lock().unwrap().entry(pid).or_default() += 1;
+        Some(ProcInfo {
+            ppid: 1,
+            args: "/opt/homebrew/bin/copilot".into(),
+        })
+    });
+
+    for (session, ppid) in [("s-one", 201u32), ("s-two", 202)] {
+        let set = |r: &mut Value| {
+            r["input"]["sessionId"] = json!(session);
+            r["ppid"] = json!(ppid);
+        };
+        e.handle(req("copilot", "userPromptSubmitted.json", &lab.a, set), T0);
+        e.handle(req("copilot", "sessionStart.json", &lab.a, set), T0 + 1);
+        e.handle(req("copilot", "preToolUse.json", &lab.a, set), T0 + 2);
+        e.handle(req("copilot", "postToolUse.json", &lab.a, set), T0 + 3);
+        e.handle(req("copilot", "agentStop.json", &lab.a, set), T0 + 4);
+        e.handle(
+            req("copilot", "userPromptSubmitted.json", &lab.a, set),
+            T0 + 5,
+        );
+    }
+    // claude: 에이전트 pid는 CLAUDE_PID, 명령줄 조회만 한 번.
+    claude_start(&e, &lab.a, CLAUDE_A, "cli", T0);
+    e.handle(
+        claude("UserPromptSubmit.json", &lab.a, CLAUDE_A, "cli", |_| {}),
+        T0 + 1,
+    );
+    e.handle(claude("Stop.json", &lab.a, CLAUDE_A, "cli", |_| {}), T0 + 2);
+
+    let calls = calls.lock().unwrap().clone();
+    let expected = HashMap::from([(201, 1), (202, 1), (pid_of(CLAUDE_A) as u32, 1)]);
+    assert_eq!(calls, expected);
+    assert_eq!(e.snapshot().sessions.len(), 3);
+}
+
+#[test]
+fn shell_wrapped_hook_resolves_agent_pid() {
+    let _g = serial();
+    let lab = lab();
+    let agent_alive = Arc::new(AtomicBool::new(true));
+    let alive = agent_alive.clone();
+    let e = Engine::new(
+        EngineConfig::new(PathBuf::from("/nonexistent-data"), "busypets".into(), AppConfig::default()),
+        all_connectors(),
+    )
+    .with_merge_check(|_, _| Ok(vec![]))
+    .with_proc_info(move |pid| match pid {
+        // 100은 hook을 띄운 셸이다. 요청이 끝나면 사라진다.
+        100 => Some(ProcInfo {
+            ppid: 50,
+            args: "/bin/bash -c \"/x/busypets\" hook --agent copilot --event sessionStart 2>/dev/null || true # busypets-hook".into(),
+        }),
+        50 if alive.load(Ordering::SeqCst) => Some(ProcInfo {
+            ppid: 1,
+            args: "/opt/homebrew/bin/copilot -p hi".into(),
+        }),
+        _ => None,
+    });
+    e.handle(
+        req("copilot", "sessionStart.json", &lab.a, |r| {
+            r["ppid"] = json!(100)
+        }),
+        T0,
+    );
+    let snap = e.snapshot();
+    assert_eq!(snap.sessions.len(), 1);
+    assert!(!snap.sessions[0].info.visible, "copilot -p is headless");
+
+    // 오래 조용한 세션은 에이전트 pid(50)가 살아 있는지로 정리한다. 셸 pid(100)는 이미 없다.
+    let later = T0 + 1_800_000;
+    e.tick(later);
+    assert_eq!(e.snapshot().sessions.len(), 1, "agent pid 50 is alive");
+    agent_alive.store(false, Ordering::SeqCst);
+    e.tick(later + 1_000);
+    assert_eq!(e.snapshot().sessions.len(), 0, "agent pid 50 is gone");
+}
+
+#[test]
+fn claude_clear_across_shell_wrappers() {
+    let _g = serial();
+    let lab = lab();
+    let e = Engine::new(
+        EngineConfig::new(
+            PathBuf::from("/nonexistent-data"),
+            "busypets".into(),
+            AppConfig::default(),
+        ),
+        all_connectors(),
+    )
+    .with_merge_check(|_, _| Ok(vec![]))
+    .with_proc_info(|pid| {
+        (100..=102).contains(&pid).then(|| ProcInfo {
+            ppid: 7,
+            args: "/bin/sh -c busypets hook --agent claude".into(),
+        })
+    });
+    let old = "d40ca3bd-8e98-4a98-a45d-aba258e0ba05";
+    let new = "1cd1339b-b455-4b18-9333-e10aa167d7fb";
+    let with = |ppid: u64| {
+        move |r: &mut Value| {
+            r["ppid"] = json!(ppid);
+            r["env"]["CLAUDE_PID"] = json!("7");
+        }
+    };
+    e.handle(
+        req("claude", "SessionStart.json", &lab.a, |r| {
+            r["input"]["session_id"] = json!(old);
+            r["env"]["CLAUDE_CODE_ENTRYPOINT"] = json!("cli");
+            with(100)(r);
+        }),
+        T0,
+    );
+    let color = e.snapshot().sessions[0].info.color;
+    e.handle(
+        req("claude", "SessionEnd.clear.json", &lab.a, with(101)),
+        T0 + 1_000,
+    );
+    e.handle(
+        req("claude", "SessionStart.clear.json", &lab.a, with(102)),
+        T0 + 1_050,
+    );
+    e.handle(
+        req("claude", "UserPromptSubmit.json", &lab.a, |r| {
+            r["input"]["session_id"] = json!(new);
+            r["env"]["CLAUDE_CODE_ENTRYPOINT"] = json!("cli");
+            with(103)(r);
+        }),
+        T0 + 1_100,
+    );
+    e.tick(T0 + 10_000);
+    let snap = e.snapshot();
+    assert_eq!(snap.sessions.len(), 1, "{:?}", snap.sessions);
+    assert_eq!(snap.sessions[0].info.key.id, old);
+    assert_eq!(snap.sessions[0].info.color, color);
+    assert_eq!(snap.sessions[0].info.state, PetState::Thinking);
+}
+
+#[test]
+fn unknown_agent_ignored() {
+    let _g = serial();
+    let lab = lab();
+    let e = engine(AppConfig::default());
+    let mut r = claude("SessionStart.json", &lab.a, CLAUDE_A, "cli", |_| {});
+    r.agent = "foo".into();
+    assert_eq!(e.handle(r, T0).stdout, "");
+    assert!(e.snapshot().sessions.is_empty());
+}
+
+#[test]
+fn config_round_trip() {
+    let _g = serial();
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("config.toml");
+    assert_eq!(load_config(&path), AppConfig::default(), "missing file");
+
+    std::fs::write(
+        &path,
+        "# user note\nfuture_key = \"keep me\"\npet = \"cat\"\n",
+    )
+    .unwrap();
+    assert_eq!(load_config(&path).pet, "cat", "unknown keys are ignored");
+    let cfg = AppConfig {
+        name_tags: false,
+        conflict_warnings: false,
+        dnd_until_ms: Some(1_797_311_498_499),
+        pet: "slime".into(),
+        build_patterns: Some(vec!["just build".into()]),
+        ignore: Some(vec!["*.snap".into(), "web/**/gen/*".into()]),
+        update_check: false,
+        onboarded: true,
+    };
+    save_config(&path, &cfg).unwrap();
+    assert_eq!(load_config(&path), cfg);
+    let text = std::fs::read_to_string(&path).unwrap();
+    assert!(text.contains("future_key = \"keep me\""), "{text}");
+    assert!(text.contains("# user note"), "{text}");
+
+    let back = AppConfig::default();
+    save_config(&path, &back).unwrap();
+    assert_eq!(load_config(&path), back);
+    assert!(
+        std::fs::read_to_string(&path)
+            .unwrap()
+            .contains("future_key")
+    );
+
+    std::fs::write(&path, "name_tags = [not toml").unwrap();
+    assert_eq!(load_config(&path), AppConfig::default(), "broken TOML");
+    std::fs::write(&path, "name_tags = \"yes\"").unwrap();
+    assert_eq!(load_config(&path), AppConfig::default(), "wrong type");
+}
