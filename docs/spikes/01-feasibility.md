@@ -5,23 +5,74 @@
 
 ## 실험 환경
 
-- 측정 기간:
-- 기기: macOS 27.2 arm64(질문 4는 `--release` 빌드로 측정)
-- 도구 버전: Rust 1.98.1 / macOS / Claude Code 2.1.347 / Codex CLI 0.177.4 / Gemini CLI 설치 안 됨(Task 3 대화형 실측은 사용자 선택으로 생략) / Copilot CLI 1.0.51 / git
+- 측정 기간: 2026-12-15 하루(KST 13:40–20:50).
+- 기기: Mac17,2(Apple M5, 10코어), macOS 27.2 arm64. 질문 8(Task 7)을 잴 때는 27.2.1(26B131)로 올라가 있었다. 측정한 실행 파일은 모두 `--release` 빌드다.
+- 도구 버전: Rust 1.98.1, Claude Code 2.1.347, Codex CLI 0.177.4, Copilot CLI 1.0.51, git 2.56.0. Gemini CLI는 설치되어 있지 않아 문서로만 확인했다(실측 없음).
+- 실행 방식: 계획에서 "(사용자)"로 표시한 단계 중 대화형 에이전트 세션(Task 2, 3)은 실행자가 사용자 요청으로 의사 터미널(python `pty`)로 조작했다. 화면을 눈으로 보는 단계(Task 5, 6)는 실행자가 컴퓨터 사용(화면 캡처와 전역 마우스·키 이벤트)으로 대신 했다. Task 7에서 사람이 한 것은 Gatekeeper "그래도 열기" 승인과 Finder 드래그뿐이다. 로그아웃 뒤 다시 로그인하는 시험은 하지 않았다.
+- 실험 코드: `spikes/`는 계획 1 마지막 Task에서 지웠다. 지우기 직전 커밋은 `eff3f4f`다. 원본은 다음처럼 본다.
+
+  ```sh
+  git ls-tree -r --name-only eff3f4f spikes            # 파일 목록
+  git show eff3f4f:spikes/probe/src/bin/hooklog.rs     # 파일 하나 보기
+  git show eff3f4f:docs/spikes/user-checklist.md       # 사람용 체크리스트(같이 지움)
+  git archive eff3f4f spikes | tar -x -C /tmp/agent-pet-spikes   # 통째로 꺼내기
+  ```
+
+  문서에 나오는 `spikes/out/…` 경로는 커밋하지 않은 측정 출력이라 저장소에는 없다. 커밋한 샘플은 `docs/spikes/samples/`에 있다.
+- 경로 표기: 홈 경로는 `/Users/dev`로 바꿔 적었다. `<레포>`는 이 저장소 루트다.
+
+## 계획 2–5가 꼭 반영할 것
+
+결과를 처음 읽는 실행자를 위한 목록이다. 자세한 근거는 괄호의 질문 절에 있다.
+
+**계획 2 (Core, 에이전트 연결부)**
+
+1. hook 명령에 에이전트 id를 인자로 넣는다(`hook --agent <id>`). Copilot은 payload에 이벤트 이름이 없으므로 이벤트 이름도 인자로 넣는다. 환경 변수로 에이전트를 추측하지 않는다(Copilot도 `CLAUDE_PROJECT_DIR`을 넣는다). (질문 1 결정 "공통")
+2. 턴이 끊겨도 "응답 완료"가 오지 않는다. Claude·Codex의 Esc는 Stop 없이 `Interrupt`만, Copilot의 Ctrl+C는 이벤트가 아예 없다. `Interrupt`·`SessionEnd`를 턴 끝으로 처리하고, 모든 에이전트에 "마지막 이벤트 뒤 일정 시간 조용하면 대기로" 규칙을 둔다. 승인 대기에도 상한을 둔다. (질문 1 결정)
+3. Copilot 서브에이전트의 도구 이벤트는 `sessionId`가 `call_…`로 온다. 처음 보는 `sessionId`로는 절대 펫을 만들지 말고, 같은 `cwd`의 열린 `task` 호출이 있는 세션에 붙인다. (질문 1 Copilot 결정)
+4. Codex에는 도구 실패 이벤트도 종료 코드 필드도 없다. Codex 펫에는 "에러" 상태가 없다. (질문 1, 2 기능 수준 표)
+5. Copilot `permissionRequest`는 자동 승인 때도 온다. 승인 대기는 `notification(permission_prompt)`으로 켠다. (질문 1 Copilot 결정)
+6. Codex·Copilot 대화형은 세션 시작 이벤트가 세션을 연 때가 아니라 첫 프롬프트 때 온다. Claude `/clear`는 `session_id`를 바꾼다(`CLAUDE_PID`로 이어 붙임). (질문 1)
+7. 헤드리스 판별 신호: Claude `CLAUDE_CODE_ENTRYPOINT`가 `sdk`로 시작, Codex 세션 기록 첫 줄 `session_meta.source == "exec"`, Copilot 부모 argv의 `-p`. 모두 문서에 없는 값이라 10초 대안을 함께 둔다. (질문 3)
+8. 경고 출력 형식은 에이전트마다 다르다. Claude·Codex는 `hookSpecificOutput.additionalContext`, Copilot은 최상위 `additionalContext`. Gemini는 수정 직전 주입이 없어 "경고 없음"(문서 기준). (질문 2)
+9. hook은 늘 종료 코드 0으로 끝낸다. stdout 쓰기는 `print!`가 아니라 오류를 무시하는 `write!`로 한다(닫힌 stdout에서 `print!`는 panic → 종료 코드 101, Copilot `preToolUse`에서는 거절이 된다). 응답 없는 앱에서 최악 약 110ms이므로 내부 마감을 100ms보다 조금 낮출지 정한다. (질문 4)
+10. 샘플 파일은 hooklog 기록 한 줄 전체다. hook stdin은 `.input` 필드이므로 테스트 fixture는 `.input`을 읽는다. (질문 1 근거)
+11. 충돌 3단계: `git merge-tree` 종료 코드 1은 충돌, 2 이상은 오류(충돌 아님)로 나눈다. 임시 index 파일 이름은 pid만이 아니라 겹치지 않게 만든다. 큰 레포의 `git add -A` 비용은 재지 않았다. (질문 9 결정)
+12. Gemini는 전부 문서 기준이다. 연결부는 "문서 기준, 실측 대기"로 표시하고, 설치해 실측하기 전에는 수준을 확정하지 않는다. (질문 1–3)
+
+**계획 3 (아트)**
+
+13. 팔레트: 구운 시트에 런타임 치환은 쓸 수 없다(일치 0%). pixelfx의 color 층(초록 기본 팔레트) 한 장과 에이전트 색마다 glow(light) 층을 따로 굽는다. 시트 RGB는 premultiplied다. (질문 7 결정)
+
+**계획 4 (App, macOS)**
+
+14. **차단 문제: 펫 클릭이 포커스를 뺏는다.** 기본 창과 만든 뒤 `object_setClass`로 바꾼 NSPanel 둘 다 실패했다. 미확인 후보: 처음부터 `nonactivatingPanel`로 만든 NSPanel, `acceptsFirstMouse`, `becomesKeyOnlyIfNeeded`, 다른 후보와 조합한 accessory 정책(실험에서 이미 accessory였음). 같은 시험(타이핑 중 펫 클릭 → 바로 친 글자가 원래 창에 들어가는지)을 통과해야 계획 4를 끝낼 수 있다. (질문 5)
+15. `object_setClass`는 쓰지 않는다. winit의 KVO 관찰을 지울 수 없어 종료 때 `NSRangeException`으로 crash한다. (질문 5)
+16. 그리기는 `surfaces` 방식: 펫마다 CALayer, 상태 시트를 IOSurface에 담아 `contents`로, 매 프레임 `contentsRect`·`frame`만 바꾼다. 위치는 물리 픽셀에 맞추고 클릭 판정은 몸(color 층) 알파로 한다. (질문 7)
+17. 메모리는 physical footprint로 판정한다(RSS 아님). 기본 malloc에서 53MB로 예산을 넘었으므로 실제 로드 경로로 다시 재서 50MB 아래인지 확인한다. (질문 7)
+18. 로그인 항목은 `SMAppService.mainApp`. LaunchAgent는 쓰지 않는다. (질문 8)
+19. App Translocation은 실행 파일 경로의 `/AppTranslocation/` 문자열로 감지한다. 감지되면 hook을 등록하지 않고 "Finder로 Applications에 끌어 옮긴 뒤 다시 열기"를 안내한다. (질문 8)
+20. 첫 실행 hook 등록은 앱을 Gatekeeper로 승인해 연 **뒤에만** 한다. 승인 전 hook 호출은 Gatekeeper 창에서 멈췄다가 종료 코드 137로 죽는다. (질문 8)
+21. 노치 맥(macOS 27)에서는 메뉴바 아이콘이 오버플로(`≪`)에 숨는다. 첫 실행 때 아이콘 위치를 알려 준다. (질문 6, 8)
+22. 해상도·모니터 변경(6.6 체크리스트 7)은 시험하지 않았다. 계획 4 확인 항목에 넣는다. (질문 5)
+
+**계획 5 (배포)**
+
+23. README 설치 절: dmg에서 바로 열지 말고 Finder로 Applications에 끌어 옮긴 뒤 열기 → Gatekeeper 승인 → 그 뒤 에이전트 연결. Codex는 `/hooks`에서 agent-pet hook 신뢰가 필요하다. (질문 1, 8)
 
 ## 요약
 
 | 질문 | 결과(통과/실패/부분) | 근거(측정값, 명령, 관찰) | 결정 |
 |---|---|---|---|
-| 1. v1 에이전트 4개(Claude Code, Codex CLI, Gemini CLI, Copilot CLI)가 각각 어떤 hook 이벤트를 주는가? | Claude Code: 통과(헤드리스로 11개, 대화형에서 Notification까지 12개 모두 확인. Esc·`/clear`·대화형 `--resume` 포함) / Codex CLI: 통과(등록 12개 모두. 헤드리스 10개 + 대화형 PreCompact·PostCompact. Esc·승인 창·`resume --last` 포함) / Gemini CLI: 문서 기준, 실측 대기(미설치, 대화형 실측은 사용자 선택으로 생략) / Copilot CLI: 통과(등록 13개 모두. 헤드리스 11개 + 대화형 preCompact·errorOccurred. 끊기·승인 창·`--continue` 포함) | 헤드리스 실행 10회(r1–r8) + 대화형 시나리오(i1–i12, 실행자가 의사 터미널로 조작), `docs/spikes/samples/hooks/claude/` / Codex 헤드리스 13회(c0–c10) + 대화형(c-i1–c-i7), Copilot 헤드리스 15회(p0–p10) + 대화형(p-i1–p-i7). 대화형은 실행자가 사용자 요청으로 의사 터미널로 조작. `docs/spikes/samples/hooks/{codex,copilot}/` | Claude Code 열 채움. 서브에이전트 도구 호출은 부모 `session_id` + `agent_id`. Esc는 Stop 없이 `Interrupt`, 승인 대기는 `PermissionRequest`, `/clear`는 새 `session_id`(같은 `CLAUDE_PID`로 이어 붙임) / Codex: 서브에이전트는 부모 `session_id` + `agent_id`, 프로젝트·hook 두 겹 신뢰 필요(세션을 열 때 "Hooks need review" 창). Esc는 Stop 없이 `Interrupt`, 승인 대기는 `PermissionRequest`, `/compact`는 PreCompact → PostCompact. Copilot: 서브에이전트 도구 호출은 `sessionId`가 `call_…`(부모 hook payload에는 없는 값)라 같은 `cwd`의 열린 `task` 호출을 가진 세션에 추정으로 붙이고 새 펫은 만들지 않음, 폴더 신뢰 필요(대화형은 "이번 세션만"으로도 됨). 승인 대기는 `notification(permission_prompt)`, 끊기(Ctrl+C)는 이벤트 없음이라 시간으로 대기 상태에 돌림. 네 에이전트 모두 프로젝트 범위 있음 |
-| 2. 에이전트마다 수정 직전 hook에서 수정을 막지 않고 경고만 넣을 수 있는가? | Claude Code: 통과 / Codex CLI: 통과(헤드리스는 인용 거절, 대화형은 원문 인용) / Gemini CLI: 문서 기준 불가, 실측 대기(사용자 선택으로 생략) / Copilot CLI: 통과 | r3에서 경고 출력 후 Edit 성공, transcript에 `<system-reminder>`로 들어간 원문 확인, r2b에서 Claude가 인용 / Codex c5(developer 메시지로 원문 전달), c5b 요약 답, 대화형 c-i3 원문 인용. Copilot p6, p6b, 대화형 p-i3 원문 인용. Gemini 문서·소스(BeforeTool에 `additionalContext` 없음) | Claude Code 수준 "전체" / Codex "전체", Copilot "전체", Gemini "경고 없음"(문서 기준, AfterTool 수정 직후 경고 안을 실측 대기) |
-| 3. 에이전트마다 헤드리스 실행(`claude -p`, `codex exec`, `gemini -p`, `copilot -p`)을 대화형 세션과 구별할 수 있는가? | Claude Code: 통과(대화형 hook은 `cli`·`1`, `-p`는 TTY가 있어도 `sdk-cli`·`0`) / Codex CLI: 통과(세션 기록 `source`가 헤드리스 `exec`, 대화형 `cli`) / Gemini CLI: 문서 기준 신호 없음, 실측 대기(사용자 선택으로 생략) / Copilot CLI: 통과(부모 argv `-p` 유무, 대화형에만 `COPILOT_RUN_APP`) | hook 환경 변수 `CLAUDE_CODE_ENTRYPOINT`·`CLAUDE_CODE_SESSION_ATTENDED`: 헤드리스 `sdk-cli`·`0`(TTY 없음, 의사 TTY r8·i12 모두), 대화형 `cli`·`1`(i1–i11의 103줄 전부) / Codex: hook 환경 변수 없음, 세션 기록 `session_meta.source` 헤드리스 `exec`·대화형 `cli`(`originator` `codex_exec`·`codex-tui`), 부모 argv `codex exec` 유무. Copilot: 부모 argv `copilot -p` 유무, hook env `COPILOT_RUN_APP`·`COPILOT_LOADER_PID`가 대화형 75줄에만 있음, `initialPrompt`는 대화형에도 있음 | `CLAUDE_CODE_ENTRYPOINT`가 `sdk`로 시작하면 헤드리스(대화형 `cli`와 비교해 확정, 10초 대안 병행) / 확정(대화형 비교 반영): Codex는 `session_meta.source`(보조: 부모 argv `exec`), Copilot은 부모 argv의 `-p`(보조: `COPILOT_RUN_APP` 없음). 둘 다 10초 대안 병행 |
-| 4. hook 실행 파일의 전체 실행 시간은 어느 정도인가? | 통과 | `--release`, 50회씩(macOS 27.2 arm64). p95: 앱 없음 4.2ms, 정상 4.4ms, 소켓만 남음 3.1ms(기준 30ms), 응답 없음 109.2ms(기준 120ms). 종료 코드 전부 0, stdout 0바이트 | hook 전체 제한은 100ms 그대로 쓴다. 연결·쓰기·읽기는 별도 스레드 + `recv_timeout`으로 합산 제한한다 |
-| 5. `winit`과 `objc2`로 만든 투명 창이 전체화면 앱 위, 모든 Space에 보이고, 포커스를 뺏지 않고, 펫 픽셀 밖의 클릭은 아래로 통과시키는가? | 부분(체크리스트 1–4, 8 통과, 5 포커스 실패, 7 생략. 사람 눈 항목은 사용자 요청으로 실행자가 컴퓨터 사용으로 대신 확인(user-checklist.md Task 5)) | `overlay` 실행 + `screencapture`: 주 모니터 아래 투명 띠에 원 3개, 창 레벨 1000, 앱 종류 `UIElement`(Dock 아이콘 없음), 실행 뒤 앞 앱 그대로. softbuffer 0.4.8은 macOS에서 알파를 버려 쓸 수 없음. 실행자 확인(내장 Retina 하나): 전체화면 앱 위·Space 6개·Mission Control·Dock(자동 가리기 켬·끔) 위에 보임, 원 밖 클릭·더블클릭·버튼이 아래 TextEdit에 닿음, 원 클릭은 `clicked pet N`이 맞지만 기본과 `--panel` 모두 `overlay`가 앞 앱이 되어 이어 친 글자를 잃음, `--panel` `종료`는 KVO `NSRangeException`으로 crash | 레벨 `NSScreenSaverWindowLevel`과 6.6절 collectionBehavior 확정. 그리기는 CALayer에 premultiplied CGImage. 클릭 통과는 전역 커서 위치 폴링(30Hz/4Hz) + `set_cursor_hittest`. 포커스: 기본·`object_setClass` 패널 둘 다 쓰지 않고, 계획 4에서 처음부터 nonactivating 패널로 만드는 방법 등 다른 대안을 같은 시험으로 확인 |
-| 6. 메뉴바 아이콘과 메뉴(체크 항목, 동적 행)가 `winit` 이벤트 루프와 함께 동작하는가? | 통과(메뉴 열기·체크 토글·열린 메뉴의 `tick N` 갱신을 사용자 요청으로 실행자가 컴퓨터 사용으로 대신 확인(user-checklist.md Task 5)) | `tray-icon` 0.28.0을 `StartCause::Init`에서 생성, 메뉴바 캡처에 아이콘 확인. 열린 메뉴에서 `tick 381` → `tick 390`, `menu: 이름표 표시 = false`/`true`와 다시 연 메뉴의 체크 해제. 노치 화면에서는 아이콘이 숨긴 항목 쪽에 들어가 처음에 보이지 않음 | `tray-icon` 사용(NSStatusItem 직접 구현과 `menuWillOpen` 갱신은 필요 없음). 노치 맥에서 아이콘이 숨겨질 수 있어 다른 진입점 필요 여부를 계획 4에서 정함 |
-| 7. 펫 7마리를 그릴 때 CPU와 메모리가 예산 안에 드는가? | 부분(렌더 CPU 통과. footprint는 기본 malloc에서 53MB로 초과, `MallocLargeCache=0`일 때 31MB. 팔레트: 계획 방식은 실패, 대안 통과. 실제 화면 보기: 통과, 밝은 배경은 추정(user-checklist.md Task 6, 사용자 요청으로 실행자가 컴퓨터 사용으로 대신 확인)) | 펫 7마리 12fps, 펫마다 CALayer + 시트 IOSurface(`surfaces`): CPU 평균 0.42%(배율 1)·0.78%(배율 2), physical footprint 31MB(`MallocLargeCache=0`, 기본이면 53MB). 띠 전체 그리기 5.4%·19.1%. 구운 시트 정확 일치 치환은 일치 0%, color 층 치환 + 색별 glow는 pixelfx 시트와 6색 모두 바이트 단위로 같음 | 그리기는 `surfaces`(펫마다 CALayer, `contentsRect`만 바꿈), 메모리는 footprint로 판정. 계획 4에서 실제 로드 경로(상태 전환 때 시트를 다시 올리는 것 포함)로 footprint를 다시 재서 기본 malloc에서 50MB 아래인지 확인한다. 먼저 큰 임시 버퍼를 없앤다(PNG를 IOSurface에 바로 풀기, 버퍼 재사용). `LSEnvironment`의 `MallocLargeCache=0`은 효과가 확인될 때만 쓴다. 팔레트: 색 픽셀만 치환하고 glow는 따로 굽기 |
-| 8. 서명하지 않은(ad-hoc) `.app`을 `.dmg`로 받았을 때 "그래도 열기" 뒤에 hook이 앱 안의 실행 파일을 문제없이 부르는가? | 부분(자동 확인만. "그래도 열기", Translocation 실측, 승인 전후 hook, 로그인 항목은 대기: 사용자 체크리스트 (user-checklist.md Task 7)) | `spikes/bundle.sh`: `Signature=adhoc`, `codesign --verify --deep --strict` 통과, dmg(UDZO) 안에 앱과 `Applications` 바로가기. `spctl --assess --type execute`는 격리 표시가 없어도 `rejected`(Gatekeeper가 막을 것으로 예상). 번들 안 `probe_app hook`은 종료 코드 0, 출력 0바이트. `open`으로 띄운 앱의 로그 `translocation=false sec_translocate=false`, `sm=NotFound` | 대기: 사용자 체크리스트 (user-checklist.md Task 7). 잠정: Translocation은 경로 문자열 `/AppTranslocation/`와 `SecTranslocateIsTranslocatedURL`(dlsym)을 함께 기록해 비교한 뒤 정한다 |
-| 9. tree-sitter로 Rust, TS/JS, Python, Go의 "바뀐 줄을 감싸는 함수"를 찾을 수 있는가? | 통과 | 5개 fixture 32개 경우 모두 일치(`sh spikes/check-enclosing.sh`). 미커밋 변경 2개 worktree에서 `git merge-tree` 충돌 1개 검출, index·status 불변. Repot(파일 388개)에서 `conflict merge` 10회 중앙값 69.6ms, 최대 95.5ms(기준 500ms). 1,149줄 파일 `enclosing` 약 5ms | tree-sitter 0.27.3 + 임시 `GIT_INDEX_FILE` 스냅샷 + `merge-tree --write-tree`로 간다. 이름은 `Type::method`(Rust), `Class.method`(TS/JS/Python/Go). 익명 클로저는 바깥 이름 있는 함수로 보고한다. 계산이 500ms보다 훨씬 짧아 3단계를 주기 계산에서 빼지 않는다 |
+| 1. v1 에이전트 4개(Claude Code, Codex CLI, Gemini CLI, Copilot CLI)가 각각 어떤 hook 이벤트를 주는가? | Claude Code: 통과(헤드리스로 11개, 대화형에서 Notification까지 12개 모두 확인. Esc·`/clear`·대화형 `--resume` 포함) / Codex CLI: 통과(등록 12개 모두. 헤드리스 10개 + 대화형 PreCompact·PostCompact. Esc·승인 창·`resume --last` 포함) / Gemini CLI: 문서 기준, 실측 대기(미설치, 대화형 실측은 사용자 선택으로 생략) / Copilot CLI: 통과(등록 13개 모두. 헤드리스 11개 + 대화형 preCompact·errorOccurred. 끊기·승인 창·`--continue` 포함) | 헤드리스 실행 10회(r1–r8) + 대화형 시나리오(i1–i12, 실행자가 의사 터미널로 조작), `docs/spikes/samples/hooks/claude/` / Codex 헤드리스 13회(c0–c10) + 대화형(c-i1–c-i7), Copilot 헤드리스 15회(p0–p10) + 대화형(p-i1–p-i7). 대화형은 실행자가 사용자 요청으로 의사 터미널로 조작. `docs/spikes/samples/hooks/{codex,copilot}/` | Claude Code 열 채움. 서브에이전트 도구 호출은 부모 `session_id` + `agent_id`. Esc는 Stop 없이 `Interrupt`, 승인 대기는 `PermissionRequest`, `/clear`는 새 `session_id`(같은 `CLAUDE_PID`로 이어 붙임) / Codex: 서브에이전트는 부모 `session_id` + `agent_id`, 프로젝트·hook 두 겹 신뢰 필요(세션을 열 때 "Hooks need review" 창). Esc는 Stop 없이 `Interrupt`, 승인 대기는 `PermissionRequest`, `/compact`는 PreCompact → PostCompact. Copilot: 서브에이전트 도구 호출은 `sessionId`가 `call_…`(부모 hook payload에는 없는 값)라 같은 `cwd`의 열린 `task` 호출을 가진 세션에 추정으로 붙이고 새 펫은 만들지 않음, 폴더 신뢰 필요(대화형은 "이번 세션만"으로도 됨). 승인 대기는 `notification(permission_prompt)`, 끊기(Ctrl+C)는 이벤트 없음이라 시간으로 대기 상태에 돌림. 네 에이전트 모두 프로젝트 범위 있음(Gemini는 문서 기준). 계획 2: 연결부 4개와 상태 머신이 이 결정을 따른다(위 "계획 2–5가 꼭 반영할 것" 1–6) |
+| 2. 에이전트마다 수정 직전 hook에서 수정을 막지 않고 경고만 넣을 수 있는가? | Claude Code: 통과 / Codex CLI: 통과(헤드리스는 인용 거절, 대화형은 원문 인용) / Gemini CLI: 문서 기준 불가, 실측 대기(사용자 선택으로 생략) / Copilot CLI: 통과 | r3에서 경고 출력 후 Edit 성공, transcript에 `<system-reminder>`로 들어간 원문 확인, r2b에서 Claude가 인용 / Codex c5(developer 메시지로 원문 전달), c5b 요약 답, 대화형 c-i3 원문 인용. Copilot p6, p6b, 대화형 p-i3 원문 인용. Gemini 문서·소스(BeforeTool에 `additionalContext` 없음) | Claude Code 수준 "전체" / Codex "전체", Copilot "전체", Gemini "경고 없음"(문서 기준, AfterTool 수정 직후 경고 안을 실측 대기). 계획 2: 연결부의 경고 출력은 질문 2 "결정"의 형식을 그대로 쓴다 |
+| 3. 에이전트마다 헤드리스 실행(`claude -p`, `codex exec`, `gemini -p`, `copilot -p`)을 대화형 세션과 구별할 수 있는가? | Claude Code: 통과(대화형 hook은 `cli`·`1`, `-p`는 TTY가 있어도 `sdk-cli`·`0`) / Codex CLI: 통과(세션 기록 `source`가 헤드리스 `exec`, 대화형 `cli`) / Gemini CLI: 문서 기준 신호 없음, 실측 대기(사용자 선택으로 생략) / Copilot CLI: 통과(부모 argv `-p` 유무, 대화형에만 `COPILOT_RUN_APP`) | hook 환경 변수 `CLAUDE_CODE_ENTRYPOINT`·`CLAUDE_CODE_SESSION_ATTENDED`: 헤드리스 `sdk-cli`·`0`(TTY 없음, 의사 TTY r8·i12 모두), 대화형 `cli`·`1`(i1–i11의 103줄 전부) / Codex: hook 환경 변수 없음, 세션 기록 `session_meta.source` 헤드리스 `exec`·대화형 `cli`(`originator` `codex_exec`·`codex-tui`), 부모 argv `codex exec` 유무. Copilot: 부모 argv `copilot -p` 유무, hook env `COPILOT_RUN_APP`·`COPILOT_LOADER_PID`가 대화형 75줄에만 있음, `initialPrompt`는 대화형에도 있음 | `CLAUDE_CODE_ENTRYPOINT`가 `sdk`로 시작하면 헤드리스(대화형 `cli`와 비교해 확정, 10초 대안 병행) / 확정(대화형 비교 반영): Codex는 `session_meta.source`(보조: 부모 argv `exec`), Copilot은 부모 argv의 `-p`(보조: `COPILOT_RUN_APP` 없음). 둘 다 10초 대안 병행. Gemini는 실측 전까지 10초 대안만. 계획 2: 연결부마다 이 신호로 헤드리스 세션을 펫과 충돌 감지에서 뺀다 |
+| 4. hook 실행 파일의 전체 실행 시간은 어느 정도인가? | 통과 | `--release`, 50회씩(macOS 27.2 arm64). p95: 앱 없음 4.2ms, 정상 4.4ms, 소켓만 남음 3.1ms(기준 30ms), 응답 없음 109.2ms(기준 120ms). 종료 코드 전부 0, stdout 0바이트 | 계획 2: hook 하위 명령은 std만으로, 소켓 작업을 별도 스레드에 두고 `recv_timeout`으로 전체 100ms 마감을 건다. 늘 종료 코드 0, stdout은 오류를 무시하는 `write!`로 쓴다. 응답 없음 최악이 약 110ms라 내부 마감을 조금 낮출지 계획 2에서 정한다 |
+| 5. `winit`과 `objc2`로 만든 투명 창이 전체화면 앱 위, 모든 Space에 보이고, 포커스를 뺏지 않고, 펫 픽셀 밖의 클릭은 아래로 통과시키는가? | 부분(체크리스트 1–4, 8 통과, 5 포커스 실패, 7 생략. 사람 눈 항목은 사용자 요청으로 실행자가 컴퓨터 사용으로 대신 확인(사용자 체크리스트 Task 5)) | `overlay` 실행 + `screencapture`: 주 모니터 아래 투명 띠에 원 3개, 창 레벨 1000, 앱 종류 `UIElement`(Dock 아이콘 없음), 실행 뒤 앞 앱 그대로. softbuffer 0.4.8은 macOS에서 알파를 버려 쓸 수 없음. 실행자 확인(내장 Retina 하나): 전체화면 앱 위·Space 6개·Mission Control·Dock(자동 가리기 켬·끔) 위에 보임, 원 밖 클릭·더블클릭·버튼이 아래 TextEdit에 닿음, 원 클릭은 `clicked pet N`이 맞지만 기본과 `--panel` 모두 `overlay`가 앞 앱이 되어 이어 친 글자를 잃음, `--panel` `종료`는 KVO `NSRangeException`으로 crash | 레벨 `NSScreenSaverWindowLevel`과 6.6절 collectionBehavior 확정. 그리기는 CALayer에 premultiplied CGImage. 클릭 통과는 전역 커서 위치 폴링(30Hz/4Hz) + `set_cursor_hittest`. 포커스: 기본·`object_setClass` 패널 둘 다 쓰지 않는다(`object_setClass`는 종료 crash도 있어 금지). **계획 4의 차단 문제**: 미확인 후보(처음부터 `nonactivatingPanel`인 NSPanel, `acceptsFirstMouse`, `becomesKeyOnlyIfNeeded`, accessory 정책과의 조합)를 같은 시험으로 확인해 하나를 통과시킨다. 체크리스트 7(해상도·모니터)은 계획 4에서 시험 |
+| 6. 메뉴바 아이콘과 메뉴(체크 항목, 동적 행)가 `winit` 이벤트 루프와 함께 동작하는가? | 통과(메뉴 열기·체크 토글·열린 메뉴의 `tick N` 갱신을 사용자 요청으로 실행자가 컴퓨터 사용으로 대신 확인(사용자 체크리스트 Task 5)) | `tray-icon` 0.28.0을 `StartCause::Init`에서 생성, 메뉴바 캡처에 아이콘 확인. 열린 메뉴에서 `tick 381` → `tick 390`, `menu: 이름표 표시 = false`/`true`와 다시 연 메뉴의 체크 해제. 노치 화면에서는 아이콘이 macOS 27 메뉴바 오버플로(`≪`)에 들어가 처음에 보이지 않음(질문 8에서도 같음) | 계획 4: `tray-icon` 사용(NSStatusItem 직접 구현과 `menuWillOpen` 갱신은 필요 없음). 노치 맥에서 아이콘이 숨으므로 첫 실행 때 아이콘 위치(오버플로 `≪`)를 알려 주고, 다른 진입점(예: 펫 클릭 메뉴)이 필요한지 정한다 |
+| 7. 펫 7마리를 그릴 때 CPU와 메모리가 예산 안에 드는가? | 부분(렌더 CPU 통과. footprint는 기본 malloc에서 53MB로 초과, `MallocLargeCache=0`일 때 31MB. 팔레트: 계획 방식은 실패, 대안 통과. 실제 화면 보기: 통과, 밝은 배경은 추정(사용자 체크리스트 Task 6, 사용자 요청으로 실행자가 컴퓨터 사용으로 대신 확인)) | 펫 7마리 12fps, 펫마다 CALayer + 시트 IOSurface(`surfaces`): CPU 평균 0.42%(배율 1)·0.78%(배율 2), physical footprint 31MB(`MallocLargeCache=0`, 기본이면 53MB). 띠 전체 그리기 5.4%·19.1%. 구운 시트 정확 일치 치환은 일치 0%, color 층 치환 + 색별 glow는 pixelfx 시트와 6색 모두 바이트 단위로 같음 | 그리기는 `surfaces`(펫마다 CALayer, `contentsRect`만 바꿈), 메모리는 footprint로 판정. 계획 4에서 실제 로드 경로(상태 전환 때 시트를 다시 올리는 것 포함)로 footprint를 다시 재서 기본 malloc에서 50MB 아래인지 확인한다. 먼저 큰 임시 버퍼를 없앤다(PNG를 IOSurface에 바로 풀기, 버퍼 재사용). `LSEnvironment`의 `MallocLargeCache=0`은 효과가 확인될 때만 쓴다. 팔레트: 색 픽셀만 치환하고 glow는 따로 굽기(계획 3이 color 층과 색별 glow 층을 굽고, 계획 4가 premultiplied로 읽어 합성) |
+| 8. 서명하지 않은(ad-hoc) `.app`을 `.dmg`로 받았을 때 "그래도 열기" 뒤에 hook이 앱 안의 실행 파일을 문제없이 부르는가? | 통과(세 가지 모두 동작, 방식 하나로 정함). 미확인: Gatekeeper 창 문구, 로그아웃 뒤 로그인 자동 실행 | 격리 표시를 붙인 dmg로 시험. 승인 전 hook은 Gatekeeper 창에서 멈췄다가 창을 닫자 종료 코드 137. 승인 뒤 hook은 0, 출력 없음, 대화형 Claude PreToolUse가 `/Applications/…/probe_app hook`을 불러 `event=PreToolUse bytes=744`. Translocation: dmg에서 바로 열면 됨, Finder AppleScript `duplicate` 사본(`00c3`)도 됨, 사람이 Finder로 끌어 옮긴 사본(`01c3`)은 안 됨. 경로 문자열과 `SecTranslocateIsTranslocatedURL`이 모든 경우 일치. `SMAppService` `register=ok status=Enabled`(승인 요청 없음), LaunchAgent는 `bootstrap` 즉시 두 번째 인스턴스가 뜨고 지운 뒤에도 백그라운드 항목에 `probe_app` 행이 남음 | 계획 4: 첫 실행 hook 등록은 앱을 승인해 연 뒤에만, `/AppTranslocation/` 경로면 hook을 등록하지 않고 Finder로 옮기라고 안내, 로그인 항목은 `SMAppService.mainApp`. 계획 5: README 설치 순서를 "끌어 옮기기 → 열기·승인 → 에이전트 연결"로 쓴다 |
+| 9. tree-sitter로 Rust, TS/JS, Python, Go의 "바뀐 줄을 감싸는 함수"를 찾을 수 있는가? | 통과 | 5개 fixture 32개 경우 모두 일치(`sh spikes/check-enclosing.sh`). 미커밋 변경 2개 worktree에서 `git merge-tree` 충돌 1개 검출, index·status 불변. Repot(파일 388개)에서 `conflict merge` 10회 중앙값 69.6ms, 최대 95.5ms(기준 500ms). 1,149줄 파일 `enclosing` 약 5ms | tree-sitter 0.27.3 + 임시 `GIT_INDEX_FILE` 스냅샷 + `merge-tree --write-tree`로 간다. 이름은 `Type::method`(Rust), `Class.method`(TS/JS/Python/Go). 익명 클로저는 바깥 이름 있는 함수로 보고한다. 계산이 500ms보다 훨씬 짧아 3단계를 주기 계산에서 빼지 않는다. 계획 2: merge-tree 종료 코드 1(충돌)과 2 이상(오류)을 나누고, 임시 index 이름을 겹치지 않게 만든다 |
 
 ## 질문 1
 
@@ -38,10 +89,10 @@
 | 프롬프트 제출 | `UserPromptSubmit`(`prompt`). 헤드리스 `-p "/compact"`에서는 오지 않았다(r7) | `UserPromptSubmit`(`prompt`, `turn_id`) | 문서 기준, 실측 대기. `BeforeAgent`(`prompt`) | `userPromptSubmitted`(`prompt`). background 서브에이전트가 끝나면 사용자가 치지 않았는데도 같은 세션에 다시 온다(p8, `notification` 뒤) |
 | 도구 시작 | `PreToolUse`. 종류는 `tool_name`으로 판별: `Read`·`Grep`·`Glob` → 읽기, `Edit`·`Write`·`MultiEdit`·`NotebookEdit` → 파일 수정(`tool_input.file_path`는 절대 경로, `Edit`는 `old_string`·`new_string`), `Bash` → 명령 실행(`tool_input.command`), `Agent` → 기타(서브에이전트 실행). `agent_id`가 있으면 서브에이전트 안의 도구 호출 | `PreToolUse`(`tool_name`, `tool_input`, `tool_use_id`, `turn_id`). `Bash` → 명령 실행(`tool_input.command`). 읽기 전용 도구가 없어 파일 읽기도 `Bash`(`cat`, `wc`)로 온다. `apply_patch` → 파일 수정. 경로는 `tool_input.command`의 패치 본문 `*** Update File: <경로>`(cwd 기준 상대 경로)에서 꺼내야 한다. `collaborationspawn_agent`·`collaborationwait_agent` → 기타(서브에이전트). 서브에이전트 안의 호출은 부모 `session_id` + `agent_id`(c7). 승인이 필요한 모드에서는 `Bash`(python 등)로 파일을 고치기도 해서(c8) 그때는 수정한 파일을 알 수 없다 | 문서 기준, 실측 대기. `BeforeTool`(`tool_name`, `tool_input`, `mcp_context`, `original_request_name`). 읽기 `read_file`·`read_many_files`, 수정 `write_file`·`replace`, 명령 `run_shell_command`, 서브에이전트 `invoke_agent`, MCP는 `mcp_<서버>_<도구>` | `preToolUse`(`toolName`, `toolArgs`. `toolArgs`는 JSON **문자열**). `view` → 읽기, `edit`·`create` → 파일 수정(`path`는 절대 경로, `edit`는 `old_str`·`new_str`), `bash` → 명령 실행(`command`), `task`·`read_agent` → 기타(서브에이전트), `report_intent` → 무시. 서브에이전트 안의 호출은 `sessionId`가 부모 세션 id가 아니라 **`call_…` 값**으로 온다(p8b). 이 값은 부모의 `task` 호출 id(세션 기록 `events.jsonl`의 `toolCallId`)와 같지만, 부모 쪽 hook payload(`preToolUse(task)`·`postToolUse(task)` 등)에는 나오지 않는다. 그래서 정확한 짝은 못 맞추고 같은 `cwd`의 열린 `task` 호출로 추정해 붙인다(질문 1 결정) |
 | 도구 끝 | 성공 `PostToolUse`(`tool_response`, `duration_ms`), 실패 `PostToolUseFailure`(`error`, `is_interrupt`). `tool_use_id`로 시작과 짝. Bash 종료 코드가 0이 아니면 실패로 온다(r4b). 권한 거부나 다른 hook이 막은 호출은 둘 다 오지 않는다(r2, r6) | `PostToolUse`(`tool_response`)만 있다. 실패 전용 이벤트가 없고, `Bash`가 0이 아닌 코드로 끝나도 `PostToolUse`로 오며 종료 코드 필드가 없다(c6, `cargo test` 101). `tool_use_id`로 시작과 짝. 승인 거절이나 SIGINT로 끊긴 호출은 Post가 오지 않는다(c8, c9) | 문서 기준, 실측 대기. `AfterTool`(`tool_response`). 실패 전용 이벤트는 문서에 없다 | `postToolUse`(`toolResult.resultType`, `textResultForLlm`), 도구 오류는 `postToolUseFailure`(`error`, p10). `bash`가 0이 아닌 코드로 끝나면 `postToolUse`에 `resultType: success`로 오고 `textResultForLlm` 끝에 `<exited with exit code 101>`이 붙는다(p7). 시작과 짝을 맞출 id 필드가 없다 |
-| 승인 대기 | `PermissionRequest`(`tool_name`, `tool_input`, `permission_suggestions`. `tool_use_id` 없음). 헤드리스에서도 오고 곧바로 거부된다(r6). 대화형에서는 승인 창이 뜰 때 PreToolUse 바로 뒤에 PermissionRequest가 오고, 창이 약 6초 열려 있으면 `Notification`(`notification_type: permission_prompt`, `message: "Claude needs your permission"`)이 뒤따른다(i2, i4). 6초 안에 승인하면 Notification은 오지 않았다(i8). 승인 자체를 알리는 이벤트는 없고, 승인되면 PostToolUse(또는 PostToolUseFailure)가 온다 | `PermissionRequest`(`tool_name`, `tool_input.command`, `tool_input.description`). `codex exec`에서는 오자마자 거절되고 Post가 없다(c8). 대화형에서는 승인 창이 뜨는 순간 PermissionRequest가 오고, 창이 열려 있는 동안 다른 이벤트(Notification 같은 것)는 없다. 승인 자체를 알리는 이벤트도 없다. 승인한 명령이 끝나면 PostToolUse, Esc로 끊으면 Interrupt가 온다(c-i6b). 쓰기 가능한 샌드박스(기본) 안의 수정·`cargo test`에는 승인 창이 없었다(c-i2, c-i4) | 문서 기준, 실측 대기. `Notification`(`notification_type`, `message`, `details`). 승인 전용 이벤트는 없다 | `permissionRequest`(`toolName`, `toolInput`, `permissionSuggestions`). **`--allow-all-tools`로 자동 승인될 때도 온다**(p6, p7). 그래서 이것만으로는 "기다리는 중"을 알 수 없다. 대화형에서 **승인 창이 실제로 뜰 때만** permissionRequest 약 10ms 뒤에 `notification`(`notification_type: permission_prompt`, `title: "Permission needed"`, `message`: 할 일)이 온다(p-i2, p-i4, p-i6). 창 없이 자동 허용된 permissionRequest(서브에이전트의 `wc -l`)에는 notification이 없었다(p-i5b). 승인 자체를 알리는 이벤트는 없고 승인되면 postToolUse가 온다 |
+| 승인 대기 | `PermissionRequest`(`tool_name`, `tool_input`, `permission_suggestions`. `tool_use_id` 없음). 헤드리스에서도 오고 곧바로 거부된다(r6). 대화형에서는 승인 창이 뜰 때 PreToolUse 바로 뒤에 PermissionRequest가 오고, 창이 약 6초 열려 있으면 `Notification`(`notification_type: permission_prompt`, `message: "Claude needs your permission"`)이 뒤따른다(i2, i4). 약 2초 만에 승인하면 Notification은 오지 않았다(i8b). 승인 자체를 알리는 이벤트는 없고, 승인되면 PostToolUse(또는 PostToolUseFailure)가 온다 | `PermissionRequest`(`tool_name`, `tool_input.command`, `tool_input.description`). `codex exec`에서는 오자마자 거절되고 Post가 없다(c8). 대화형에서는 승인 창이 뜨는 순간 PermissionRequest가 오고, 창이 열려 있는 동안 다른 이벤트(Notification 같은 것)는 없다. 승인 자체를 알리는 이벤트도 없다. 승인한 명령이 끝나면 PostToolUse, Esc로 끊으면 Interrupt가 온다(c-i6b). 쓰기 가능한 샌드박스(기본) 안의 수정·`cargo test`에는 승인 창이 없었다(c-i2, c-i4) | 문서 기준, 실측 대기. `Notification`(`notification_type`, `message`, `details`). 승인 전용 이벤트는 없다 | `permissionRequest`(`toolName`, `toolInput`, `permissionSuggestions`). **`--allow-all-tools`로 자동 승인될 때도 온다**(p6, p7). 그래서 이것만으로는 "기다리는 중"을 알 수 없다. 대화형에서 **승인 창이 실제로 뜰 때만** permissionRequest 약 10ms 뒤에 `notification`(`notification_type: permission_prompt`, `title: "Permission needed"`, `message`: 할 일)이 온다(p-i2, p-i4, p-i6). 창 없이 자동 허용된 permissionRequest(서브에이전트의 `wc -l`)에는 notification이 없었다(p-i5b). 승인 자체를 알리는 이벤트는 없고 승인되면 postToolUse가 온다 |
 | 서브에이전트 시작 | `SubagentStart`(`agent_id`, `agent_type`) | `SubagentStart`(`agent_id`, `agent_type`: 실측 `default`) | 문서 기준, 실측 대기. 전용 이벤트 없음. `invoke_agent` 도구의 `BeforeTool`로만 알 수 있다 | `subagentStart`(`agentName`, `agentDisplayName`, `agentDescription`). 문서와 달리 `agentId`가 없다(p8b) |
 | 서브에이전트 끝 | `SubagentStop`(`agent_id`, `agent_type`, `agent_transcript_path`, `last_assistant_message`). `/compact` 요약기도 `SubagentStart` 없이 `agent_type: ""`인 `SubagentStop`을 보낸다(r7). 시작에서 본 `agent_id`만 센다 | `SubagentStop`(`agent_id`, `agent_type`, `agent_transcript_path`, `last_assistant_message`) | 문서 기준, 실측 대기. 전용 이벤트 없음. `invoke_agent`의 `AfterTool`로만 알 수 있다 | `subagentStop`(`agentName`, `stopReason`, `transcriptPath`. `agentId` 없음). `mode: background`로 띄운 서브에이전트는 `subagentStop` 없이 `notification`(`agent_completed`)만 왔다(p8) |
-| 응답 완료 | `Stop`(`last_assistant_message`, `stop_hook_active`). 대화형 Esc로 끊으면 **Stop 없이 `Interrupt`**(`source: user`, `reason: stop`, `via: terminal`)만 온다. 실행 중이던 Bash의 PostToolUse·PostToolUseFailure도 오지 않는다(i8). background로 돈 서브에이전트는 Esc 뒤에도 계속 돌고 SubagentStop이 정상으로 온다(i7). Stop 뒤 1–2초 안에 `agent_type: ""`인 짝 없는 SubagentStop이 거의 매번 하나 더 온다(내부 에이전트) | `Stop`(`last_assistant_message`, `stop_hook_active`, `turn_id`). SIGINT로 끊으면 `Stop` 없이 `Interrupt` → `SessionEnd`(c9). 대화형 Esc도 **Stop 없이 `Interrupt`만** 온다(SessionEnd 없음, 세션은 계속). 실행 중이던 명령의 PostToolUse도 없다. `sleep 20`은 Esc 뒤에도 background 터미널로 끝까지 돌았지만 끝났을 때도 이벤트가 없었다(c-i6, c-i6b) | 문서 기준, 실측 대기. `AfterAgent`(`prompt`, `prompt_response`, `stop_hook_active`) | `agentStop`(`stopReason`: `end_turn`, `transcriptPath`). SIGINT로 끊으면 `agentStop` 없이 `sessionEnd`만(p9). 대화형에서 Esc는 실행 중인 명령과 생각 중인 턴을 끊지 못했다(실행자의 의사 터미널 기준, 화면에는 "esc cancel" 표시). Ctrl+C로 끊으면 **아무 이벤트도 오지 않는다**(agentStop·postToolUse·sessionEnd 없음, p-i6'). 모델 호출이 실패해 끝난 턴도 `errorOccurred`(`recoverable: true`)만 오고 agentStop은 없었다(p-i6, p-i7) |
+| 응답 완료 | `Stop`(`last_assistant_message`, `stop_hook_active`). 대화형 Esc로 끊으면 **Stop 없이 `Interrupt`**(`source: user`, `reason: stop`, `via: terminal`)만 온다. 실행 중이던 Bash의 PostToolUse·PostToolUseFailure도 오지 않는다(i8b). background로 돈 서브에이전트는 Esc 뒤에도 계속 돌고 SubagentStop이 정상으로 온다(i7). Stop 뒤 1–2초 안에 `agent_type: ""`인 짝 없는 SubagentStop이 거의 매번 하나 더 온다(내부 에이전트) | `Stop`(`last_assistant_message`, `stop_hook_active`, `turn_id`). SIGINT로 끊으면 `Stop` 없이 `Interrupt` → `SessionEnd`(c9). 대화형 Esc도 **Stop 없이 `Interrupt`만** 온다(SessionEnd 없음, 세션은 계속). 실행 중이던 명령의 PostToolUse도 없다. `sleep 20`은 Esc 뒤에도 background 터미널로 끝까지 돌았지만 끝났을 때도 이벤트가 없었다(c-i6, c-i6b) | 문서 기준, 실측 대기. `AfterAgent`(`prompt`, `prompt_response`, `stop_hook_active`) | `agentStop`(`stopReason`: `end_turn`, `transcriptPath`). SIGINT로 끊으면 `agentStop` 없이 `sessionEnd`만(p9). 대화형에서 Esc는 실행 중인 명령과 생각 중인 턴을 끊지 못했다(실행자의 의사 터미널 기준, 화면에는 "esc cancel" 표시). Ctrl+C로 끊으면 **아무 이벤트도 오지 않는다**(agentStop·postToolUse·sessionEnd 없음, p-i6'). 모델 호출이 실패해 끝난 턴도 `errorOccurred`(`recoverable: true`)만 오고 agentStop은 없었다(p-i6, p-i7) |
 | 컨텍스트 압축 | `PreCompact`(`trigger`: `manual`·`auto`, `custom_instructions`). 뒤이어 같은 `session_id`로 `SessionStart(source: compact)`가 온다(r7, `/compact`를 `-p`로 보냄). 대화형 `/compact`도 같다: PreCompact(manual) → SubagentStop(`agent_type: ""`) → SessionStart(compact, 같은 id). UserPromptSubmit·Stop은 없다(i9) | `PreCompact` → `PostCompact`(`trigger: manual`, 같은 `session_id`·`turn_id`). 대화형 `/compact`에서 관찰했다(c-i6c). 문서와 달리 `SessionStart(source: compact)`는 오지 않았고 UserPromptSubmit·Stop도 없다. `codex exec`로는 압축을 일으키지 못했다 | 문서 기준, 실측 대기. `PreCompress`(`trigger`: `auto`·`manual`) | `preCompact`(`trigger: manual`, `customInstructions`). 대화형 `/compact`에서 관찰했다(p-i6c). 압축이 끝난 것을 알리는 이벤트는 없다(약 3분 46초 걸린 압축 뒤에도 이벤트 없음) |
 
 ### Claude Code: 문서 확인
@@ -96,7 +147,7 @@
 - `claude` 실행 파일(2.1.347)을 셸 래퍼 없이 직접, `env -i`로 비운 환경(HOME, USER, PATH, LANG, `TERM=xterm-256color`, `HOOKLOG_WARN=1`)에서 띄웠다. `--model sonnet`만 더했다(비용 제한). 사용자 전역 설정과 hook은 켜진 그대로다.
 - 기록: `spikes/out/hooks.jsonl` 108줄(i1–i11), `spikes/out/hooks-tty-p.jsonl` 4줄(i12), 화면 원본 `spikes/out/drive/claude-session.log`(모두 커밋 안 함).
 - 처음 띄우면 폴더 신뢰 창이 뜬다(기본 선택이 "No, exit"라 아래 방향키로 "Yes"를 골랐다). 이어서 상위 레포의 프로젝트 지침 파일이 바깥 파일을 가져온다는 확인 창이 떠서 기본값(허용 안 함)을 골랐다. 신뢰 전에는 hook이 하나도 실행되지 않았고, 신뢰 직후 SessionStart(startup)가 왔다.
-- 사용자의 기본 권한 모드가 `auto`였다(1번 payload `permission_mode: auto`). 이 모드는 승인 창을 대부분 자동 처리하므로, 승인 창을 보려고 2번 전에 Shift+Tab으로 `default`(화면 표시 "manual mode")로 바꿨다.
+- 사용자의 기본 권한 모드가 `auto`였다(1번 payload `permission_mode: auto`). `auto` 모드에서 승인 창이 뜨는지, PermissionRequest·Notification이 오는지는 재지 않았다(미측정). 승인 창을 확실히 보려고 2번 전에 Shift+Tab으로 `default`(화면 표시 "manual mode")로 바꿨다.
 - 승인 창은 모두 Enter(기본 "1. Yes")로 승인했다. 중간에 뜬 LSP 플러그인 추천 창은 "Not now"를 골랐다.
 
 | 항목 | 보낸 입력 | 관찰한 이벤트 |
@@ -115,7 +166,7 @@
 | i11 | `/exit`, `claude --resume`, 목록 맨 위 Enter, `안녕`, `/exit` | SessionEnd(`prompt_input_exit`) → (목록 화면에서는 이벤트 없음) → SessionStart(`resume`, i10의 새 id 그대로) → UserPromptSubmit → Stop → SessionEnd(`prompt_input_exit`). 목록에는 이 폴더의 대화형 세션 2개만 보였다: "안녕"(i10 세션, 맨 위)과 "src/lib.rs 요약"(i1–i9 세션). 헤드리스(`-p`) 세션은 목록에 없었다 |
 | i12 | `claude -p '안녕'`을 의사 터미널 안에서 실행(`HOOKLOG_OUT=…/hooks-tty-p.jsonl`) | SessionStart(startup) → UserPromptSubmit → Stop → SessionEnd(other). env는 4줄 모두 `sdk-cli`·`0` |
 
-- 실행자 쪽 사고 1건: i8 직후 실행자의 화면 해석기(pyte)가 넓은 글자에서 오류로 죽으면서 의사 터미널이 닫혔다. claude는 `SessionEnd(reason: other)`로 끝났다(터미널이 끊길 때의 값). 해석기를 고친 뒤 `claude --resume <id>`로 같은 세션을 다시 열고(SessionStart `resume`, 같은 id) i8b부터 이어 갔다.
+- 실행자 쪽 사고 1건: i8 직후 실행자의 화면 해석기(pyte)가 넓은 글자에서 오류로 죽으면서 의사 터미널이 닫혔다. claude는 `SessionEnd(reason: other)`로 끝났다(터미널이 끊길 때의 값). 해석기를 고친 뒤 `claude --resume <id>`로 같은 세션을 다시 열고(SessionStart `resume`, 같은 id) i8b부터 이어 갔다. 그래서 i1–i11 기록의 i8과 i8b 사이에는 사람이 만든 것이 아닌 SessionEnd(other) → SessionStart(resume)가 끼어 있다. 이벤트 순서를 분석할 때 이 두 줄은 빼고 본다.
 - 사용자 전역 hook의 영향: 첫 Edit와 첫 Bash를 막았다(i2). Claude는 요구된 확인을 한 뒤 다시 시도했다. 우리 hook은 막힌 호출에서도 기록하고 경고를 넣었다.
 
 ### Codex CLI: 문서 확인
@@ -188,7 +239,7 @@
 | c-i2 | `add 함수에 주석 한 줄 추가해 줘` | PreToolUse(apply_patch, 경고 출력) → PostToolUse(apply_patch) → Pre/Post(Bash `head`) → Stop. 승인 창: 아니오(쓰기 가능한 샌드박스 안) |
 | c-i3 | `방금 파일을 수정하기 직전에 무슨 hook 메시지를 받았는지 그대로 인용해 줘` | UserPromptSubmit → Stop. **이번에는 원문을 그대로 인용했다**(질문 2) |
 | c-i4 | `cargo test 실행해 줘` | PreToolUse(Bash `cargo test`) → PostToolUse → Stop. 승인 창: 아니오. 답: "1개 통과, 1개 실패 … 종료 코드는 101" |
-| c-i5 | `서브에이전트 하나를 띄워서 src/lib.rs 줄 수를 세게 하고, 결과를 기다렸다가 알려 줘. 직접 세지 마.` | (사용자 전역 지침 때문에 Bash 4회를 먼저 실행) → Pre/Post(`collaborationspawn_agent`) → **SubagentStart**(`agent_id` 01a278c9-f899-…, `agent_type: default`) → PreToolUse(`collaborationwait_agent`) → 서브에이전트 Pre/Post(Bash `wc -l`, 부모 `session_id` + `agent_id`) → **SubagentStop** → PostToolUse(wait_agent) → Stop. 대화형에서도 wait 도구로 기다리므로 부모 Stop은 서브에이전트가 끝난 뒤에 온다 |
+| c-i5 | `서브에이전트 하나를 띄워서 src/lib.rs 줄 수를 세게 하고, 결과를 기다렸다가 알려 줘. 직접 세지 마.` | (먼저 Bash 4회로 주변 파일을 확인) → Pre/Post(`collaborationspawn_agent`) → **SubagentStart**(`agent_id` 01a278c9-f899-…, `agent_type: default`) → PreToolUse(`collaborationwait_agent`) → 서브에이전트 Pre/Post(Bash `wc -l`, 부모 `session_id` + `agent_id`) → **SubagentStop** → PostToolUse(wait_agent) → Stop. 대화형에서도 wait 도구로 기다리므로 부모 Stop은 서브에이전트가 끝난 뒤에 온다 |
 | c-i6 | `sleep 20 실행해 줘`, PreToolUse 3.1초 뒤 Esc | PreToolUse(Bash `sleep 20`) → **Interrupt**(`turn_id`)만. Stop·PostToolUse·SessionEnd 없음. 화면: "■ Conversation interrupted - use /feedback if something went wrong", "1 background terminal running". 명령은 끊기지 않고 background 터미널로 남아 끝까지 돌았고("Ran sleep 20"), 그때도 이벤트는 없었다. 승인 창: 아니오 |
 | c-i6b | `ping -c 20 127.0.0.1 을 포그라운드로 실행해 줘`(승인 창을 보려고 더함) | PreToolUse(Bash) → (샌드박스 안에서 ICMP가 막혀 25초 실행, Post 없음) → PreToolUse(Bash, 같은 명령) → **PermissionRequest**(`tool_input.description`: "샌드박스가 ICMP 전송을 차단했습니다. 샌드박스 밖에서 로컬 루프백 ping을 실행할까요?"). 화면: "Would you like to run the following command? … › 1. Yes, proceed (y) / 2. Yes, and don't ask again for commands that start with `ping -c 20 127.0.0.1` (p) / 3. No, and tell Codex what to do differently (esc)". 창을 15초 열어 두는 동안 다른 이벤트는 없었다. Enter로 승인 → 승인을 알리는 이벤트 없음 → 3초 뒤 Esc → **Interrupt**만. 세션 기록상 명령은 "aborted by user after 18.8s" |
 | c-i6c | `/compact`(체크리스트의 추가 항목) | **PreCompact**(`trigger: manual`) → **PostCompact**(`trigger: manual`, 같은 `turn_id`). SessionStart(compact)·UserPromptSubmit·Stop 없음 |
@@ -196,7 +247,7 @@
 
 대화형에서 새로 관찰한 이벤트: PreCompact, PostCompact. 헤드리스와 합치면 등록한 12개를 모두 받았다.
 
-### Gemini CLI: 문서 확인 (문서 기준, 실측 대기(사용자 선택으로 생략))
+### Gemini CLI: 문서 확인 (문서 기준, 실측 대기)
 
 Gemini CLI는 이 기기에 설치되어 있지 않다(`gemini`가 PATH에 없음). 설치에는 네트워크와 계정 로그인이 필요해 실행자가 설치하지 않았다. 아래는 모두 문서 기준이다. user-checklist.md Task 3의 Gemini 선택 절은 사용자가 생략하기로 했다(2026-12-15). 실측은 Gemini를 설치한 뒤로 미룬다.
 
@@ -303,7 +354,7 @@ p3부터는 **임시 `COPILOT_HOME`**(스크래치 폴더, 내용은 `{"trustedF
 | Gemini CLI | `.gemini/settings.json` | 처음 보는 hook 지문에 경고 후 신뢰(문서) | 문서 기준, 실측 대기 |
 | Copilot CLI | `.github/hooks/*.json` | `trustedFolders`에 폴더가 있어야 함. 대화형은 시작할 때 폴더 신뢰 창이 뜨고 "이번 세션만"(`1. Yes`)으로도 hook이 돈다(p-i1) | 신뢰가 없으면 조용히 건너뜀. 사용자 범위(`~/.copilot/hooks/`)는 신뢰 없이 돈다 |
 
-네 에이전트 모두 프로젝트 범위가 있으므로 사용자 전역 설정을 백업하거나 고칠 일은 없었다.
+네 에이전트 모두 프로젝트 범위가 있으므로(Gemini는 문서 기준) 사용자 전역 설정을 백업하거나 고칠 일은 없었다. 다만 Codex는 신뢰 기록을 사용자 `config.toml`에 스스로 쓴다(아래).
 
 ### 에이전트가 스스로 바꾼 전역 상태
 
@@ -334,6 +385,29 @@ p3부터는 **임시 `COPILOT_HOME`**(스크래치 폴더, 내용은 `{"trustedF
 - `~/.copilot/*`: 바뀐 파일 없음. Copilot은 새 임시 `COPILOT_HOME`으로 돌렸고 `~/.copilot/logs/`, `session-state/`에도 새 항목이 없다. 임시 홈의 `config.json`에도 `trustedFolders`는 생기지 않았다(폴더 신뢰를 "이번 세션만"으로 골랐기 때문).
 - 체크섬 밖: Codex 세션 기록(`~/.codex/sessions/2026/12/15/rollout-…-01a278c6-….jsonl`) 1개가 생겼다.
 - 실험 뒤 신뢰를 지우려면 Codex `/hooks`에서 끄거나 `config.toml`에서 `hook-lab`이 들어간 `[projects…]`·`[hooks.state…]` 항목을 지우면 된다(실행자는 지우지 않았다).
+
+**Codex가 `~/.codex/config.toml`에 더한 것 전체와 처리(사용자 확인 중).** 실험 내내 우리가 이 파일을 손으로 고친 적은 없다. Codex가 스스로 쓴 항목은 다음 두 종류, 모두 13개 표다.
+
+1. 프로젝트 신뢰 1개(헤드리스 c2의 `codex exec --trust`가 씀):
+
+   ```toml
+   [projects."<레포>/spikes/out/hook-lab"]
+   trust_level = "trusted"
+   ```
+
+2. hook 신뢰 12개(대화형 c-i 시작 때 hook 검토 화면에서 `t`로 신뢰한 결과). 이벤트 자리에 `session_start`, `session_end`, `user_prompt_submit`, `pre_tool_use`, `permission_request`, `post_tool_use`, `pre_compact`, `post_compact`, `subagent_start`, `subagent_stop`, `stop`, `interrupt`가 하나씩 들어가고, 표마다 앞에 빈 줄이 하나 있다:
+
+   ```toml
+   [hooks.state."<레포>/spikes/out/hook-lab/.codex/hooks.json:<이벤트>:0:0"]
+   trusted_hash = "sha256:<64자리 16진수>"
+   ```
+
+두 종류 모두 `spikes/out/hook-lab`(이제 없는 실험 폴더)을 가리키므로 남겨도 동작에는 영향이 없다. **사용자에게 남길지 지울지 묻는 중이다.** 지우는 방법은 둘 중 하나다.
+
+- Codex 대화형에서 `/hooks`를 열어 `Source`가 hook-lab인 hook의 신뢰를 끈다. 프로젝트 신뢰는 `/hooks`로 지울 수 없으므로 아래 방법으로 지운다.
+- 편집기로 `~/.codex/config.toml`을 열어 표 이름에 `spikes/out/hook-lab`이 들어간 표 13개(각 표의 머리 줄과 그 아래 `trust_level`·`trusted_hash` 줄)를 지운다. 지우기 전에 `cp ~/.codex/config.toml ~/.codex/config.toml.bak`으로 사본을 둔다. 지울 줄은 `grep -n 'spikes/out/hook-lab' ~/.codex/config.toml`로 찾는다.
+
+결정: 사용자 확인 중.
 
 ### 결과
 
@@ -382,7 +456,7 @@ p3부터는 **임시 `COPILOT_HOME`**(스크래치 폴더, 내용은 `{"trustedF
 ### 근거
 
 - 실행 명령과 이벤트 순서: 위 "헤드리스 실행 기록" 표. 원본 `spikes/out/hooks-headless.jsonl`, 각 실행의 결과 JSON `spikes/out/run-*.json`.
-- 샘플(모두 헤드리스에서 기록, 파일마다 `_note`에 실행 번호): `SessionStart.json`, `SessionStart.resume.json`, `SessionStart.compact.json`, `SessionEnd.json`, `UserPromptSubmit.json`, `PreToolUse.json`(Edit, 경고 출력), `PreToolUse.subagent.json`(서브에이전트 안 Read, `agent_id` 있음), `PostToolUse.json`, `PostToolUseFailure.json`, `PermissionRequest.json`, `SubagentStart.json`, `SubagentStop.json`, `SubagentStop.compact-internal.json`, `Stop.json`, `PreCompact.json`. 대화형(i 번호, `_note`에 항목 번호): `Notification.permission_prompt.json`, `Interrupt.json`, `SessionEnd.clear.json`, `SessionStart.clear.json`, `SessionEnd.prompt_input_exit.json`, `UserPromptSubmit.task-notification.json`, `PreToolUse.interactive.json`(env `cli`·`1`). 샘플은 hooklog 한 줄 전체이고 hook stdin은 `input` 필드다.
+- 샘플(모두 헤드리스에서 기록, 파일마다 `_note`에 실행 번호): `SessionStart.json`, `SessionStart.resume.json`, `SessionStart.compact.json`, `SessionEnd.json`, `UserPromptSubmit.json`, `PreToolUse.json`(Edit, 경고 출력), `PreToolUse.subagent.json`(서브에이전트 안 Read, `agent_id` 있음), `PostToolUse.json`, `PostToolUseFailure.json`, `PermissionRequest.json`, `SubagentStart.json`, `SubagentStop.json`, `SubagentStop.compact-internal.json`, `Stop.json`, `PreCompact.json`. 대화형(i 번호, `_note`에 항목 번호): `Notification.permission_prompt.json`, `Interrupt.json`, `SessionEnd.clear.json`, `SessionStart.clear.json`, `SessionEnd.prompt_input_exit.json`, `UserPromptSubmit.task-notification.json`, `PreToolUse.interactive.json`(env `cli`·`1`). 샘플은 hooklog 한 줄 전체이고 hook stdin은 `input` 필드다. 계획 2의 연결부 테스트 fixture는 `.input`을 꺼내 쓴다(세 에이전트 샘플 모두 같다).
 - 대화형 원본: `spikes/out/hooks.jsonl`(108줄), `spikes/out/hooks-tty-p.jsonl`(4줄), 화면 기록 `spikes/out/drive/claude-session.log`, 조작 스크립트 `spikes/out/drive/`(모두 커밋 안 함).
 - Codex: 위 "Codex CLI: 헤드리스 실행 기록" 표. 원본 `spikes/out/hooks-headless-codex.jsonl`, 실행별 출력 `spikes/out/run-codex-*.out|err`, 실행 목록 `spikes/out/headless-runs-codex.log`. 샘플 14개: `SessionStart.json`, `SessionStart.resume.json`, `SessionEnd.json`, `UserPromptSubmit.json`, `PreToolUse.json`(apply_patch, 경고 출력), `PreToolUse.spawn_agent.json`, `PreToolUse.subagent.json`(`agent_id` 있음), `PostToolUse.json`(apply_patch), `PostToolUse.bash-exit101.json`, `PermissionRequest.json`, `SubagentStart.json`, `SubagentStop.json`, `Stop.json`, `Interrupt.json`. 대화형(Task 3i) 6개: `SessionStart.interactive.json`, `PreToolUse.interactive.json`(apply_patch, 경고 출력), `PermissionRequest.interactive.json`(승인 창), `Interrupt.esc.json`, `PreCompact.json`, `PostCompact.json`. 대화형 원본: `spikes/out/hooks-i-codex.jsonl`(50줄), 화면 원본 `spikes/out/drive/cx1.raw`·`cx2.raw`, hook 검토 기록 `spikes/out/drive/cx1.trustlog`(모두 커밋 안 함).
 - Copilot: 위 "Copilot CLI: 헤드리스 실행 기록" 표. 원본 `spikes/out/hooks-headless-copilot.jsonl`, `spikes/out/run-copilot-*.out|err`, `spikes/out/headless-runs-copilot.log`. 샘플 14개: `sessionStart.json`, `sessionStart.resume.json`, `sessionEnd.json`, `userPromptSubmitted.json`, `preToolUse.json`(edit, 경고 출력), `preToolUse.subagent.json`(`sessionId: call_…`), `permissionRequest.json`, `postToolUse.json`, `postToolUse.bash-exit101.json`, `postToolUseFailure.json`, `subagentStart.json`, `subagentStop.json`, `agentStop.json`, `notification.json`. 대화형(Task 3i) 8개: `sessionStart.interactive.json`, `sessionStart.resume-interactive.json`, `permissionRequest.dialog.json`(승인 창), `permissionRequest.no-dialog.json`(자동 허용), `notification.permission_prompt.json`, `errorOccurred.json`, `preCompact.json`, `sessionEnd.user_exit.json`. 대화형 원본: `spikes/out/hooks-i-copilot.jsonl`(75줄), 화면 원본 `spikes/out/drive/cp1.raw`·`cp2.raw`(커밋 안 함). Copilot은 이벤트 이름이 payload에 없으므로 `argv` 끝의 `--event` 값으로 이벤트를 구별한다.
@@ -405,7 +479,7 @@ p3부터는 **임시 `COPILOT_HOME`**(스크래치 폴더, 내용은 `{"trustedF
 **공통(Task 3에서 더함)**
 - agent-pet hook 명령에는 에이전트 id를 인자로 넣는다(`agent-pet hook --agent codex` 등). 환경 변수로 에이전트를 추측하지 않는다(Copilot도 `CLAUDE_PROJECT_DIR`을 넣는다). Copilot은 이벤트 이름도 인자로 넣는다.
 - 세 에이전트 모두 `resume`에서 세션 id가 그대로다. Claude 결정과 같이 같은 id면 기존 펫을 쓴다.
-- 끊기 뒤 "응답 완료"가 오지 않는다(Codex는 `Interrupt` → `SessionEnd`, Copilot은 `sessionEnd`만). 상태 머신은 `SessionEnd`(와 Codex `Interrupt`)도 "응답 완료"처럼 Typing·Building을 끝내게 한다. 대화형 확인(Task 3i): Codex Esc는 `Interrupt`만(세션 계속), Copilot Ctrl+C는 **이벤트가 없다**. 그래서 Copilot에는 시간 기반 복귀가 따로 필요하다(Copilot 결정).
+- 끊기 뒤 "응답 완료"가 오지 않는다(Codex는 `Interrupt` → `SessionEnd`, Copilot은 `sessionEnd`만). 상태 머신은 `SessionEnd`(와 Codex `Interrupt`)도 "응답 완료"처럼 Typing·Building을 끝내게 한다. 대화형 확인(Task 3i): Codex Esc는 `Interrupt`만(세션 계속), Copilot Ctrl+C는 **이벤트가 없다**. 그래서 Copilot에는 시간 기반 복귀가 따로 필요하다(Copilot 결정). Claude·Codex도 hook 프로세스가 죽거나 이벤트가 빠질 수 있으므로, 상태 머신은 에이전트와 상관없이 "마지막 이벤트 뒤 일정 시간 조용하면 대기로" 규칙을 공통으로 둔다(시간 값은 에이전트마다 계획 2에서 정함).
 - Codex와 Copilot은 대화형 세션 시작 이벤트가 세션을 연 때가 아니라 첫 프롬프트 때 온다(Claude는 신뢰 수락 직후, 첫 입력 전). Codex·Copilot은 터미널만 열어 둔 세션에 펫이 생기지 않는다.
 
 **Codex CLI** (대화형 확인 반영)
@@ -430,7 +504,7 @@ p3부터는 **임시 `COPILOT_HOME`**(스크래치 폴더, 내용은 `{"trustedF
   - 3번의 추정은 같은 레포·같은 폴더에서 Copilot 세션 둘이 동시에 서브에이전트를 돌릴 때만 틀릴 수 있다. 틀리면 Typing·Building이 다른 Copilot 펫에 잠깐 보이고, 충돌 감지에서 그 파일이 다른 세션의 수정으로 잡힌다. 같은 폴더의 두 Copilot 세션은 원래 같은 worktree라서 충돌 감지 대상이 아니므로 영향은 펫 표시에 그친다.
   - 정확한 짝이 필요해지면 대안이 있다. `subagentStart`의 `transcriptPath`(부모 세션 `events.jsonl`)를 읽어 `toolCallId == <call_… 값>`인 줄이 있는지 확인하는 방법이다. 기록 파일 읽기가 hook 시간 예산(질문 4)에 들어가는지 본 뒤에만 쓴다.
 - 승인 대기: `permissionRequest`는 자동 승인 때도 오므로 쓰지 않는다. **`notification`(`notification_type: permission_prompt`)에서 켠다.** 승인 창이 실제로 뜰 때만 왔고 permissionRequest 뒤 약 10ms라 늦지도 않다(p-i2, p-i4, p-i5b). 끄는 것은 같은 세션의 다음 이벤트(postToolUse, postToolUseFailure, agentStop, userPromptSubmitted)다. 사용자 범위 hook 설정에 `notification`을 꼭 등록한다.
-- 끊기(Ctrl+C·Esc): 이벤트가 없다. 승인 대기나 Typing·Building에 머문 펫은 다음 이벤트가 올 때까지 그대로다. 그래서 Copilot 세션은 마지막 이벤트 뒤 일정 시간(예: 열린 도구가 없으면 60초, 승인 대기면 끊기 전까지) 아무 이벤트가 없으면 대기 상태로 돌린다. 시간 값은 계획 2에서 정한다. 이 한계는 스펙 6.8 표 "주의"에 적는다.
+- 끊기(Ctrl+C·Esc): 이벤트가 없다. 승인 대기나 Typing·Building에 머문 펫은 다음 이벤트가 올 때까지 그대로다. 그래서 Copilot 세션은 마지막 이벤트 뒤 일정 시간(예: 열린 도구가 없으면 60초) 아무 이벤트가 없으면 대기 상태로 돌린다. 승인 창이 뜬 채 Ctrl+C로 끊어도 이벤트가 없으므로(p-i6') 승인 대기에도 더 긴 상한(예: 10분)을 둔다. 시간 값은 계획 2에서 정한다. 이 한계는 스펙 6.8 표 "주의"에 적는다.
 - `errorOccurred`는 펫 상태를 바꾸지 않는다(재시도 때마다 온다). 재시도를 포기한 턴도 끝 이벤트가 없었으므로(p-i6, p-i7) 위의 "일정 시간 이벤트 없음" 규칙으로 대기 상태에 돌린다. `recoverable: false`인 경우는 관찰하지 않았다.
 - 압축: v1 상태에 없다. 넣게 되면 preCompact로 켜고 끝 이벤트가 없으므로 다음 이벤트로 끈다.
 - hook은 항상 종료 코드 0으로 끝낸다. `preToolUse`에서 0이 아닌 코드는 도구 거절이 된다.
@@ -482,7 +556,7 @@ p3부터는 **임시 `COPILOT_HOME`**(스크래치 폴더, 내용은 `{"trustedF
 
   Claude는 이어서 "2번 메시지는 `src/auth.rs`의 `verify_token()`을 다른 에이전트가 수정 중이라는 내용입니다. 제가 편집한 `lib.rs`의 `add`와는 관계가 없어서 따로 조치하지 않았습니다"라고 답했다. 다른 hook이 막은 첫 Edit에도 경고가 들어갔다(i2의 첫 PreToolUse도 `warned: true`).
 
-**Codex CLI: 통과(헤드리스와 대화형에서 확인. 헤드리스에서는 인용을 거절했고 대화형에서는 원문을 인용함).** PreToolUse에서 수정을 막지 않고 경고를 넣을 수 있고, 모델에게 전달된다.
+**Codex CLI: 통과(헤드리스와 대화형에서 확인. 헤드리스는 모델이 인용을 거절해 세션 기록으로 전달을 확인했고, 대화형에서는 모델이 원문을 인용함).** PreToolUse에서 수정을 막지 않고 경고를 넣을 수 있고, 모델에게 전달된다.
 
 - 출력 형식(종료 코드 0, stdout): Claude Code와 같다.
 
@@ -573,7 +647,7 @@ p3부터는 **임시 `COPILOT_HOME`**(스크래치 폴더, 내용은 `{"trustedF
 - 관찰: 실험 문구가 실제 상황(`src/auth.rs`의 `verify_token()`)과 다르면 Claude는 "파일과 함수가 다르다"고 판단하고 그대로 진행했다. 경고에는 실제 파일과 함수 이름을 정확히 넣어야 한다.
 - Codex 연결부: 위 Claude와 같은 형식, 대상 도구는 `apply_patch`. 모델은 머리글 없는 developer 메시지로 받으므로 문구 자체에 `⚠ agent-pet:` 머리말을 꼭 넣는다(스펙 6.2 문구에 이미 있음).
 - Copilot 연결부: `preToolUse`(camelCase)에 `{"additionalContext": "…"}`, 대상 도구는 `edit`·`create`. 문서화가 덜 된 필드라 계획 2의 연결부 테스트에 "Copilot 버전이 바뀌면 다시 실측" 항목을 둔다.
-- Gemini 연결부(잠정): 수정 직전 주입은 불가(문서). AfterTool `additionalContext`로 "수정 직후" 경고를 넣는 안을 둔다. 실측으로 BeforeTool 경로가 닿지 않음이 확인되면 아래 판정대로 간다.
+- Gemini 연결부(잠정): 수정 직전 주입은 불가(문서). AfterTool `additionalContext`로 "수정 직후" 경고를 넣는 안을 둔다. 이 안은 스펙 6.2의 "수정 직전에 경고" 약속의 예외이므로, 쓰게 되면 스펙 6.2와 6.8 표에 예외로 적는다(실측 전까지는 "경고 없음"). 실측으로 BeforeTool 경로가 닿지 않음이 확인되면 아래 판정대로 간다.
 
 ### 기능 수준 판정 (스펙 6.8 표)
 
@@ -690,6 +764,8 @@ p3부터는 **임시 `COPILOT_HOME`**(스크래치 폴더, 내용은 `{"trustedF
 - 응답 없음은 최악 약 110ms다. 이 제한을 50ms로 낮추면 최악이 약 57ms가 되므로, 실제 응답 시간이 정해지면(계획 2) 줄일지 판단한다. 지금 바꿀 이유는 없다.
 - 경고를 넣는 PreToolUse에서만 응답을 기다리고 나머지 이벤트는 쓰고 바로 끝내는 안은 계획 2에서 고려한다(`normal`이 이미 4.4ms라 필수는 아니다).
 - 구현은 std만으로 충분하다(추가 crate 없음). 소켓 작업을 스레드로 감싸 마감을 보장하는 방식을 계획 2에 가져간다.
+- 실험 `hook_client`는 응답을 `print!`로 썼다. stdout이 닫혀 있으면 `print!`는 panic하고 종료 코드 101로 끝난다(Copilot `preToolUse`에서는 0이 아닌 코드가 도구 거절이 된다). 계획 2의 hook은 `std::io::stdout().write_all(…)`의 오류를 무시하고 늘 `exit(0)`으로 끝낸다. panic도 종료 코드 0으로 바꾸는 장치(예: `panic = "abort"` 대신 `catch_unwind` 뒤 `exit(0)`)를 둔다.
+- 응답 없음 최악 110ms는 스펙의 "약 100ms"를 10% 넘는다. 내부 마감을 90ms 안팎으로 낮추면 최악이 100ms 안에 든다. 계획 2에서 정한다.
 
 ## 질문 5
 
@@ -699,7 +775,7 @@ p3부터는 **임시 `COPILOT_HOME`**(스크래치 폴더, 내용은 `{"trustedF
 
 ### 결과
 
-**부분.** 항목 1–4, 8은 통과, 항목 5(포커스)는 실패, 항목 7은 생략. 사람 눈 항목은 사용자 요청으로 실행자가 컴퓨터 사용(cmux-cua 화면 캡처 + 전역 마우스·키 이벤트)으로 대신 확인했다(user-checklist.md Task 5, 2026-12-15). 원 클릭 자체(`clicked pet N`, 색과 N 일치)는 되지만, 기본 창과 `--panel` 모두 원을 누르면 키 입력이 overlay로 넘어가 타이핑하던 창이 입력을 잃는다.
+**부분.** 항목 1–4, 8은 통과, 항목 5(포커스)는 실패, 항목 7은 생략. 사람 눈 항목은 사용자 요청으로 실행자가 컴퓨터 사용(화면 캡처 + 전역 마우스·키 이벤트)으로 대신 확인했다(user-checklist.md Task 5, 2026-12-15). 원 클릭 자체(`clicked pet N`, 색과 N 일치)는 되지만, 기본 창과 `--panel` 모두 원을 누르면 키 입력이 overlay로 넘어가 타이핑하던 창이 입력을 잃는다.
 
 | 6.6절 체크리스트 | 결과 |
 |---|---|
@@ -734,7 +810,7 @@ p3부터는 **임시 `COPILOT_HOME`**(스크래치 폴더, 내용은 `{"trustedF
 - 참고 측정(질문 7에서 정식으로 잰다): 원 3개, 12fps, 1920×200 띠(배율 1)에서 5–20초 사이 CPU 시간 0.65초 = 평균 약 4.3%. `ps` RSS 89.7MB, `vmmap` physical footprint 29.2MB. 매 프레임 띠 전체를 CPU로 지우고 그린 뒤 복사해 CGImage를 새로 만들기 때문이다.
 - 사람 눈 체크리스트(user-checklist.md Task 5)는 사용자 요청으로 실행자가 컴퓨터 사용으로 대신 했다(2026-12-15).
   - 화면 구성이 계획 때와 달랐다. 확인할 때 연결된 화면은 내장 Liquid Retina XDR 하나뿐이었다(`system_profiler SPDisplaysDataType`, 1512×982pt, 배율 2, 주 모니터). 그래서 띠는 3024×400px(배율 2)였다. 외장 모니터는 실행자가 건드리지 않았다.
-  - 관찰 도구: cmux-cua `get_desktop_state`(화면 기록 권한 있음)는 overlay 창, 메뉴바, 열린 메뉴, Mission Control을 찍었다. 터미널의 `screencapture`는 이번에도 쓰지 않았다. 클릭과 타이핑은 실제 커서를 움직이는 전역 이벤트(`CGEvent` HID 탭에 게시하는 작은 Swift 도구)로 했다. cmux-cua의 pid 지정 클릭은 창 라우팅을 거치지 않아 클릭 통과 시험이 되지 않기 때문이다. 원 위에서는 커서를 옮긴 뒤 300–450ms 기다렸다 눌렀다(폴링 hit-test).
+  - 관찰 도구: 컴퓨터 사용 도구의 화면 캡처(화면 기록 권한 있음)는 overlay 창, 메뉴바, 열린 메뉴, Mission Control을 찍었다. 터미널의 `screencapture`는 이번에도 쓰지 않았다. 클릭과 타이핑은 실제 커서를 움직이는 전역 이벤트(`CGEvent` HID 탭에 게시하는 작은 Swift 도구)로 했다. 컴퓨터 사용 도구의 pid 지정 클릭은 창 라우팅을 거치지 않아 클릭 통과 시험이 되지 않기 때문이다. 원 위에서는 커서를 옮긴 뒤 300–450ms 기다렸다 눌렀다(폴링 hit-test).
   - 클릭 시험은 원을 움직이지 않게 `--frame 0`으로 띄웠다(원 중심 (252, 922), (756, 922), (1260, 922)pt, 지름 80pt). 아래 창은 실행자가 새로 연 TextEdit 무제 문서(끝에 저장하지 않고 닫음)였다. 포커스는 원을 누르기 전후 `lsappinfo front`와 TextEdit 본문(AppleScript로 읽음)으로 판정했다: 기본 `…QZ1a3a`, `--panel` `…p1ap3a`처럼 클릭 전 글자(`a`)만 남고 클릭 직후 친 글자(`b`)가 없다.
   - 메뉴 `종료` 뒤 마지막 줄: 기본(움직이는 원) `winit CursorMoved count: hittest off=1507 on=54`, 기본 `--frame 0` `off=543 on=27`, `--panel --frame 0` `off=5 on=6`. 기본 실행은 `종료`로 정상 종료했다.
   - `--panel`을 메뉴 `종료`로 끝내면 **crash**: `NSRangeException`, "Cannot remove an observer <WinitWindowDelegate> for the key path "effectiveAppearance" from <ProbeOverlayPanel> because it is not registered as an observer"(winit `WindowDelegate` dealloc). `object_setClass`로 KVO 하위 클래스(`NSKVONotifying_WinitWindow`)를 빼서 winit이 등록한 관찰을 지울 수 없게 된 것이다(앞에서 걱정한 위험). 진단 보고서 `~/Library/Logs/DiagnosticReports/overlay-2026-12-15-194557.ips`.
@@ -748,7 +824,15 @@ p3부터는 **임시 `COPILOT_HOME`**(스크래치 폴더, 내용은 `{"trustedF
   - 이벤트 루프는 winit 0.30 `ApplicationHandler`. 시작할 때 `Accessory` + `activate_ignoring_other_apps(false)`를 꼭 건다. 창은 보이지 않게 만든 뒤 `orderFrontRegardless`로 띄운다.
   - 화면 그리기는 softbuffer 0.4 대신 CALayer `contents`에 premultiplied CGImage를 넣는다. 띠 전체를 매 프레임 새로 만드는 방식은 CPU 예산(1%)을 넘을 수 있다. 펫마다 CALayer를 두고 그 내용만 바꾸는 방식을 질문 7(Task 6)에서 함께 잰다.
   - 클릭 통과는 전역 커서 폴링(띠 안 30Hz, 밖 4Hz, 프레임마다) + 픽셀 알파 + `set_cursor_hittest`.
-  - 포커스(항목 5): 기본 창과 `--panel`(만든 뒤 `object_setClass`로 NSPanel로 바꾸는 방식) **둘 다 포커스를 뺏었다.** 그래서 이 두 방식은 쓰지 않는다. 체크리스트 메모대로 이 결과는 패널 방식 자체가 불가능하다는 증거가 아니다(만든 뒤 바꾸면 `nonactivatingPanel`이 적용되지 않을 수 있음). 계획 4에서 다른 대안을 찾아 같은 시험(타이핑 중 클릭 → 바로 친 글자가 원래 창에 들어가는지)으로 확인한다. 후보(미확인): 처음부터 nonactivating `NSPanel`로 만든 창(winit 창을 쓰지 않거나 winit에 패널 생성을 맡기는 방법), 클릭을 받는 쪽에서 앱을 활성화하지 않게 하는 방법. `object_setClass` 방식은 종료 때 crash도 나므로 다시 쓰지 않는다.
+  - 포커스(항목 5): 기본 창과 `--panel`(만든 뒤 `object_setClass`로 NSPanel로 바꾸는 방식) **둘 다 포커스를 뺏었다.** 그래서 이 두 방식은 쓰지 않는다. 이 결과는 패널 방식 자체가 불가능하다는 증거가 아니다(만든 뒤 바꾸면 `nonactivatingPanel`이 적용되지 않을 수 있음).
+  - **계획 4의 차단 문제(blocker)**: 펫 클릭이 포커스를 뺏으면 안티골("펫이 클릭을 가로채 사용자 작업을 방해")에 걸린다. 계획 4는 아래 후보를 같은 시험(타이핑 중 펫 클릭 → 바로 친 글자가 원래 창에 들어가는지, 클릭 뒤 `lsappinfo front`가 바뀌지 않는지)으로 확인하고, 통과한 방식 하나로 간다. 후보는 모두 **미확인**이다.
+    1. 처음부터 `NSWindowStyleMask::NonactivatingPanel`을 준 `NSPanel`로 만든 창. winit 창 대신 objc2로 직접 만들거나, winit이 패널을 만들게 하는 방법을 찾는다.
+    2. 펫 view에서 `acceptsFirstMouse:`를 YES로 돌려 첫 클릭을 활성화 없이 받는 방법.
+    3. 패널의 `becomesKeyOnlyIfNeeded`를 YES로(그리고 `canBecomeKeyWindow` NO) 두는 방법.
+    4. accessory 활성화 정책은 실험에서 이미 썼고 단독으로는 부족했다. 위 후보와 함께 유지한다.
+  - **`object_setClass`는 다시 쓰지 않는다.** winit이 KVO로 `effectiveAppearance`를 관찰하는데, 클래스를 바꾸면 관찰을 지울 수 없어 종료 때 `NSRangeException`으로 crash한다.
+  - 클릭 판정 지연: 커서가 띠 안에서 펫 위로 들어온 뒤 hittest가 켜지기까지 폴링 주기 때문에 최대 약 83ms가 걸릴 수 있다(실험 코드 검토로 추정한 값, 재지 않음). 사람이 펫 위로 옮기자마자 누르면 첫 클릭이 아래 창으로 갈 수 있다. 계획 4에서 체감을 확인한다.
+  - 체크리스트 7(해상도 변경, 모니터 연결·해제)은 시험하지 않았다. 계획 4 확인 항목에 넣는다.
 
 ## 질문 6
 
@@ -775,7 +859,8 @@ p3부터는 **임시 `COPILOT_HOME`**(스크래치 폴더, 내용은 `{"trustedF
 ### 결정
 
 - 메뉴바는 `tray-icon`으로 만든다. NSStatusItem을 objc2로 직접 만들 필요는 없다. 열린 메뉴에서도 `set_text`로 행이 바로 갱신되므로 `menuWillOpen` 방식은 필요 없다.
-- 노치가 있는 맥에서는 메뉴바 아이콘이 숨겨질 수 있다. 계획 4에서 아이콘 말고 다른 진입점(예: 펫 클릭 메뉴)이 필요한지 정한다.
+- 노치가 있는 맥에서는 메뉴바 아이콘이 숨는다. 질문 8(Task 7)에서 원인을 확인했다. macOS 27 자체 기능인 메뉴바 오버플로다(`MenuBarAgent`의 AX 항목 `menu-bar-overflow-indicator`, 설명 "가려진 메뉴 막대 항목 보기", 화면의 `≪` 단추). 숨어 있을 때는 앱의 메뉴바 항목을 AX로도 찾을 수 없고(`kAXErrorNoValue`), 펼쳐도 시간이 지나면 다시 접힌다. 앱 쪽에서 막을 방법은 확인하지 못했다.
+- 계획 4: 첫 실행 안내(hook 연결 화면 등)에 "메뉴바 아이콘이 안 보이면 메뉴바의 `≪`를 누르세요"를 넣는다. 아이콘 말고 다른 진입점(예: 펫 클릭 메뉴)이 필요한지 정한다.
 
 ## 질문 7
 
@@ -865,7 +950,7 @@ p3부터는 **임시 `COPILOT_HOME`**(스크래치 폴더, 내용은 `{"trustedF
 
 #### 실제 화면 확인 (user-checklist.md Task 6, 실행자가 대신)
 
-사용자 요청으로 실행자가 컴퓨터 사용(cmux-cua `get_desktop_state` 캡처, 전역 마우스·키 이벤트)으로 확인했다(2026-12-15). 명령은 `overlay --pets 7 --sheet spikes/out/assets/layers --present surfaces`.
+사용자 요청으로 실행자가 컴퓨터 사용(컴퓨터 사용 도구의 화면 캡처, 전역 마우스·키 이벤트)으로 확인했다(2026-12-15). 명령은 `overlay --pets 7 --sheet spikes/out/assets/layers --present surfaces`.
 
 - 화면: 확인할 때 연결된 화면은 내장 Retina(1512×982pt, 배율 2) 하나였고 이것이 주 모니터였다. 그래서 기본 실행(`--screen 0`)이 곧 배율 2 확인이다. `--screen 1`은 화면이 하나라 첫 화면으로 돌아갔다(로그 `screen 0: 1512x982 pt … scale 2`만 있음). 띠는 3024×400px.
 - 항목 1(어두운 배경): 실행자가 연 TextEdit 문서(다크 모드, 짙은 회색)를 띠 뒤에 두었다. 배경화면을 바꾸지 않았다. 7색(초록, 파랑, 보라, 주황, 분홍, 청록, 노랑)이 모두 서로 구별됐고, 몸 둘레 glow가 각 색으로 보였다(`spikes/out/visual/t6-dark-{left,right}.png`).
@@ -908,7 +993,8 @@ p3부터는 **임시 `COPILOT_HOME`**(스크래치 폴더, 내용은 `{"trustedF
   - glow를 색마다 굽지 않고 초록 glow의 색상만 돌리는 방법도 눈으로는 거의 같다(파랑은 구별하기 어렵다). 에셋 크기가 문제가 되면 이것으로 바꿀 수 있다.
 - **시트는 premultiplied로 읽는다.** pixelfx 시트 PNG의 RGB는 알파가 이미 곱해져 있다. straight로 읽어 합성하면 밝은 배경에서 glow가 회색 얼룩이 된다.
 - **클릭 판정은 몸(color 층) 알파로 한다.** glow는 프레임 사각형의 74.6%를 덮으므로 합성 시트의 알파로 판정하면 펫 둘레의 빈 곳까지 클릭을 가로챈다.
-- 스펙에 반영할 곳(계획 1 마지막 Task에서 고친다): 6.5절 "에이전트 색"과 "밝은 배경 대응", 6.6절 "클릭 통과"(불투명 픽셀 → 몸 알파)와 "렌더링", 8-3(메모리는 physical footprint).
+- 계획 4로 넘기는 구현 주의: 실험 코드의 클릭 판정(`hit_pet`)은 물리 픽셀에 맞추기 전 좌표를 썼다. 그리는 위치와 같은 맞춘 좌표로 판정한다. `IOSurfaceLock`의 반환값을 무시했다. 실패하면 그 시트를 쓰지 않게 확인한다. 배율 2에서 `surfaces` 결과는 프로세스 안 스냅샷으로는 같음을 확인하지 못했고, 실제 화면에서 눈으로만 확인했다.
+- 스펙에 반영했다: 6.5절 "에이전트 색"과 "밝은 배경 대응", 6.6절 "클릭 통과"(불투명 픽셀 → 몸 알파)와 "렌더링", 8-3(메모리는 physical footprint). 아래 "스펙 변경" 표 참고.
 
 ## 질문 8
 
@@ -918,37 +1004,110 @@ p3부터는 **임시 `COPILOT_HOME`**(스크래치 폴더, 내용은 `{"trustedF
 
 ### 결과
 
-**부분.** 실행자가 자동으로 확인한 것(번들, 서명, dmg 내용, Gatekeeper 예측, 번들 안 hook 동작, 시작 로그)은 통과했다. 격리 표시가 붙은 dmg에서 실제로 열어 보는 단계는 사람이 해야 해서 대기 중이다.
+**통과.** 세 가지 모두 동작을 확인했고, 감지 방법과 로그인 항목 방식을 하나씩 정했다. 미확인으로 남은 것은 두 가지다. Gatekeeper 차단 창의 문구(사용자가 창을 직접 닫아 캡처하지 못함)와, 로그아웃 뒤 다시 로그인할 때의 자동 실행(시험하지 않음)이다.
+
+실제 다운로드는 dmg에 Safari 격리 표시(`com.apple.quarantine` 값 `0083;<시각>;Safari;`)를 붙여 흉내 냈다. "그래도 열기" 승인과 Finder 드래그는 사용자가 했고, 나머지는 실행자가 했다(2026-12-15 KST 19:55–20:50, macOS 27.2.1).
 
 | 확인 항목 | 결과 |
 |---|---|
-| ad-hoc 서명한 `.app`과 dmg 만들기 | 통과(자동). 아래 근거 |
-| Gatekeeper 예측(`spctl`) | `rejected`(자동). 실제 차단 창과 "그래도 열기"는 대기: 사용자 체크리스트 (user-checklist.md Task 7) |
-| 번들 안 `probe_app hook`(격리 표시 없음) | 종료 코드 0, 출력 없음, 로그 기록(자동) |
-| dmg에서 바로 열 때 Translocation과 감지 | 대기: 사용자 체크리스트 (user-checklist.md Task 7) |
-| `/Applications` 사본: 승인 전·후 hook 명령, 대화형 세션의 PreToolUse | 대기: 사용자 체크리스트 (user-checklist.md Task 7) |
-| 로그인 항목 `SMAppService`·LaunchAgent, 재로그인 자동 실행 | 대기: 사용자 체크리스트 (user-checklist.md Task 7) |
+| ad-hoc 서명한 `.app`과 dmg 만들기 | 통과(자동) |
+| Gatekeeper 차단과 "그래도 열기" | 차단된 뒤 시스템 설정에서 승인하면 실행됨. 차단 창과 확인 창 문구는 미캡처, 시스템 설정 문구는 확보 |
+| 승인 **전** `/Applications/…/probe_app hook` | **Gatekeeper 창이 뜨고 창이 닫힐 때까지 멈춤 → 종료 코드 137(SIGKILL)**. 출력 없음, 앱 로그 줄 없음 |
+| 승인 **뒤** 같은 명령 | 종료 코드 0, 출력 없음, 7ms |
+| 대화형 Claude Code의 PreToolUse hook이 `/Applications/…/probe_app hook`을 부름 | 통과. 앱 로그 `hook event=PreToolUse bytes=744`, 화면에 hook 오류 없음 |
+| dmg에서 바로 열 때 Translocation | 됨. 세 신호 모두 `true` |
+| Finder AppleScript `duplicate`로 `/Applications`에 복사한 사본(격리 값 `00c3`) | 승인 뒤에도 Translocation 됨 |
+| 사람이 Finder로 `/Applications`에 끌어 옮긴 사본(격리 값 `01c3`) | Translocation 안 됨: `translocation=false sec_translocate_exe=false sec_translocate_bundle=false` |
+| 경로 문자열 검사와 `SecTranslocateIsTranslocatedURL` | 모든 실행에서 결과가 같았다 |
+| `SMAppService.mainApp` 켜기 | `register=ok status=Enabled`. `RequiresApproval` 없음. 끄기는 `unregister=ok sm_after=NotRegistered` |
+| LaunchAgent 켜기 | `bootstrap exit=0`, `RunAtLoad` 때문에 곧바로 두 번째 인스턴스가 뜸. 지운 뒤에도 "백그라운드 앱 활동"에 `probe_app` 행이 남음 |
+| 로그아웃 → 로그인 자동 실행 | 미확인(시험하지 않음) |
 
 ### 근거
 
+#### 번들과 자동 확인 (Task 7 Step 1)
+
 - 실험 bin: `spikes/probe/src/bin/probe_app.rs`. 번들 스크립트: `spikes/bundle.sh`. crate: `objc2-service-management` 0.3.2(`SMAppService` 기능만), 나머지는 질문 5·6과 같다.
-- 로그 위치: `$PROBE_APP_LOG`, 없으면 `~/Library/Logs/agentpet-probe/probe-app.log`. `.app`은 cwd를 알 수 없는 곳에서 돌기 때문이다(실제로 `open`으로 띄운 앱의 cwd는 `/`였다). 실행자의 자동 확인은 `PROBE_APP_LOG=spikes/out/probe-app.log`로 레포 안에만 썼다.
+- 로그 위치: `$PROBE_APP_LOG`, 없으면 `~/Library/Logs/agentpet-probe/probe-app.log`. `.app`은 cwd를 알 수 없는 곳에서 돈다(실제로 `open`으로 띄운 앱의 cwd는 `/`였다).
 - `sh spikes/bundle.sh`: `cargo build --release --bin probe_app` → `ProbeAgentPet.app/Contents/MacOS/probe_app` + `Info.plist`(`CFBundleIdentifier=io.github.junjuny0227.agentpet.probe`, `LSUIElement=true`, `CFBundleShortVersionString=0.0.1`, 그 밖에 `CFBundleExecutable`, `CFBundleName`, `CFBundlePackageType=APPL`, `CFBundleVersion=1`, `CFBundleInfoDictionaryVersion`) → `codesign --force --deep --sign -` → 앱과 `/Applications` 바로가기를 담은 폴더로 `hdiutil create -volname ProbeAgentPet -srcfolder … -format UDZO spikes/out/ProbeAgentPet.dmg`(907KB).
 - `codesign -dv`: `Identifier=io.github.junjuny0227.agentpet.probe`, `Format=app bundle with Mach-O thin (arm64)`, `flags=0x2(adhoc)`, `Signature=adhoc`, `TeamIdentifier=not set`, `Info.plist entries=8`. `codesign --verify --deep --strict`: `valid on disk`, `satisfies its Designated Requirement`.
-- dmg: `hdiutil imageinfo` → `Format: UDZO`. 읽기 전용으로 붙여 보니 `Applications -> /Applications`와 `ProbeAgentPet.app`이 있고, 안의 앱도 `codesign --verify`를 통과했다. macOS 27.2에서 `hdiutil create`·`imageinfo`·`attach`·`detach`가 모두 "deprecated, `diskutil image …`를 쓰라"는 경고를 낸다. 동작은 정상이다.
-- Gatekeeper 예측: `spctl --assess --type execute -vv spikes/out/ProbeAgentPet.app` → `rejected`(종료 코드 3). 격리 표시를 붙인 사본(`spikes/out/quarantine-*`)도 `rejected`, 격리 표시를 붙인 dmg는 `spctl --assess --type open --context context:primary-signature` → `rejected`, `source=no usable signature`. `syspolicy_check distribution`: "Adhoc Signed App"(Warning), "Notary Ticket Missing"(Fatal). 그래서 사용자가 받아 열면 차단 창이 뜨고 "그래도 열기"가 필요할 것으로 예상한다.
-- 번들 안 hook: `echo '{}' | spikes/out/ProbeAgentPet.app/Contents/MacOS/probe_app hook` → 종료 코드 0, stdout 0바이트. 로그 `hook event=- bytes=2 exe=…/ProbeAgentPet.app/Contents/MacOS/probe_app`. `hook_event_name`이 있는 payload는 `event=PreToolUse`로 적었다. `fake_app --mode normal`(빈 줄 응답)과 `--mode hang`에서도 종료 코드 0, 출력 0바이트였다.
-- 앱 시작: `open --env PROBE_APP_LOG=… spikes/out/ProbeAgentPet.app` → 메뉴바 앱으로 뜨고 로그에 `start exe=…/spikes/out/ProbeAgentPet.app/Contents/MacOS/probe_app translocation=false sec_translocate=false cwd=/ ppid=1 xpc=application.io.github.junjuny0227.agentpet.probe.… sm=NotFound plist=false`. `SecTranslocateIsTranslocatedURL`은 dlsym으로 찾혔다(`unavailable`이 아님). 등록하지 않은 상태의 `SMAppService.mainApp.status`는 `NotRegistered`가 아니라 `NotFound`였다(`/Applications` 밖에서 실행해서인지는 사용자 단계에서 본다). AppleEvent `quit`으로 끝낸 뒤 `probe_app` 프로세스 없음.
-- Translocation 감지: 두 가지를 함께 적는다. (1) `current_exe()` 경로에 `/AppTranslocation/`가 있는지. (2) Security.framework의 `SecTranslocateIsTranslocatedURL(CFURLRef, bool *, CFErrorRef *)`. 공개 SDK 헤더에 없어서 `dlopen`·`dlsym`으로 찾고, `NSURL`(CFURL과 toll-free bridged)을 넘긴다.
-- 로그인 항목 구현: `SMAppService::mainAppService()`의 `registerAndReturnError`·`unregisterAndReturnError`·`status`(Context7의 Apple 문서와 crate 소스로 확인). LaunchAgent는 `~/Library/LaunchAgents/io.github.junjuny0227.agentpet.probe.plist`(`ProgramArguments`=현재 실행 파일, `RunAtLoad`, `ProcessType=Interactive`)를 쓰고 `launchctl bootstrap gui/<uid> <plist>`. `끄기`는 `SMAppService`가 `Enabled`·`RequiresApproval`이면 unregister, plist가 있으면 지우고 `launchctl bootout gui/<uid>/<label>`. 실행자는 로그인 항목을 등록하지 않았다(사용자 단계).
+- dmg: `hdiutil imageinfo` → `Format: UDZO`. 안에 `Applications -> /Applications`와 `ProbeAgentPet.app`이 있다. macOS 27.2에서 `hdiutil create`·`imageinfo`·`attach`·`detach`는 모두 "deprecated, `diskutil image …`를 쓰라"는 경고를 낸다. 동작은 정상이다.
+- Gatekeeper 예측: `spctl --assess --type execute -vv spikes/out/ProbeAgentPet.app` → `rejected`(종료 코드 3). `syspolicy_check distribution`: "Adhoc Signed App"(Warning), "Notary Ticket Missing"(Fatal).
+- 격리 표시 없는 번들 안 hook: `echo '{}' | spikes/out/ProbeAgentPet.app/Contents/MacOS/probe_app hook` → 종료 코드 0, stdout 0바이트. `fake_app --mode normal`·`--mode hang`에서도 0, 출력 0바이트.
+- Translocation 감지 구현: (1) `current_exe()` 경로에 `/AppTranslocation/`가 있는지. (2) Security.framework의 `SecTranslocateIsTranslocatedURL(CFURLRef, bool *, CFErrorRef *)`. 공개 SDK 헤더에 없어서 `dlopen`·`dlsym`으로 찾고 실행 파일 URL(`sec_translocate_exe`)과 번들 URL(`sec_translocate_bundle`)을 둘 다 넘겼다.
+- 로그인 항목 구현: `SMAppService::mainAppService()`의 `registerAndReturnError`·`unregisterAndReturnError`·`status`. LaunchAgent는 `~/Library/LaunchAgents/io.github.junjuny0227.agentpet.probe.plist`(`Label`, `ProgramArguments`=현재 실행 파일, `RunAtLoad` true, `ProcessType=Interactive`)를 쓰고 `launchctl bootstrap gui/<uid> <plist>`. 메뉴 `끄기`는 SMAppService를 unregister하고, plist가 있으면 지운 뒤 `launchctl bootout gui/<uid>/<label>`.
+- 시작 로그의 `xpc=`(`XPC_SERVICE_NAME`)로 누가 띄웠는지 구별했다. LaunchServices로 띄우면 `application.<번들 id>.…`, LaunchAgent로 띄우면 라벨 그대로다. `ppid`는 둘 다 1이라 구별에 못 쓴다.
+
+#### 실제 다운로드 흉내 (Task 7 Step 2)
+
+1. **준비.** `cp spikes/out/ProbeAgentPet.dmg ~/Downloads/ && xattr -w com.apple.quarantine "0083;$(printf %x $(date +%s));Safari;" ~/Downloads/ProbeAgentPet.dmg`. dmg를 열면 `/Volumes/ProbeAgentPet`이 `quarantine` 마운트 플래그를 달고 붙는다. dmg 안의 앱 파일에는 `com.apple.quarantine` xattr이 없다(격리는 마운트 플래그로만 붙는다). 열 때 CoreServicesUIAgent 로그에 `XProtectShouldTranslocateDMG = 1`이 찍혔다.
+2. **dmg 안에서 실행.** `open /Volumes/ProbeAgentPet/ProbeAgentPet.app`(Finder 더블클릭과 같은 LaunchServices 경로)으로 열었다. Gatekeeper 차단 창이 떴다(syspolicyd `Prompt shown`). 창이 떠 있는 동안 프로세스는 이미 translocation 경로에 만들어져 멈춰 있었다. 사용자가 창을 닫자 `Terminating process due to Gatekeeper rejection`으로 끝났다. dmg가 읽기 전용이라 앱은 휴지통으로 가지 않았다.
+   - 차단 창 문구와 "그래도 열기" 뒤 확인 창 문구: **미캡처.** 사용자가 직접 승인하면서 창을 몇 초 안에 닫았다. 같은 실행 파일은 이미 승인되어 다시 재현할 수 없다(바이너리를 바꿔 새로 빌드해야 한다).
+   - 시스템 설정 › 개인정보 보호 및 보안 › 보안(접근성 트리로 읽음). 위 칸은 `다음에서 응용 프로그램 허용: App Store 및 알려진 개발자`이다.
+
+     ```
+     Mac을 보호하기 위해 ‘ProbeAgentPet.app’을(를) 차단했습니다.
+     [그래도 열기]
+     Apple은 사용자의 Mac에 손상을 입히거나 사용자의 개인정보에 침입할 수 있는 악성 코드가 ‘ProbeAgentPet.app’에 없음을 확인할 수 없습니다.
+     ```
+
+     macOS 15 문구("'ProbeAgentPet'이(가) Mac을 보호하기 위해 차단되었습니다.")와 다르다. 27.2는 `.app`을 붙인 이름을 쓴다.
+   - 사용자가 `그래도 열기` → 확인 창 → 암호 또는 Touch ID 인증 → `Allowing code due to user override`. 앱이 translocation 경로에서 시작했다(아래 로그 1번 줄, 세 신호 모두 `true`). 승인 전과 승인 뒤의 translocation 폴더 UUID가 달랐다.
+3. **`/Applications`로 복사(실행자).** 사용자 화면을 건드리지 않으려고 Finder 드래그 대신 Finder의 복사 엔진을 AppleScript로 불렀다: `osascript -e 'tell application "Finder" to duplicate (POSIX file "/Volumes/ProbeAgentPet/ProbeAgentPet.app" as alias) to (POSIX file "/Applications" as alias)'`. 사본에 격리 값 `0083;…;Safari;`가 따라왔다. dmg 사본을 승인한 것은 이 사본으로 넘어가지 않았다. `ditto`·`cp`는 마운트 플래그를 보지 않아 격리 표시가 따라오지 않으므로 쓰지 않았다.
+4. **승인 전 hook.** `echo '{}' | /Applications/ProbeAgentPet.app/Contents/MacOS/probe_app hook; echo $?`를 실행하자 Gatekeeper 차단 창이 떴고, hook 프로세스는 exec 단계에서 **창이 닫힐 때까지 멈췄다.** 사용자가 4.3초 뒤 창을 닫자 `Terminating process due to Gatekeeper rejection`, 커널 `ASP: Security policy would not allow process`가 찍히고 SIGKILL로 끝났다. 출력 없음, **종료 코드 137**, 앱 로그에 `hook` 줄 없음. 앱 코드가 돌기 전에 멈추므로 hook 안의 100ms 마감은 소용이 없다. 아무도 창을 닫지 않으면 에이전트의 hook 시간 제한(Claude Code·Codex 기본 600초, Copilot 30초)까지 멈춰 있을 것이다(추정). 그 뒤 에이전트가 137을 어떻게 다루는지는 재지 않았다(Copilot `preToolUse`라면 0이 아닌 코드는 도구 거절이다).
+5. **AppleScript 사본 승인.** 사용자가 시스템 설정에서 이 사본도 승인했다. 격리 값이 `0083` → `00c3`으로 바뀌었다(0x40 = 사용자 승인). 그런데 이 사본은 `/Applications` 안에 있는데도 **translocation 경로에서 시작했다**(로그 3번 줄). 승인 뒤 같은 hook 명령은 종료 코드 0, 출력 없음, 0.007초(로그 4번 줄).
+6. **Finder 드래그 사본.** AppleScript 사본을 지운 뒤 사용자가 dmg 창에서 `Applications`로 직접 끌어 옮기고 열었다. 격리 값은 `01c3`(0x0100 비트가 더해짐)이고, **translocation 없이** 원래 경로에서 시작했다(로그 6번 줄). 이 사본을 열 때 다시 승인이 필요했는지는 기록이 없다(미확인).
+7. **승인 뒤 hook과 실제 에이전트.** `echo '{}' | /Applications/…/probe_app hook` → 종료 코드 0, 출력 없음(로그 7번 줄). 실험 폴더의 Claude Code 설정에서 PreToolUse hook 하나만 `/Applications/ProbeAgentPet.app/Contents/MacOS/probe_app hook`으로 바꾸고, 대화형 세션(질문 1과 같은 의사 터미널 방식, 권한 모드 `auto`)에서 `src/lib.rs를 읽고 한 줄로 요약해 줘`를 보냈다. 앱 로그에 `hook event=PreToolUse bytes=744`가 찍혔고(로그 8번 줄), 191ms 뒤 PostToolUse(Read)가 왔다. 화면에 hook 오류는 없었다. 실험 뒤 설정은 원래대로 되돌렸다.
+8. **SMAppService.** 노치 화면이라 앱의 메뉴바 아이콘이 macOS 27 메뉴바 오버플로에 숨어 있었다(질문 6 결정). 오버플로를 펼쳐 메뉴를 열었다(처음에는 화면 클릭, 나중에는 접근성 API의 AXPress). 메뉴 `로그인 항목 켜기 (SMAppService)` → 로그 `menu sm-on register=ok status=Enabled`(로그 9번 줄). 승인 요청(`RequiresApproval`) 없이 곧바로 켜졌다.
+   - 알림(보낸 쪽은 시스템 설정): **"로그인 항목이 추가됨"** / "로그인하면 'ProbeAgentPet.app' 앱이 자동으로 실행됩니다. '로그인 항목 및 확장 프로그램'에서 이 항목을 관리할 수 있습니다."
+   - 시스템 설정 › 일반 › 로그인 항목 및 확장 프로그램: "로그인 시 열기" 목록에 `ProbeAgentPet.app`(종류 `응용 프로그램`), "백그라운드 앱 활동" 목록에도 `ProbeAgentPet.app`(스위치 켜짐). 두 곳 모두 `.app`을 붙인 이름이다.
+   - 등록 전 상태는 `NotRegistered`가 아니라 `NotFound`였다. `/Applications`의 Finder 드래그 사본에서도 같았다(로그 6번 줄 `sm=NotFound`).
+   - 등록해도 launchd 작업이 바로 생기지 않는다(`launchctl list`에 새 항목 없음). 로그인할 때 띄우는 등록이다.
+9. **LaunchAgent**(SMAppService가 켜진 채로 시험). 메뉴 `로그인 항목 켜기 (LaunchAgent)` → `menu la-on … bootstrap exit=0`, 16ms 뒤 **두 번째 인스턴스**가 `xpc=io.github.junjuny0227.agentpet.probe`로 떴다(로그 10, 11번 줄). 메뉴바 아이콘도 두 개가 됐다. 알림 문구는 SMAppService 때와 똑같았다. "백그라운드 앱 활동"에 **`probe_app`**(앱 이름이 아니라 실행 파일 이름) 행이 새로 생겼다. `launchctl bootout gui/<uid>/io.github.junjuny0227.agentpet.probe`와 plist 삭제로 지웠다(둘 다 종료 코드 0, 두 번째 인스턴스 종료). 그 뒤에도 "백그라운드 앱 활동"의 `probe_app` 행은 "백그라운드에서 실행되고 있지 않음"으로 남았다. 앱과 dmg를 지운 정리 뒤에도 남았는지는 확인하지 않았다(미확인). 이 기록(BTM)은 관리자 권한의 전체 초기화(`sfltool resetbtm`) 말고는 지우는 방법을 찾지 못했다.
+10. **끄기.** 앱을 다시 열고 메뉴 `끄기` → `menu off sm_before=Enabled unregister=ok sm_after=NotRegistered`, `la: plist absent`(로그 13, 14번 줄).
+11. **정리.** 앱, dmg, 로그를 지우고 `pgrep -lf probe_app`, `launchctl list | grep agentpet`가 비어 있음을 확인했다. 실험 폴더의 hook 설정도 되돌렸다.
+12. **로그아웃 → 로그인 자동 실행: 시험하지 않았다(미확인).** SMAppService는 `register=ok status=Enabled`까지만 확인했다. 계획 4의 확인 항목으로 넘긴다.
+
+앱 로그 전체(`/private/var/folders/…/T/`는 사용자별 임시 폴더, `<UUID>`는 실행마다 다름):
+
+```
+1  10:56:37Z pid=15838 start exe=/private/var/folders/…/T/AppTranslocation/<UUID>/d/ProbeAgentPet.app/Contents/MacOS/probe_app translocation=true sec_translocate_exe=true sec_translocate_bundle=true cwd=/ ppid=1 xpc=application.io.github.junjuny0227.agentpet.probe.16.21 sm=NotFound plist=false
+2  10:58:40Z pid=19771 hook event=- bytes=2 exe=/Volumes/ProbeAgentPet/ProbeAgentPet.app/Contents/MacOS/probe_app
+3  10:58:48Z pid=19996 start exe=/private/var/folders/…/T/AppTranslocation/<UUID>/d/ProbeAgentPet.app/Contents/MacOS/probe_app translocation=true sec_translocate_exe=true sec_translocate_bundle=true cwd=/ ppid=1 xpc=application.io.github.junjuny0227.agentpet.probe.134045836.134045845 sm=NotFound plist=false
+4  10:59:24Z pid=21037 hook event=- bytes=2 exe=/Applications/ProbeAgentPet.app/Contents/MacOS/probe_app
+5  11:11:58Z pid=31122 start exe=/private/var/folders/…/T/AppTranslocation/<UUID>/d/ProbeAgentPet.app/Contents/MacOS/probe_app translocation=true sec_translocate_exe=true sec_translocate_bundle=true cwd=/ ppid=1 xpc=application.io.github.junjuny0227.agentpet.probe.16.21 sm=NotFound plist=false
+6  11:12:37Z pid=31623 start exe=/Applications/ProbeAgentPet.app/Contents/MacOS/probe_app translocation=false sec_translocate_exe=false sec_translocate_bundle=false cwd=/ ppid=1 xpc=application.io.github.junjuny0227.agentpet.probe.134092239.134092246 sm=NotFound plist=false
+7  11:13:21Z pid=32953 hook event=- bytes=2 exe=/Applications/ProbeAgentPet.app/Contents/MacOS/probe_app
+8  11:13:43Z pid=33812 hook event=PreToolUse bytes=744 exe=/Applications/ProbeAgentPet.app/Contents/MacOS/probe_app
+9  11:15:24Z pid=31623 menu sm-on register=ok status=Enabled
+10 11:18:18Z pid=31623 menu la-on wrote /Users/dev/Library/LaunchAgents/io.github.junjuny0227.agentpet.probe.plist program=/Applications/ProbeAgentPet.app/Contents/MacOS/probe_app; bootstrap exit=0
+11 11:18:18Z pid=48525 start exe=/Applications/ProbeAgentPet.app/Contents/MacOS/probe_app translocation=false sec_translocate_exe=false sec_translocate_bundle=false cwd=/ ppid=1 xpc=io.github.junjuny0227.agentpet.probe sm=Enabled plist=true
+12 11:19:21Z pid=31623 quit
+13 11:49:14Z pid=64820 menu off sm_before=Enabled unregister=ok sm_after=NotRegistered
+14 11:49:14Z pid=64820 menu off la: plist absent
+```
+
+(시각은 UTC, 2026-12-15. 줄 1·3·5는 dmg 사본과 AppleScript 사본, 줄 2는 승인된 dmg 사본을 터미널에서 직접 부른 것이라 translocation이 없다. 줄 13 앞의 `start` 줄(11:49:05Z, `sm=Enabled`, translocation 없음)은 생략했다.)
 
 ### 결정
 
-대기: 사용자 체크리스트 (user-checklist.md Task 7). 결과를 받으면 다음을 정한다.
-
-- (a) 첫 실행 hook 등록 흐름이 9.2절대로 가능한지. 승인 전 hook 호출이 막히는지는 기록만 한다(앱이 먼저 실행돼야 hook이 등록되므로 실제로는 일어나지 않는다).
-- (b) App Translocation 감지 방법. 잠정: 경로 문자열 검사(`/AppTranslocation/`)를 기본으로 두고, 사용자 실행에서 `SecTranslocateIsTranslocatedURL` 결과와 같으면 문자열 검사만 쓴다(비공개 API를 피한다).
-- (c) 로그인 항목 방식 하나. Doorplate 실험에서는 ad-hoc 앱의 `SMAppService`가 동작했다.
+- **(a) 첫 실행 hook 등록.** 스펙 9.2의 흐름대로 된다. 승인한 앱 안의 실행 파일을 hook이 문제없이 부르고, 실제 대화형 에이전트에서도 동작했다. 다만 승인 **전** hook 호출은 "조용히 실패"가 아니라 **Gatekeeper 창에서 멈췄다가 137로 죽는다.** 에이전트가 사용자의 승인을 기다리며 멈추거나 도구 호출이 실패할 수 있다. 그래서 계획 4는 다음을 지킨다.
+  - hook 등록은 앱 자신이 실행된 뒤(= 이미 승인된 뒤)에만, 그리고 translocation이 아닐 때만 한다. 설치 프로그램이나 스크립트로 앱을 열기 전에 hook을 등록하는 흐름은 만들지 않는다.
+  - hook 경로는 지금 실행 중인 그 실행 파일(`/Applications/<앱>.app/Contents/MacOS/<실행 파일>`)이다.
+  - 새 버전을 같은 자리에 덮어쓰면 실행 파일이 바뀌어 Gatekeeper 승인이 다시 필요할 것이다(추정, 시험 안 함). 그 사이 에이전트의 hook이 멈출 수 있다. 계획 4·5의 업데이트 안내에 "새 버전을 옮긴 뒤 에이전트를 쓰기 전에 앱을 한 번 열어 승인"을 넣는다.
+  - 계획 5 README 설치 순서: dmg를 열고 앱을 Finder로 `Applications`에 끌어 옮긴다 → `Applications`에서 연다 → 차단되면 시스템 설정 › 개인정보 보호 및 보안 › `그래도 열기` → 앱이 뜬 뒤 에이전트 연결을 고른다. "앱을 열어 승인하기 전에는 에이전트 연결(hook)이 생기지 않는다"를 함께 적는다.
+- **(b) App Translocation 감지: 실행 파일 경로에 `/AppTranslocation/`가 있는지만 본다.** `SecTranslocateIsTranslocatedURL`은 모든 경우 문자열 검사와 같았으므로 쓰지 않는다(비공개 API, `dlsym` 필요 없음).
+  - 감지되면 hook을 등록하지 않고 "Finder에서 앱을 `Applications` 폴더로 끌어 옮긴 뒤 다시 열어 주세요"라고 안내한다.
+  - `/Applications` 안에 있어도 translocation될 수 있다(AppleScript 복사 사례). 그래서 "`/Applications`나 `~/Applications` 안인가"만 보면 부족하고, translocation 검사를 반드시 함께 한다. README는 Finder 드래그만 안내하고, 터미널이나 스크립트로 복사하라고 하지 않는다.
+- **(c) 로그인 항목: `SMAppService.mainApp`으로 한다. LaunchAgent는 쓰지 않는다.**
+  - ad-hoc 서명 앱에서도 승인 요청 없이 `Enabled`가 됐다.
+  - 로그인 항목 화면에 앱 이름(`<앱>.app`)으로 보인다. LaunchAgent는 실행 파일 이름(`probe_app`)으로 보인다.
+  - LaunchAgent는 `RunAtLoad`로 등록 즉시 두 번째 인스턴스를 띄우고, plist를 지운 뒤에도 "백그라운드 앱 활동"에 행이 남는다. SMAppService는 plist를 관리할 필요가 없다.
+  - 상태 판정: `Enabled`면 켜짐, `NotRegistered`와 `NotFound`는 둘 다 꺼짐(등록 전에는 `NotFound`가 온다). `RequiresApproval`은 이번에 나오지 않았지만 나오면 시스템 설정 로그인 항목 화면을 열어 안내한다.
+  - 메뉴 "hook 제거"와 "로그인 시 자동 실행 끄기"는 `unregister`를 부른다.
+  - 로그인할 때 실제로 뜨는지는 미확인이다. 계획 4 확인 항목에 "로그아웃 → 로그인 뒤 메뉴바 아이콘(필요하면 오버플로 `≪` 안)이 뜨는지"를 넣는다.
+- **메뉴바 오버플로**: 노치 맥에서는 메뉴 자체를 찾기 어렵다(질문 6 결정). 첫 실행 안내에 아이콘 위치를 넣는다.
+- **dmg 도구**: `hdiutil`이 deprecated 경고를 낸다. 계획 5에서 `diskutil image` 또는 고른 패키징 도구가 같은 모양(앱 + `Applications` 바로가기)의 dmg를 만드는지 확인한다.
 
 ## 질문 9
 
@@ -985,9 +1144,42 @@ p3부터는 **임시 `COPILOT_HOME`**(스크래치 폴더, 내용은 `{"trustedF
 - 함수 이름 키는 `Type::method`(Rust), `Class.method`(그 밖의 언어)로 한다. 익명 클로저는 바깥 이름 있는 함수로 올린다.
 - 한 번 계산이 기준 500ms의 약 1/5(최대 95.5ms)이다. 파일 388개 레포에서 쟀으므로 훨씬 큰 모노레포는 `git add -A` 비용이 커진다. 3단계를 주기 계산에서 빼지 않고, 스펙 6.4절에 큰 레포의 시간 상한을 두고 넘으면 PostToolUse 때만 계산하는 대안을 남긴다.
 - 한계: 함수 이름 키는 같은 이름의 오버로드, `impl Trait for X`의 여러 블록, 같은 이름의 중첩 함수를 구별하지 못한다. 줄 범위는 충돌 파일의 hunk에서 얻어야 하는데 이 실험에서는 줄 범위를 직접 넣었다.
+- 계획 2로 넘기는 구현 주의(실험 코드에서 발견):
+  - `git merge-tree --write-tree`의 종료 코드는 0(깨끗함), 1(충돌), 그 밖(오류)이다. 실험 코드는 0이 아니면 모두 `clean: false`로 보였다. 계획 2는 오류를 충돌로 보지 않고 "판단 못 함"으로 처리한다(안티골: 잘못된 경고).
+  - 임시 index 파일 이름을 pid만으로 지었다. 앱 안에서 여러 계산이 겹칠 수 있으므로 pid + 순번 등 겹치지 않는 이름을 쓴다.
+  - 큰 레포(파일 수천 개 이상)에서 `git add -A` 비용은 재지 않았다. 위 "시간 상한을 넘으면 PostToolUse 때만 계산" 대안의 기준값을 계획 2에서 정한다.
 
 ## 스펙 변경
 
+스펙 `docs/superpowers/specs/2026-12-15-agent-pet-design.md`에서 계획 1 결과로 고친 곳이다(2026-12-15).
+
 | 절 | 전 | 후 | 근거 질문 번호 |
 |---|---|---|---|
-| | | | |
+| 머리 "상태" | 사용자 검토 전 초안 | 계획 1 결과를 반영했다는 표시와 이 표의 위치 | – |
+| 3 제약 "에이전트 연동" | 이벤트와 출력 형식을 확인하라는 지시 | 12개 모두 확인(Gemini는 문서 기준), `Interrupt`를 더해 씀 | 1 |
+| 5.3 상태 표(승인 대기, 완료, 에러)와 끊긴 턴 | PermissionRequest·권한 Notification / Stop / PostToolUseFailure | 에이전트별 이벤트(Copilot은 `notification(permission_prompt)`, Codex에는 실패 이벤트 없음). 끊긴 턴은 §6.3 규칙을 따른다는 줄 추가 | 1 |
+| 5.5 메뉴바 | 메뉴 구성만 | `tray-icon` 사용. 노치 맥의 메뉴바 오버플로에 아이콘이 숨으므로 첫 실행 안내 | 6, 8 |
+| 6.1 구성 | `agent-pet hook --agent <id>` | `[--event <이름>]` 추가(Copilot payload에는 이벤트 이름이 없음) | 1 |
+| 6.2 hook 처리 | "Claude Code의 PreToolUse, Gemini CLI의 BeforeTool 등", Gemini `decision: "allow"` 예 | 에이전트별 이벤트·대상 도구·출력 형식 표. Gemini는 출력 없음(BeforeTool 주입 불가). `permissionDecision` 넣지 않음, `⚠ agent-pet:` 머리말 필수, stdout 쓰기 오류 무시, 실측 p95 | 2, 4 |
+| 6.3 세션 식별과 상태 | 서브에이전트는 SubagentStart/Stop으로 센다 | 에이전트별 서브에이전트 세기, Copilot `call_…` 귀속, `resume`·`compact`·`/clear` 처리, 첫 프롬프트 때 시작, 턴 끝(`Interrupt`·SessionEnd), 시간 기반 복귀 | 1 |
+| 6.4 충돌 감지(2·3단계) | 미커밋 변경 반영 방법은 빌더가 정함 | 임시 `GIT_INDEX_FILE` 스냅샷 + `commit-tree` + `merge-tree --write-tree`, 종료 코드 구분, 함수 키 규칙, 큰 레포 대안 | 9 |
+| 6.5 펫 폴더와 "에이전트 색" | 기준 팔레트 7단계를 1:1 치환 | color 층만 치환하고 glow는 색마다 따로 구운 층과 합성. 구운 시트 치환은 일치 0%라 쓰지 않음 | 7 |
+| 6.5 "밝은 배경 대응" | glow를 약하게 굽거나 외곽 처리 | 시트를 premultiplied로 읽는다(얼룩의 주원인). 약한 glow는 그래도 지저분할 때의 대안 | 7 |
+| 6.6 창 레벨과 동작 | "전체화면 앱 위에 보이는 레벨" 등 서술 | `NSScreenSaverWindowLevel`, collectionBehavior 상수, winit 0.30 기본값을 끄는 설정 | 5 |
+| 6.6 클릭 통과 | 펫의 불투명 픽셀 | 몸(color 층) 알파, `NSEvent.mouseLocation` 폴링(30Hz/4Hz/프레임마다) | 5, 7 |
+| 6.6 포커스(새 항목) | 없음 | 펫 클릭이 포커스를 뺏는 것은 계획 4의 차단 문제, 미확인 후보 4가지, `object_setClass` 금지 | 5 |
+| 6.6 렌더링 | 필요할 때만 다시 그림 | 펫마다 CALayer + IOSurface + `contentsRect`(`surfaces`), 쓰지 않는 방식(softbuffer, 띠 전체, CGImage contents) | 5, 7 |
+| 6.8 공통 이벤트 | 초안 목록 | 에이전트 4개 대응 표, "응답 완료(끊김 포함)", 에이전트 id·이벤트 이름을 인자로 | 1 |
+| 6.8 v1 연결부 | "수준은 실험에서 확정, 목표는 넷 다 전체" | 수준 표: Claude·Codex·Copilot 전체, Gemini 경고 없음(문서 기준). 나타나지 않는 상태와 주의 | 1, 2 |
+| 6.8 설치 시점 | 설치된 에이전트 목록에서 고름 | Codex hook 신뢰 안내, Copilot 사용자 범위 + `notification` 등록 | 1 |
+| 7 빌더에게 맡기는 것 | 렌더링·메뉴바 crate 선택 | 정한 것 표시(CALayer + IOSurface, `tray-icon`, winit 0.30) | 5, 6, 7 |
+| 8-3 자원 예산 | 메모리 50MB, softbuffer 계열 먼저 | 메모리는 physical footprint(RSS 아님), 기본 malloc 53MB라 계획 4에서 재측정. 그리기는 §6.6 방식 | 7 |
+| 8-6 헤드리스 판별 | 빌더가 정함(예: 권한 모드, 터미널 유무) | 에이전트별 신호(Claude `CLAUDE_CODE_ENTRYPOINT`, Codex `session_meta.source`, Copilot 부모 argv `-p`), Gemini는 10초 대안만 | 3 |
+| 8-7 hook 명령 | `hook --agent <id> 2>/dev/null \|\| true` | Copilot은 `--event <이름>` 추가, Copilot에서 `\|\| true`가 꼭 필요한 이유 | 1, 2 |
+| 9.2 서명·README | "그래도 열기"와 `xattr` 안내 | 설치 순서(끌어 옮기기 → 열기 → 승인 → 에이전트 연결), macOS 27.2 문구 | 8 |
+| 9.2 hook 등록 시점 | 허용 뒤 등록하므로 막히지 않음 | 순서가 필수인 이유(승인 전 hook은 멈췄다가 137), 업데이트 뒤 다시 열기 안내 | 8 |
+| 9.2 `/Applications` 밖 실행 | 위치만 검사 | translocation 검사 추가(`/AppTranslocation/` 문자열), `/Applications` 안이어도 스크립트 복사는 translocation, Finder 드래그만 안내 | 8 |
+| 9.2 로그인 시 자동 실행 | LaunchAgent | `SMAppService.mainApp`. 상태값 해석, 로그인 때 실제 실행은 계획 4에서 확인 | 8 |
+| 9.2 "hook 제거" | hook과 LaunchAgent를 지움 | hook을 지우고 로그인 항목을 `unregister` | 8 |
+
+바꾸지 않은 곳: §8의 7–10항 중 8–10항(방해 금지, 같은 브랜치 이름표, 앱 문구·README 언어)은 실험과 관계없어 그대로다. 7항은 Copilot 인자만 더했다.

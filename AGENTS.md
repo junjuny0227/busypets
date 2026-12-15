@@ -12,19 +12,46 @@
 
 아직 실행하지 않은 명령은 unverified다. 해당 Task에서 처음 실행해 exit 0을 보면 `verified (exit 0, <날짜>)`로 바꾼다.
 
+아래는 모두 **계획 1에서만 사용**한 명령이다. `spikes/`는 계획 1 마지막 Task에서 지웠으므로 지금은 실행할 수 없다. 원본은 `git show eff3f4f:spikes/<경로>`로 본다(`docs/spikes/01-feasibility.md` "실험 환경").
+
 | 명령 | 상태 | 생기는 시점 |
 |---|---|---|
-| `cargo build --release --manifest-path spikes/probe/Cargo.toml` | verified (exit 0, 2026-12-15) | 계획 1 Task 1 |
-| `spikes/probe/target/release/hello` | verified (exit 0, 2026-12-15) | 계획 1 Task 1 |
-
-- 실험 crate(`spikes/probe`)의 실행 파일은 `src/bin/<이름>.rs`마다 하나이고, `spikes/probe/target/release/<이름>`에 생긴다. `spikes/`는 계획 1 마지막 Task에서 지운다.
+| `cargo build --release --manifest-path spikes/probe/Cargo.toml` | verified (exit 0, 2026-12-15), 계획 1에서만 사용 | 계획 1 Task 1 |
+| `spikes/probe/target/release/hello` | verified (exit 0, 2026-12-15), 계획 1에서만 사용 | 계획 1 Task 1 |
+| `sh spikes/hook-lab.sh` (실험 폴더와 에이전트 4개의 프로젝트 범위 hook 설정 생성) | verified (exit 0, 2026-12-15), 계획 1에서만 사용 | 계획 1 Task 2 |
+| `spikes/probe/target/release/hooklog --agent <id>` (hook stdin을 JSONL로 기록) | verified (exit 0, 2026-12-15), 계획 1에서만 사용 | 계획 1 Task 2 |
+| `spikes/probe/target/release/latency --runs 50 -- spikes/probe/target/release/hook_client` | verified (exit 0, 2026-12-15), 계획 1에서만 사용 | 계획 1 Task 4 |
+| `spikes/probe/target/release/overlay` (옵션 `--pets`, `--sheet`, `--present`, `--frame`, `--screen`) | verified (exit 0, 2026-12-15), 계획 1에서만 사용 | 계획 1 Task 5, 6 |
+| `sh spikes/assets.sh` (pixelfx 슬라임 시트 굽기, Node 필요) | verified (exit 0, 2026-12-15), 계획 1에서만 사용 | 계획 1 Task 6 |
+| `spikes/probe/target/release/palette` | verified (exit 0, 2026-12-15), 계획 1에서만 사용 | 계획 1 Task 6 |
+| `sh spikes/bundle.sh` (ad-hoc 서명 `.app`과 `.dmg`) | verified (exit 0, 2026-12-15), 계획 1에서만 사용 | 계획 1 Task 7 |
+| `sh spikes/check-enclosing.sh` (tree-sitter fixture 32개) | verified (exit 0, 2026-12-15), 계획 1에서만 사용 | 계획 1 Task 8 |
+| `sh spikes/merge-lab.sh` (미커밋 `merge-tree` 충돌 검출) | verified (exit 0, 2026-12-15), 계획 1에서만 사용 | 계획 1 Task 8 |
 
 ## 지켜야 할 경계
 
-- 실험 중에는 에이전트의 사용자 전역 설정(`~/.claude/`, `~/.codex/`, `~/.gemini/`, `~/.copilot/`)을 수정하지 않는다. hook 실험은 `spikes/out/hook-lab/`의 프로젝트 범위 설정에만 등록한다.
+- 에이전트의 사용자 전역 설정(`~/.claude/`, `~/.codex/`, `~/.gemini/`, `~/.copilot/`)을 수정하지 않는다. hook 실험은 실험 폴더의 프로젝트 범위 설정에만 등록한다(계획 1은 `spikes/out/hook-lab/`).
 - 관리자 권한(`sudo`)을 쓰지 않는다.
-- 측정 출력(`spikes/out/`)은 커밋하지 않는다. 커밋하는 샘플(`docs/spikes/samples/`)은 홈 경로를 `/Users/dev`로 바꾼다.
+- 측정 출력(`spikes/out/` 등)은 커밋하지 않는다. 커밋하는 샘플(`docs/spikes/samples/`)은 홈 경로를 `/Users/dev`로 바꾼다.
 - `.superpowers/`는 git이 무시하는 작업 폴더다. 커밋하지 않고 지우지 않는다.
+
+## 함정
+
+계획 1에서 겪은 것이다. 근거는 `docs/spikes/01-feasibility.md`의 해당 질문 절에 있다.
+
+- 헤드리스 `claude -p`에는 사용자 전역 hook도 돈다. 실험에서는 `--setting-sources project,local`로 빼야 결과가 섞이지 않는다. 대화형 세션은 전역 hook이 켜진 채이므로 그 영향을 따로 적는다.
+- 셸의 에이전트 래퍼 함수나 스크립트를 거치지 말고 설치된 실행 파일을 `env -i`로 비운 환경에서 직접 실행한다. 그래야 hook 환경 변수가 에이전트가 넣은 값인지 알 수 있다.
+- Codex 프로젝트 hook은 신뢰가 두 겹이다: 프로젝트 신뢰(`trust_level`)와 hook마다의 신뢰(`/hooks`, `trusted_hash`). 신뢰가 없으면 `codex exec`는 경고 없이 hook을 건너뛴다. `-c 'projects…trust_level=…'`로 한 번만 덮어쓰는 방법은 통하지 않았다.
+- `codex exec --trust`와 `/hooks`의 신뢰는 사용자 `~/.codex/config.toml`에 영구로 쓰인다. 실험 한 번만이면 `--dangerously-bypass-hook-trust`를 쓰고, 그래도 생긴 항목은 결과 문서에 적고 사용자에게 알린다.
+- Copilot 저장소 hook은 폴더 신뢰(`trustedFolders`)가 있어야 돈다. `-p`에서는 경고 없이 건너뛴다. 실험은 임시 `COPILOT_HOME`(내용은 `trustedFolders`만 넣은 `config.json`)으로 사용자 `~/.copilot`을 건드리지 않는다. 로그인은 키체인을 그대로 쓴다(사용자 계정으로 요청이 나간다). `COPILOT_PROMPT_MODE_REPO_HOOKS`는 1.0.51에서 효과가 없었다.
+- Copilot은 문서와 달리 저장소의 `.claude/settings*.json` hook을 읽지 않았다. 또 hook 환경에 `CLAUDE_PROJECT_DIR`을 넣는다. 환경 변수로 에이전트를 추측하지 않는다.
+- 화면 기록 권한이 없는 셸의 `screencapture`는 배경화면만 찍는다(오류 없음). 그리기 결과 비교는 프로세스 안 스냅샷(`CALayer renderInContext`)으로 하거나 권한 있는 도구를 쓴다.
+- 비대화형 셸의 백그라운드 작업은 SIGINT를 무시한 채 시작한다. `kill -INT`가 안 듣는다고 Ctrl+C가 안 듣는 것은 아니다. `kill -TERM`으로 끝낸다.
+- 격리(quarantine)·translocation 시험은 사람이 Finder로 끌어 옮긴 사본으로 해야 한다. `cp`·`ditto`는 격리 표시가 따라오지 않고, Finder AppleScript `duplicate` 사본은 승인 뒤에도 translocation된다. Gatekeeper 승인은 같은 실행 파일에서 다시 재현되지 않으니 창 문구는 처음에 캡처한다.
+- 승인 전의 ad-hoc 앱 실행 파일을 터미널이나 hook에서 부르면 Gatekeeper 창에서 멈춘다. 자동화 스크립트에서 부르지 않는다.
+- macOS 27 노치 화면에서는 메뉴바 아이콘이 오버플로(`≪`)에 숨는다. 화면 클릭 자동화가 안 되면 접근성 API(AXPress)로 연다.
+- 메모리는 `ps` RSS가 아니라 `vmmap --summary`의 physical footprint로 잰다. 큰 버퍼를 해제해도 malloc 캐시가 footprint에 남는다.
+- winit 창을 만든 뒤 `object_setClass`로 클래스를 바꾸지 않는다. 종료 때 KVO crash가 난다.
 
 ## 규칙
 
