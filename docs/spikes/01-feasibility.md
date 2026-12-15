@@ -20,7 +20,7 @@
 | 5. `winit`과 `objc2`로 만든 투명 창이 전체화면 앱 위, 모든 Space에 보이고, 포커스를 뺏지 않고, 펫 픽셀 밖의 클릭은 아래로 통과시키는가? | 부분(자동 확인만. 체크리스트 1–5, 7, 8은 대기: 사용자 체크리스트 (user-checklist.md Task 5)) | `overlay` 실행 + `screencapture`: 주 모니터 아래 투명 띠에 원 3개, 창 레벨 1000, 앱 종류 `UIElement`(Dock 아이콘 없음), 실행 뒤 앞 앱 그대로. softbuffer 0.4.8은 macOS에서 알파를 버려 쓸 수 없음 | 잠정: 레벨 `NSScreenSaverWindowLevel`, 그리기는 CALayer에 premultiplied CGImage. 클릭 통과는 전역 커서 위치 폴링(30Hz/4Hz) + `set_cursor_hittest`. 포커스는 기본과 `--panel`을 사용자 결과로 고른다 |
 | 6. 메뉴바 아이콘과 메뉴(체크 항목, 동적 행)가 `winit` 이벤트 루프와 함께 동작하는가? | 부분(아이콘 생성만 자동 확인. 메뉴 열기·체크·`tick N` 갱신은 대기: 사용자 체크리스트 (user-checklist.md Task 5)) | `tray-icon` 0.28.0을 `StartCause::Init`에서 생성, 메뉴바 캡처에 아이콘 확인 | 잠정: `tray-icon` 사용(NSStatusItem 직접 구현은 필요 없음) |
 | 7. 펫 7마리를 그릴 때 CPU와 메모리가 예산 안에 드는가? | 부분(렌더 CPU 통과. footprint는 기본 malloc에서 53MB로 초과, `MallocLargeCache=0`일 때 31MB. 팔레트: 계획 방식은 실패, 대안 통과) | 펫 7마리 12fps, 펫마다 CALayer + 시트 IOSurface(`surfaces`): CPU 평균 0.42%(배율 1)·0.78%(배율 2), physical footprint 31MB(`MallocLargeCache=0`, 기본이면 53MB). 띠 전체 그리기 5.4%·19.1%. 구운 시트 정확 일치 치환은 일치 0%, color 층 치환 + 색별 glow는 pixelfx 시트와 6색 모두 바이트 단위로 같음 | 그리기는 `surfaces`(펫마다 CALayer, `contentsRect`만 바꿈), 메모리는 footprint로 판정. 계획 4에서 실제 로드 경로(상태 전환 때 시트를 다시 올리는 것 포함)로 footprint를 다시 재서 기본 malloc에서 50MB 아래인지 확인한다. 먼저 큰 임시 버퍼를 없앤다(PNG를 IOSurface에 바로 풀기, 버퍼 재사용). `LSEnvironment`의 `MallocLargeCache=0`은 효과가 확인될 때만 쓴다. 팔레트: 색 픽셀만 치환하고 glow는 따로 굽기 |
-| 8. 서명하지 않은(ad-hoc) `.app`을 `.dmg`로 받았을 때 "그래도 열기" 뒤에 hook이 앱 안의 실행 파일을 문제없이 부르는가? | | | |
+| 8. 서명하지 않은(ad-hoc) `.app`을 `.dmg`로 받았을 때 "그래도 열기" 뒤에 hook이 앱 안의 실행 파일을 문제없이 부르는가? | 부분(자동 확인만. "그래도 열기", Translocation 실측, 승인 전후 hook, 로그인 항목은 대기: 사용자 체크리스트 (user-checklist.md Task 7)) | `spikes/bundle.sh`: `Signature=adhoc`, `codesign --verify --deep --strict` 통과, dmg(UDZO) 안에 앱과 `Applications` 바로가기. `spctl --assess --type execute`는 격리 표시가 없어도 `rejected`(Gatekeeper가 막을 것으로 예상). 번들 안 `probe_app hook`은 종료 코드 0, 출력 0바이트. `open`으로 띄운 앱의 로그 `translocation=false sec_translocate=false`, `sm=NotFound` | 대기: 사용자 체크리스트 (user-checklist.md Task 7). 잠정: Translocation은 경로 문자열 `/AppTranslocation/`와 `SecTranslocateIsTranslocatedURL`(dlsym)을 함께 기록해 비교한 뒤 정한다 |
 | 9. tree-sitter로 Rust, TS/JS, Python, Go의 "바뀐 줄을 감싸는 함수"를 찾을 수 있는가? | | | |
 
 ## 질문 1
@@ -720,9 +720,37 @@ p3부터는 **임시 `COPILOT_HOME`**(스크래치 폴더, 내용은 `{"trustedF
 
 ### 결과
 
+**부분.** 실행자가 자동으로 확인한 것(번들, 서명, dmg 내용, Gatekeeper 예측, 번들 안 hook 동작, 시작 로그)은 통과했다. 격리 표시가 붙은 dmg에서 실제로 열어 보는 단계는 사람이 해야 해서 대기 중이다.
+
+| 확인 항목 | 결과 |
+|---|---|
+| ad-hoc 서명한 `.app`과 dmg 만들기 | 통과(자동). 아래 근거 |
+| Gatekeeper 예측(`spctl`) | `rejected`(자동). 실제 차단 창과 "그래도 열기"는 대기: 사용자 체크리스트 (user-checklist.md Task 7) |
+| 번들 안 `probe_app hook`(격리 표시 없음) | 종료 코드 0, 출력 없음, 로그 기록(자동) |
+| dmg에서 바로 열 때 Translocation과 감지 | 대기: 사용자 체크리스트 (user-checklist.md Task 7) |
+| `/Applications` 사본: 승인 전·후 hook 명령, 대화형 세션의 PreToolUse | 대기: 사용자 체크리스트 (user-checklist.md Task 7) |
+| 로그인 항목 `SMAppService`·LaunchAgent, 재로그인 자동 실행 | 대기: 사용자 체크리스트 (user-checklist.md Task 7) |
+
 ### 근거
 
+- 실험 bin: `spikes/probe/src/bin/probe_app.rs`. 번들 스크립트: `spikes/bundle.sh`. crate: `objc2-service-management` 0.3.2(`SMAppService` 기능만), 나머지는 질문 5·6과 같다.
+- 로그 위치: `$PROBE_APP_LOG`, 없으면 `~/Library/Logs/agentpet-probe/probe-app.log`. `.app`은 cwd를 알 수 없는 곳에서 돌기 때문이다(실제로 `open`으로 띄운 앱의 cwd는 `/`였다). 실행자의 자동 확인은 `PROBE_APP_LOG=spikes/out/probe-app.log`로 레포 안에만 썼다.
+- `sh spikes/bundle.sh`: `cargo build --release --bin probe_app` → `ProbeAgentPet.app/Contents/MacOS/probe_app` + `Info.plist`(`CFBundleIdentifier=io.github.junjuny0227.agentpet.probe`, `LSUIElement=true`, `CFBundleShortVersionString=0.0.1`, 그 밖에 `CFBundleExecutable`, `CFBundleName`, `CFBundlePackageType=APPL`, `CFBundleVersion=1`, `CFBundleInfoDictionaryVersion`) → `codesign --force --deep --sign -` → 앱과 `/Applications` 바로가기를 담은 폴더로 `hdiutil create -volname ProbeAgentPet -srcfolder … -format UDZO spikes/out/ProbeAgentPet.dmg`(907KB).
+- `codesign -dv`: `Identifier=io.github.junjuny0227.agentpet.probe`, `Format=app bundle with Mach-O thin (arm64)`, `flags=0x2(adhoc)`, `Signature=adhoc`, `TeamIdentifier=not set`, `Info.plist entries=8`. `codesign --verify --deep --strict`: `valid on disk`, `satisfies its Designated Requirement`.
+- dmg: `hdiutil imageinfo` → `Format: UDZO`. 읽기 전용으로 붙여 보니 `Applications -> /Applications`와 `ProbeAgentPet.app`이 있고, 안의 앱도 `codesign --verify`를 통과했다. macOS 27.2에서 `hdiutil create`·`imageinfo`·`attach`·`detach`가 모두 "deprecated, `diskutil image …`를 쓰라"는 경고를 낸다. 동작은 정상이다.
+- Gatekeeper 예측: `spctl --assess --type execute -vv spikes/out/ProbeAgentPet.app` → `rejected`(종료 코드 3). 격리 표시를 붙인 사본(`spikes/out/quarantine-*`)도 `rejected`, 격리 표시를 붙인 dmg는 `spctl --assess --type open --context context:primary-signature` → `rejected`, `source=no usable signature`. `syspolicy_check distribution`: "Adhoc Signed App"(Warning), "Notary Ticket Missing"(Fatal). 그래서 사용자가 받아 열면 차단 창이 뜨고 "그래도 열기"가 필요할 것으로 예상한다.
+- 번들 안 hook: `echo '{}' | spikes/out/ProbeAgentPet.app/Contents/MacOS/probe_app hook` → 종료 코드 0, stdout 0바이트. 로그 `hook event=- bytes=2 exe=…/ProbeAgentPet.app/Contents/MacOS/probe_app`. `hook_event_name`이 있는 payload는 `event=PreToolUse`로 적었다. `fake_app --mode normal`(빈 줄 응답)과 `--mode hang`에서도 종료 코드 0, 출력 0바이트였다.
+- 앱 시작: `open --env PROBE_APP_LOG=… spikes/out/ProbeAgentPet.app` → 메뉴바 앱으로 뜨고 로그에 `start exe=…/spikes/out/ProbeAgentPet.app/Contents/MacOS/probe_app translocation=false sec_translocate=false cwd=/ ppid=1 xpc=application.io.github.junjuny0227.agentpet.probe.… sm=NotFound plist=false`. `SecTranslocateIsTranslocatedURL`은 dlsym으로 찾혔다(`unavailable`이 아님). 등록하지 않은 상태의 `SMAppService.mainApp.status`는 `NotRegistered`가 아니라 `NotFound`였다(`/Applications` 밖에서 실행해서인지는 사용자 단계에서 본다). AppleEvent `quit`으로 끝낸 뒤 `probe_app` 프로세스 없음.
+- Translocation 감지: 두 가지를 함께 적는다. (1) `current_exe()` 경로에 `/AppTranslocation/`가 있는지. (2) Security.framework의 `SecTranslocateIsTranslocatedURL(CFURLRef, bool *, CFErrorRef *)`. 공개 SDK 헤더에 없어서 `dlopen`·`dlsym`으로 찾고, `NSURL`(CFURL과 toll-free bridged)을 넘긴다.
+- 로그인 항목 구현: `SMAppService::mainAppService()`의 `registerAndReturnError`·`unregisterAndReturnError`·`status`(Context7의 Apple 문서와 crate 소스로 확인). LaunchAgent는 `~/Library/LaunchAgents/io.github.junjuny0227.agentpet.probe.plist`(`ProgramArguments`=현재 실행 파일, `RunAtLoad`, `ProcessType=Interactive`)를 쓰고 `launchctl bootstrap gui/<uid> <plist>`. `끄기`는 `SMAppService`가 `Enabled`·`RequiresApproval`이면 unregister, plist가 있으면 지우고 `launchctl bootout gui/<uid>/<label>`. 실행자는 로그인 항목을 등록하지 않았다(사용자 단계).
+
 ### 결정
+
+대기: 사용자 체크리스트 (user-checklist.md Task 7). 결과를 받으면 다음을 정한다.
+
+- (a) 첫 실행 hook 등록 흐름이 9.2절대로 가능한지. 승인 전 hook 호출이 막히는지는 기록만 한다(앱이 먼저 실행돼야 hook이 등록되므로 실제로는 일어나지 않는다).
+- (b) App Translocation 감지 방법. 잠정: 경로 문자열 검사(`/AppTranslocation/`)를 기본으로 두고, 사용자 실행에서 `SecTranslocateIsTranslocatedURL` 결과와 같으면 문자열 검사만 쓴다(비공개 API를 피한다).
+- (c) 로그인 항목 방식 하나. Doorplate 실험에서는 ad-hoc 앱의 `SMAppService`가 동작했다.
 
 ## 질문 9
 

@@ -66,7 +66,13 @@ entry() { # $1 = 이벤트, $2 = matcher 사용 여부(1/0). 명령은 $CMD(Code
   entry SessionStart 1;       echo ','
   entry SessionEnd 1;         echo ','
   entry UserPromptSubmit 0;   echo ','
-  entry PreToolUse 1;         echo ','
+  if [ "${PROBE_APP_HOOK:-0}" = 1 ]; then # Task 7: PreToolUse만 /Applications의 probe_app으로
+    CMD="/Applications/ProbeAgentPet.app/Contents/MacOS/probe_app hook"
+    entry PreToolUse 1;       echo ','
+    CMD="$HOOKLOG --agent claude"
+  else
+    entry PreToolUse 1;       echo ','
+  fi
   entry PostToolUse 1;        echo ','
   entry PostToolUseFailure 1; echo ','
   entry Notification 1;       echo ','
