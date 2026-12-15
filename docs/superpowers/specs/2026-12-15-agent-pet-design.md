@@ -169,7 +169,7 @@ busypets serve        # UI 없이 엔진만 띄우고 snapshot을 JSON 줄로 �
 - 서브에이전트 수는 에이전트마다 다르게 센다(계획 1 질문 1).
   - Claude Code·Codex: SubagentStart에서 본 `agent_id` 집합. 모르는 `agent_id`의 SubagentStop(예: `/compact` 요약기)은 무시한다. Stop이 와도 열린 `agent_id`가 남아 있으면 Juggling/Conducting을 유지한다(background 서브에이전트).
   - Copilot: `subagentStart`/`subagentStop`에 id가 없으므로 세션마다 열린 `task` 호출 수(`preToolUse(task)` +1, `postToolUse(task)` −1)로 센다. `mode: background` 서브에이전트는 끝 이벤트가 없어 잡히지 않는다.
-  - Antigravity: 서브에이전트 전용 이벤트가 없다. Copilot처럼 `invoke_subagent` 도구(`Subagents` 인자)의 PreToolUse/PostToolUse 짝으로 센다. 서브에이전트 안의 이벤트는 자기 `conversationId`와 최상위 대화의 `rootConversationId`를 함께 싣는다(공식 문서, CLI 1.5.22 이상. 최상위 대화에서는 둘이 같다). 그래서 세션 키는 `rootConversationId`로 잡아 서브에이전트의 도구 호출을 부모 펫에 넣는다. 서브에이전트를 띄운 실측은 아직 없다.
+  - Antigravity: 서브에이전트 전용 이벤트가 없다. `invoke_subagent` 도구는 서브에이전트를 만들자마자 끝나므로(2026-12-16 실측) 그 짝으로 세지 않는다. 대신 서브에이전트 대화의 이벤트는 자기 `conversationId`와 최상위 대화의 `rootConversationId`를 함께 싣는다(최상위 대화에서는 둘이 같다). 그래서 세션 키는 `rootConversationId`로 잡고, `conversationId`가 다른 SessionStart/Stop을 SubagentStart/Stop으로 보며 그 안의 도구 호출은 부모 펫에 넣는다(새 펫을 만들지 않는다).
 - 서브에이전트 안의 도구 호출은 부모 세션의 펫 상태에 넣는다. Claude Code·Codex는 부모 `session_id` + `agent_id`로 온다. **Copilot은 `sessionId`가 `call_…` 값으로 온다.** 처음 보는 `sessionId`로는 절대 펫을 만들지 않고, 같은 `cwd`에서 열린 `task` 호출이 있는 Copilot 세션에 붙인다(여럿이면 가장 최근 것).
 - 같은 `session_id`의 SessionStart(`resume`, `compact`)는 기존 펫을 그대로 쓴다. Claude Code `/clear`는 SessionEnd(`clear`, 옛 id) 바로 뒤 SessionStart(`clear`, 새 id)가 오고 hook env의 `CLAUDE_PID`가 같다. 이때 펫을 새로 만들지 않고 새 id로 옮긴다. 등록하는 hook 명령은 셸(`… || true`, §8-7)을 거치므로 hook의 부모 프로세스는 셸이다. 앱은 세션마다 한 번 에이전트 pid를 정한다(Claude는 `CLAUDE_PID`, 그 밖은 부모가 셸이면 그 부모). `/clear` 이어 붙이기, 헤드리스 판별의 부모 argv, 끝난 세션 정리는 이 pid를 쓴다.
 - Codex·Copilot 대화형은 세션 시작 이벤트가 세션을 연 때가 아니라 첫 프롬프트 때 온다. 터미널만 열어 둔 세션에는 펫이 없다. Copilot은 처음 보는 `sessionId`로 펫을 만들지 않으므로(서브에이전트 `call_…` 때문), 앱이 세션 도중에 켜지면 그 세션의 펫은 다음 프롬프트 때 생긴다.
@@ -268,7 +268,7 @@ crates/
   | 도구 시작 | PreToolUse. 수정 `Edit`·`Write`·`MultiEdit`·`NotebookEdit`(`tool_input.file_path` 절대 경로), 읽기 `Read`·`Grep`·`Glob`, 명령 `Bash` | PreToolUse. 수정 `apply_patch`(패치 본문의 `*** Update File:` 등에서 cwd 기준 상대 경로), 명령 `Bash`(읽기도 Bash로 옴) | preToolUse(`toolArgs`는 JSON 문자열). 수정 `edit`·`create`(`path` 절대 경로), 읽기 `view`, 명령 `bash`, `report_intent`는 버림 | PreToolUse(`toolCall.name`, `toolCall.args`). 수정 `edit_file`(`Path`·`Target`·`Replacement`)·`write_file`(`Path`·`Content`)(`Path` 절대 경로), 읽기 `read_file`(`Path`), 명령 `run_command`(`CommandLine`) |
   | 도구 끝: 실패 | PostToolUseFailure | **없음**(0이 아닌 종료도 PostToolUse, 종료 코드 필드 없음) | postToolUseFailure, 또는 `bash` 결과 끝의 `<exited with exit code N>`(N≠0) | 없음. PostToolUse의 `error`(실패면 오류 문구, 성공이면 빈 문자열) |
   | 승인 대기 | PermissionRequest | PermissionRequest | `notification(permission_prompt)`. permissionRequest는 자동 승인 때도 와서 쓰지 않는다 | 없음 |
-  | 서브에이전트 | SubagentStart/Stop(`agent_id`) | SubagentStart/Stop(`agent_id`) | subagentStart/Stop(id 없음, §6.3) | 없음(`invoke_subagent` 도구, §6.3) |
+  | 서브에이전트 | SubagentStart/Stop(`agent_id`) | SubagentStart/Stop(`agent_id`) | subagentStart/Stop(id 없음, §6.3) | 없음(`conversationId` ≠ `rootConversationId`인 SessionStart/Stop, §6.3) |
   | 응답 완료 | Stop. Esc는 `Interrupt` | Stop. Esc는 `Interrupt` | agentStop. Ctrl+C는 이벤트 없음 | Stop(`terminationReason`, `fullyIdle`) |
   | 컨텍스트 압축 | PreCompact → SessionStart(compact) | PreCompact → PostCompact | preCompact(끝 이벤트 없음) | 없음 |
 
@@ -332,7 +332,7 @@ crates/
    - Claude Code: hook 환경 변수 `CLAUDE_CODE_ENTRYPOINT`가 `sdk`로 시작하면(`sdk-cli` 등) 헤드리스. 대화형은 `cli`.
    - Codex: SessionStart의 `transcript_path` 첫 줄 `session_meta.source == "exec"`(대화형은 `cli`)면 헤드리스. 보조로 hook 부모 프로세스 argv의 하위 명령 `exec`.
    - Copilot: hook 부모 프로세스 argv에 `-p`·`--prompt`가 있으면 헤드리스. 보조로 hook 환경에 `COPILOT_RUN_APP`이 없는 것.
-   - Antigravity: 문서에 신호가 없고 대화형과 비교한 실측도 아직 없다(2026-12-16 실측은 `agy -p`만). 확인 전까지 10초 대안만 쓴다.
+   - Antigravity: payload에 신호가 없다. hook의 부모는 `sh`이고 그 위의 `agy` 실행 명령에 `-p`/`--print`/`--prompt`(값으로 프롬프트를 받음, `=` 형태 포함)가 있으면 헤드리스로 본다(2026-12-16 `agy -p` 실측). 대화형 `agy`의 실행 명령은 아직 재지 않았으므로 그 밖에는 "모름"으로 두고 10초 대안을 함께 쓴다.
    - 재개한 세션(`--resume`)은 같은 `session_id`면 같은 펫과 색을 유지한다.
 
 7. **hook 명령은 실패를 삼킨다**: 등록하는 명령은 `"<실행 파일>" hook --agent <id> 2>/dev/null || true # busypets-hook` 형태다(Copilot은 `--event <이름>`을 더한다, §6.1). Copilot `preToolUse`는 0이 아닌 종료 코드를 도구 거절로 다루므로 `|| true`가 꼭 필요하다. Antigravity는 0이 아닌 종료 코드와 시간 초과를 기록만 하고 넘어간다(fail open, 공식 문서). Antigravity hook도 같은 명령 형식이 `sh -c`로 돈다(2026-12-16 실측). 앱을 연결 해제 없이 지워도 에이전트 쪽에서 오류가 나지 않게 하기 위해서다. 끝의 표식으로 우리 항목을 찾아 바꾸거나 지운다(계획 2).
