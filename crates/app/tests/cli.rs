@@ -488,7 +488,7 @@ fn status_reports_not_running() {
     let text = String::from_utf8(out).unwrap();
     assert!(text.contains("app: not running"), "{text}");
     assert!(text.contains(data.path().to_str().unwrap()), "{text}");
-    for name in ["claude", "codex", "gemini", "copilot"] {
+    for name in ["claude", "codex", "antigravity", "copilot"] {
         assert!(text.contains(&format!("({name})")), "{text}");
     }
     assert!(text.contains("sessions: unknown"), "{text}");

@@ -6,13 +6,13 @@ use std::str::FromStr;
 
 use serde::{Deserialize, Serialize};
 
-/// 지원하는 에이전트. 문자열 id는 `claude`, `codex`, `gemini`, `copilot`이다.
+/// 지원하는 에이전트. 문자열 id는 `claude`, `codex`, `antigravity`, `copilot`이다.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum AgentId {
     Claude,
     Codex,
-    Gemini,
+    Antigravity,
     Copilot,
 }
 
@@ -21,7 +21,7 @@ impl AgentId {
     pub const ALL: [AgentId; 4] = [
         AgentId::Claude,
         AgentId::Codex,
-        AgentId::Gemini,
+        AgentId::Antigravity,
         AgentId::Copilot,
     ];
 
@@ -29,7 +29,7 @@ impl AgentId {
         match self {
             AgentId::Claude => "claude",
             AgentId::Codex => "codex",
-            AgentId::Gemini => "gemini",
+            AgentId::Antigravity => "antigravity",
             AgentId::Copilot => "copilot",
         }
     }
@@ -93,7 +93,7 @@ pub enum EventKind {
         ok: bool,
     },
     PermissionWait,
-    /// id가 None이면 이름 없는 개수로 센다(Copilot `task`, Gemini `invoke_agent`).
+    /// id가 None이면 이름 없는 개수로 센다(Copilot `task`, Antigravity `invoke_subagent`).
     SubagentStart {
         id: Option<String>,
     },

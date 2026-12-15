@@ -12,7 +12,9 @@ use pet_ipc::HookRequest;
 pub enum Capability {
     /// 상태와 수정 직전 경고 모두.
     Full,
-    /// 상태는 되지만 수정 직전 경고를 넣을 수 없다(Gemini, 문서 기준).
+    /// 경고를 수정 뒤 PostToolUse 응답으로 전달한다(Antigravity `overwriteResult`).
+    PostEditWarning,
+    /// 상태는 되지만 경고를 넣을 수 없다.
     NoWarning,
     /// 상태만.
     StateOnly,
@@ -67,7 +69,7 @@ impl AgentError {
 pub trait Connector: Send + Sync {
     fn id(&self) -> AgentId;
 
-    /// `Claude Code`, `Codex CLI`, `Gemini CLI`, `Copilot CLI`.
+    /// `Claude Code`, `Codex CLI`, `Antigravity CLI`, `Copilot CLI`.
     fn display_name(&self) -> &'static str;
 
     fn capability(&self) -> Capability;
@@ -100,7 +102,8 @@ pub trait Connector: Send + Sync {
     /// 수정 직전 요청인가.
     fn is_pre_edit(&self, req: &HookRequest) -> bool;
 
-    /// 경고를 에이전트에게 돌려줄 hook stdout. `Capability::Full`이 아니면 빈 문자열.
+    /// 경고를 에이전트에게 돌려줄 hook stdout. `Capability::Full`이면 수정 직전 요청에,
+    /// `Capability::PostEditWarning`이면 수정 뒤 요청에 쓴다. 그 밖은 빈 문자열.
     /// 허용·거부 값(`permissionDecision` 등)은 넣지 않는다.
     fn warning_stdout(&self, text: &str, req: &HookRequest) -> String;
 

@@ -286,7 +286,7 @@ fn quiet_period_per_agent() {
     quiet_case(AgentId::Claude, end(true), PetState::Thinking, 120_000);
     quiet_case(AgentId::Codex, end(true), PetState::Thinking, 120_000);
     quiet_case(AgentId::Copilot, end(true), PetState::Thinking, 60_000);
-    quiet_case(AgentId::Gemini, end(true), PetState::Thinking, 60_000);
+    quiet_case(AgentId::Antigravity, end(true), PetState::Thinking, 60_000);
     quiet_case(
         AgentId::Claude,
         exec("cargo test"),
@@ -306,7 +306,7 @@ fn quiet_period_per_agent() {
         600_000,
     );
     quiet_case(
-        AgentId::Gemini,
+        AgentId::Antigravity,
         exec("cargo test"),
         PetState::Building,
         600_000,
@@ -331,7 +331,7 @@ fn waiting_capped_per_agent() {
         600_000,
     );
     quiet_case(
-        AgentId::Gemini,
+        AgentId::Antigravity,
         EventKind::PermissionWait,
         PetState::Waiting,
         600_000,

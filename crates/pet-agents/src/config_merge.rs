@@ -1,6 +1,6 @@
 //! 에이전트 설정 JSON의 `hooks`에 우리 항목을 넣고 빼는 공통 코드.
 //!
-//! 모양은 Claude·Codex·Gemini가 같다:
+//! 모양은 Claude·Codex가 같다(Antigravity는 hook 이름 키 아래 다른 모양이라 따로 쓴다):
 //! `{"hooks": {"<이벤트>": [{"matcher": "*", "hooks": [{"type": "command", "command": "…"}]}]}}`.
 //! 우리 항목은 handler(안쪽 `hooks` 배열의 원소)의 문자열 값에 `HOOK_MARKER`가 든 것이다.
 //! 사용자의 다른 hook과 키는 건드리지 않는다.

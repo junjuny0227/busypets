@@ -79,7 +79,7 @@ impl Default for TrackerConfig {
                 (AgentId::Claude, long),
                 (AgentId::Codex, long),
                 (AgentId::Copilot, short),
-                (AgentId::Gemini, short),
+                (AgentId::Antigravity, short),
             ]),
             stale_ms: 1_800_000,
             headless_grace_ms: 10_000,

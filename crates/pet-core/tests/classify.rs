@@ -47,7 +47,7 @@ fn build_patterns_see_through_env_and_cd_prefixes() {
 
 #[test]
 fn agent_id_round_trips() {
-    for a in ["claude", "codex", "gemini", "copilot"] {
+    for a in ["claude", "codex", "antigravity", "copilot"] {
         assert_eq!(a.parse::<AgentId>().unwrap().as_str(), a);
     }
 }

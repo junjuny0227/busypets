@@ -1,0 +1,30 @@
+{
+  "_note": "agy 1.5.31 실측(2026-12-16), 헤드리스 실행 a2(`agy -c -p` 두 번째 턴, edit_file). `-c`로 이은 턴은 SessionStart 없이 PreInvocation(invocationNum 0)으로 시작한다. 홈 경로는 /Users/dev로 바꿨다.",
+  "agent": "antigravity",
+  "argv": [
+    "/Users/dev/Developer/junjuny0227/busypets/target/e2e/agy-conn-lab/.agents/log.sh",
+    "PreInvocation"
+  ],
+  "env": {
+    "ANTIGRAVITY_CONVERSATION_ID": "8d0645b1-4721-4e8f-a627-ed02a744801d"
+  },
+  "ppid": 49749,
+  "shell_cmd": "sh -c \"/Users/dev/Developer/junjuny0227/busypets/target/e2e/agy-conn-lab/.agents/log.sh\" PreInvocation 2>/dev/null || true # busypets-hook",
+  "agent_pid": 49733,
+  "parent_cmd": "agy --settings {\"trustedWorkspaces\":[\"/Users/dev/Developer/junjuny0227/busypets/target/e2e/agy-conn-lab\"]} --dangerously-skip-permissions --print-timeout 240s -c -p In src/lib.rs change the body of add to `a.wrapping_add(b)` using your edit_file tool. Then reply done.",
+  "input": {
+    "artifactDirectoryPath": "/Users/dev/.gemini/antigravity-cli/brain/8d0645b1-4721-4e8f-a627-ed02a744801d",
+    "conversationId": "8d0645b1-4721-4e8f-a627-ed02a744801d",
+    "cwd": "/Users/dev/Developer/junjuny0227/busypets/target/e2e/agy-conn-lab",
+    "hookEventName": "PreInvocation",
+    "initialNumSteps": 13,
+    "invocationNum": 0,
+    "lastUserInput": "In src/lib.rs change the body of add to `a.wrapping_add(b)` using your edit_file tool. Then reply done.",
+    "modelName": "gemini-4-hydrogen-medium",
+    "rootConversationId": "8d0645b1-4721-4e8f-a627-ed02a744801d",
+    "transcriptPath": "/Users/dev/.gemini/antigravity-cli/brain/8d0645b1-4721-4e8f-a627-ed02a744801d/.system_generated/logs/transcript_full.jsonl",
+    "workspacePaths": [
+      "/Users/dev/Developer/junjuny0227/busypets/target/e2e/agy-conn-lab"
+    ]
+  }
+}
