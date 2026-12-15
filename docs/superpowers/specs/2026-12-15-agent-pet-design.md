@@ -1,8 +1,8 @@
-# agent-pet 설계 문서 (가칭)
+# busypets 설계 문서
 
 - 작성일: 2026-12-15
 - 상태: 사용자 검토 전 초안. 계획 1(실현 가능성 실험) 결과를 반영했다(2026-12-15). 계획 2–5를 맞춘 뒤 최종 검토(2026-12-15)로 고친 곳도 있다. 바뀐 절 목록은 둘 다 `docs/spikes/01-feasibility.md` 끝의 "스펙 변경" 표에 있다.
-- 이름: `agent-pet`은 임시 이름. 같은 이름의 오픈소스(MoraLin/agent-pet, ntd4996/agentpet)가 있어 정식 이름은 미정
+- 이름: `busypets`(2026-12-15 사용자 결정). 처음 쓰던 임시 이름 `agent-pet`은 같은 이름의 오픈소스(MoraLin/agent-pet, ntd4996/agentpet)와 겹쳐 바꿨다. 사용자는 이름의 중심을 충돌 감지가 아니라 에이전트 상태 표시(바쁨, 기다림, 끝남)에 두기로 했다. 이 문서 파일 이름은 기존 참조를 지키려고 그대로 둔다
 
 ## 1. 의도와 이유
 
@@ -122,10 +122,10 @@ AI 코딩 에이전트(Claude Code 등) 상태에 반응하는 데스크톱 펫�
 바이너리 하나에 하위 명령을 둔다.
 
 ```
-agent-pet              # 메뉴바 앱 실행 (기본)
-agent-pet hook --agent <id> [--event <이름>]  # 각 에이전트의 hook에서 호출. stdin JSON을 앱으로 전달 (id: claude, codex, gemini, copilot). Copilot은 payload에 이벤트 이름이 없어 --event로 넘긴다
-agent-pet status       # 앱 실행 여부, hook 설치 여부, 세션 목록 (문제 해결용)
-agent-pet serve        # UI 없이 엔진만 띄우고 snapshot을 JSON 줄로 출력 (개발·확인용)
+busypets              # 메뉴바 앱 실행 (기본)
+busypets hook --agent <id> [--event <이름>]  # 각 에이전트의 hook에서 호출. stdin JSON을 앱으로 전달 (id: claude, codex, gemini, copilot). Copilot은 payload에 이벤트 이름이 없어 --event로 넘긴다
+busypets status       # 앱 실행 여부, hook 설치 여부, 세션 목록 (문제 해결용)
+busypets serve        # UI 없이 엔진만 띄우고 snapshot을 JSON 줄로 출력 (개발·확인용)
 # hook 등록과 제거는 앱이 한다 (§9.2). 실행 파일은 OS별 설치 파일 안에 들어 있다.
 ```
 
@@ -136,7 +136,7 @@ agent-pet serve        # UI 없이 엔진만 띄우고 snapshot을 JSON 줄로 �
 - **렌더러**: 오버레이 창, 펫 이동과 애니메이션, 이름표
 - **메뉴바**: 아이콘과 메뉴
 
-### 6.2 hook 처리 (`agent-pet hook`)
+### 6.2 hook 처리 (`busypets hook`)
 - stdin으로 hook JSON을 받아 앱 소켓으로 보낸다. 연결과 응답을 합친 마감은 짧게 잡는다. 계획 2는 내부 마감을 90ms로 정했다(응답 없는 앱에서 100ms 마감의 최악이 110.5ms였다). 그래서 프로세스 시작과 종료를 포함해도 약 100ms 안에 끝난다.
 - 대부분의 이벤트는 보내고 끝낸다(출력 없음).
 - **수정 직전 이벤트이면서 도구가 파일 수정일 때만** 앱에 "이 세션이 이 파일을 고쳐도 되나"를 묻는다. 충돌이 있으면 **그 에이전트가 받아들이는 형식으로** 경고 컨텍스트를 출력한다. 경고만 하고 막지는 않는다. 경고를 넣을 수 없는 에이전트는 아무것도 출력하지 않는다. 에이전트별 형식(계획 1 질문 2에서 실측, 모두 종료 코드 0과 stdout):
@@ -149,11 +149,11 @@ agent-pet serve        # UI 없이 엔진만 띄우고 snapshot을 JSON 줄로 �
   | Gemini CLI | 없음 | 출력하지 않는다. BeforeTool에는 막지 않고 컨텍스트를 넣는 필드가 없다(문서·소스 기준, 실측 전). 실측에서 AfterTool `additionalContext`("수정 직후" 경고)가 닿으면 이 표에 예외로 더한다 |
 
   - `permissionDecision` 같은 허용·거부 값은 넣지 않는다. 넣지 않으면 에이전트의 평소 권한 흐름이 그대로 간다.
-  - Codex는 경고를 머리글 없는 developer 메시지로 받으므로 문구는 반드시 `⚠ agent-pet:`으로 시작한다. 실제 파일·함수 이름이 정확해야 에이전트가 경고를 자기 일과 연결한다.
+  - Codex는 경고를 머리글 없는 developer 메시지로 받으므로 문구는 반드시 `⚠ busypets:`으로 시작한다. 실제 파일·함수 이름이 정확해야 에이전트가 경고를 자기 일과 연결한다.
 - 앱이 없거나, 타임아웃이 나거나, 오류가 나면 아무 출력 없이 종료 코드 0으로 끝낸다. stdout 쓰기 오류도 무시한다(닫힌 stdout에서 panic하면 종료 코드가 0이 아니게 되고, Copilot `preToolUse`에서는 0이 아닌 코드가 도구 거절이다). 계획 1 실측 p95: 앱 없음 4.2ms, 정상 4.4ms, 소켓만 남음 3.1ms, 응답 없음 109.2ms.
 - 같은 (세션 쌍, 파일 또는 함수)에 대한 경고는 10분에 한 번만 보낸다. 경고를 남발하지 않기 위해서다.
 - 경고 문구 예시는 다음과 같다. 언어는 에이전트가 이해하기 쉬운 영어 또는 한국어 중 빌더가 정한다.
-  > ⚠ agent-pet: Another agent is editing the same function. codex · fix-session (worktree fix-session) is changing `verify_token()` in src/auth.rs. A merge conflict is likely. Narrow your change or check their diff first (`git diff main...fix-session -- src/auth.rs`).
+  > ⚠ busypets: Another agent is editing the same function. codex · fix-session (worktree fix-session) is changing `verify_token()` in src/auth.rs. A merge conflict is likely. Narrow your change or check their diff first (`git diff main...fix-session -- src/auth.rs`).
 
 ### 6.3 세션 식별과 상태
 - 세션 키는 (에이전트 id, 그 에이전트의 세션 id)다. 서로 다른 에이전트의 세션 id가 겹쳐도 구별된다.
@@ -289,12 +289,12 @@ crates/
   | Gemini CLI | 경고 없음(문서 기준, 실측 전) | 서브에이전트 전용 이벤트 없음, 승인 대기는 Notification으로만, 실패 전용 이벤트 없음. 설치해서 실측한 뒤 확정한다 |
 - **헤드리스 판별**(§8-6)은 연결부마다 한다.
 - **설치 시점**: 앱이 첫 실행 때 **컴퓨터에 설치된 에이전트만** 찾아서 목록으로 보여주고, 사용자가 고른 것만 연결한다(§9.2). 나중에 메뉴의 "에이전트 연결 ▸"에서 켜고 끈다.
-  - Codex: 사용자 범위 `~/.codex/hooks.json`에 넣어도 hook마다 신뢰가 필요하다. 새 hook이 있으면 Codex 세션을 열 때 "Hooks need review" 창이 뜬다. 안내에는 "`Source`가 agent-pet인 hook만 신뢰"(사용자의 다른 hook까지 신뢰하지 않게)를 적는다. 신뢰 해시를 agent-pet이 직접 써 넣지 않는다(규칙이 문서에 없음). 신뢰는 명령의 해시로 기록되므로, 앱을 옮겨 hook 명령이 바뀌면 다시 신뢰해야 한다. 신뢰가 없으면 Codex는 경고 없이 그 hook을 건너뛴다. 그래서 앱이 위치가 바뀐 것을 보고 다시 설치하면 이 안내를 알림창으로 다시 보여 준다(계획 4 Task 9).
-  - Copilot: 사용자 범위 `~/.copilot/hooks/agent-pet.json`(camelCase 형식)에 넣는다. 저장소 범위는 폴더 신뢰가 필요해 쓰지 않는다. `notification`을 꼭 등록한다(승인 대기).
+  - Codex: 사용자 범위 `~/.codex/hooks.json`에 넣어도 hook마다 신뢰가 필요하다. 새 hook이 있으면 Codex 세션을 열 때 "Hooks need review" 창이 뜬다. 안내에는 "`Source`가 busypets인 hook만 신뢰"(사용자의 다른 hook까지 신뢰하지 않게)를 적는다. 신뢰 해시를 busypets이 직접 써 넣지 않는다(규칙이 문서에 없음). 신뢰는 명령의 해시로 기록되므로, 앱을 옮겨 hook 명령이 바뀌면 다시 신뢰해야 한다. 신뢰가 없으면 Codex는 경고 없이 그 hook을 건너뛴다. 그래서 앱이 위치가 바뀐 것을 보고 다시 설치하면 이 안내를 알림창으로 다시 보여 준다(계획 4 Task 9).
+  - Copilot: 사용자 범위 `~/.copilot/hooks/busypets.json`(camelCase 형식)에 넣는다. 저장소 범위는 폴더 신뢰가 필요해 쓰지 않는다. `notification`을 꼭 등록한다(승인 대기).
 - **이후 추가 후보**: Cursor, opencode(플러그인 방식), Kiro, Qwen Code, Pi, Hermes 등. Clawd on Desk의 연동 방식 문서를 참고한다.
 
 ### 6.9 설정과 데이터
-- `~/Library/Application Support/agent-pet/config.toml`: 이름표 켜기/끄기, 충돌 경고 켜기/끄기, 방해 금지 종료 시각, 펫 종류, Building 패턴, 충돌 무시 목록, 새 버전 확인 켜기/끄기, 첫 실행 완료 여부. 모르는 키는 저장할 때 지우지 않는다.
+- `~/Library/Application Support/busypets/config.toml`: 이름표 켜기/끄기, 충돌 경고 켜기/끄기, 방해 금지 종료 시각, 펫 종류, Building 패턴, 충돌 무시 목록, 새 버전 확인 켜기/끄기, 첫 실행 완료 여부. 모르는 키는 저장할 때 지우지 않는다.
 - 네트워크 통신은 새 버전 확인(§9.2, 하루 한 번, 끌 수 있음)만 한다. 사용자 코드나 대화는 보내지 않는다.
 
 ## 7. 빌더에게 맡기는 것
@@ -331,7 +331,7 @@ crates/
    - Gemini: 문서에 신호가 없다. 실측 전까지 10초 대안만 쓴다.
    - 재개한 세션(`--resume`)은 같은 `session_id`면 같은 펫과 색을 유지한다.
 
-7. **hook 명령은 실패를 삼킨다**: 등록하는 명령은 `"<실행 파일>" hook --agent <id> 2>/dev/null || true # agent-pet-hook` 형태다(Copilot은 `--event <이름>`을 더한다, §6.1). Copilot `preToolUse`는 0이 아닌 종료 코드를 도구 거절로 다루므로 `|| true`가 꼭 필요하다. 앱을 연결 해제 없이 지워도 에이전트 쪽에서 오류가 나지 않게 하기 위해서다. 끝의 표식으로 우리 항목을 찾아 바꾸거나 지운다(계획 2).
+7. **hook 명령은 실패를 삼킨다**: 등록하는 명령은 `"<실행 파일>" hook --agent <id> 2>/dev/null || true # busypets-hook` 형태다(Copilot은 `--event <이름>`을 더한다, §6.1). Copilot `preToolUse`는 0이 아닌 종료 코드를 도구 거절로 다루므로 `|| true`가 꼭 필요하다. 앱을 연결 해제 없이 지워도 에이전트 쪽에서 오류가 나지 않게 하기 위해서다. 끝의 표식으로 우리 항목을 찾아 바꾸거나 지운다(계획 2).
 8. **방해 금지(30분)**: 펫을 30분 동안 숨기고 메뉴바만 남긴다. 에이전트 충돌 경고는 계속 보낸다(계획 4).
 9. **같은 레포·같은 브랜치에 에이전트가 둘 이상이면** 이름표 끝에 도구를 붙인다(`api-server › main (codex)`). 브랜치가 없으면(detached) `(detached)`로 쓴다(계획 2).
 10. **앱 문구**는 한국어와 영어 두 벌이고 시스템 언어로 고른다. **README**는 사용자의 다른 프로젝트처럼 영어, 한국어, 일본어, 중국어 간체 네 벌이다(계획 4, 5).
@@ -368,5 +368,4 @@ crates/
   - 설정과 데이터 경로는 OS 표준 위치를 따른다(`directories` 같은 크레이트).
 
 ## 10. 아직 정하지 않은 것
-- 정식 이름 (`agent-pet`은 기존 프로젝트와 겹침). 앱 이름, 번들 ID, 실행 파일 이름도 여기에 따라 정해진다. **계획 5를 시작하기 전에 정해야 한다.** 그 전까지는 `crates/app/src/brand.rs`의 임시 값을 쓴다.
 - 저장소 라이선스 (계획 5를 시작하기 전에 정한다. 후보: Apache-2.0).

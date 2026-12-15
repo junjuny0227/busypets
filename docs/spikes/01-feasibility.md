@@ -1160,6 +1160,7 @@ p3부터는 **임시 `COPILOT_HOME`**(스크래치 폴더, 내용은 `{"trustedF
 | 5.3 상태 표(승인 대기, 완료, 에러)와 끊긴 턴 | PermissionRequest·권한 Notification / Stop / PostToolUseFailure | 에이전트별 이벤트(Copilot은 `notification(permission_prompt)`, Codex에는 실패 이벤트 없음). 끊긴 턴은 §6.3 규칙을 따른다는 줄 추가 | 1 |
 | 5.5 메뉴바 | 메뉴 구성만 | `tray-icon` 사용. 노치 맥의 메뉴바 오버플로에 아이콘이 숨으므로 첫 실행 안내 | 6, 8 |
 | 6.1 구성 | `agent-pet hook --agent <id>` | `[--event <이름>]` 추가(Copilot payload에는 이벤트 이름이 없음) | 1 |
+| 머리 "이름", 10 | 임시 이름 `agent-pet`, 정식 이름 미정 | 정식 이름 `busypets`(2026-12-15 사용자 결정). 스펙과 계획 2–5의 이름 문자열을 바꿈. 이 결과 문서와 샘플은 당시 기록이라 `agent-pet`으로 둔다 | – |
 | 6.2 hook 처리 | "Claude Code의 PreToolUse, Gemini CLI의 BeforeTool 등", Gemini `decision: "allow"` 예 | 에이전트별 이벤트·대상 도구·출력 형식 표. Gemini는 출력 없음(BeforeTool 주입 불가). `permissionDecision` 넣지 않음, `⚠ agent-pet:` 머리말 필수, stdout 쓰기 오류 무시, 실측 p95 | 2, 4 |
 | 6.3 세션 식별과 상태 | 서브에이전트는 SubagentStart/Stop으로 센다 | 에이전트별 서브에이전트 세기, Copilot `call_…` 귀속, `resume`·`compact`·`/clear` 처리, 첫 프롬프트 때 시작, 턴 끝(`Interrupt`·SessionEnd), 시간 기반 복귀 | 1 |
 | 6.4 충돌 감지(2·3단계) | 미커밋 변경 반영 방법은 빌더가 정함 | 임시 `GIT_INDEX_FILE` 스냅샷 + `commit-tree` + `merge-tree --write-tree`, 종료 코드 구분, 함수 키 규칙, 큰 레포 대안 | 9 |
