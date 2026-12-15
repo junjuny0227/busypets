@@ -19,7 +19,7 @@
 | 4. hook 실행 파일의 전체 실행 시간은 어느 정도인가? | 통과 | `--release`, 50회씩(macOS 27.2 arm64). p95: 앱 없음 4.2ms, 정상 4.4ms, 소켓만 남음 3.1ms(기준 30ms), 응답 없음 109.2ms(기준 120ms). 종료 코드 전부 0, stdout 0바이트 | hook 전체 제한은 100ms 그대로 쓴다. 연결·쓰기·읽기는 별도 스레드 + `recv_timeout`으로 합산 제한한다 |
 | 5. `winit`과 `objc2`로 만든 투명 창이 전체화면 앱 위, 모든 Space에 보이고, 포커스를 뺏지 않고, 펫 픽셀 밖의 클릭은 아래로 통과시키는가? | 부분(자동 확인만. 체크리스트 1–5, 7, 8은 대기: 사용자 체크리스트 (user-checklist.md Task 5)) | `overlay` 실행 + `screencapture`: 주 모니터 아래 투명 띠에 원 3개, 창 레벨 1000, 앱 종류 `UIElement`(Dock 아이콘 없음), 실행 뒤 앞 앱 그대로. softbuffer 0.4.8은 macOS에서 알파를 버려 쓸 수 없음 | 잠정: 레벨 `NSScreenSaverWindowLevel`, 그리기는 CALayer에 premultiplied CGImage. 클릭 통과는 전역 커서 위치 폴링(30Hz/4Hz) + `set_cursor_hittest`. 포커스는 기본과 `--panel`을 사용자 결과로 고른다 |
 | 6. 메뉴바 아이콘과 메뉴(체크 항목, 동적 행)가 `winit` 이벤트 루프와 함께 동작하는가? | 부분(아이콘 생성만 자동 확인. 메뉴 열기·체크·`tick N` 갱신은 대기: 사용자 체크리스트 (user-checklist.md Task 5)) | `tray-icon` 0.28.0을 `StartCause::Init`에서 생성, 메뉴바 캡처에 아이콘 확인 | 잠정: `tray-icon` 사용(NSStatusItem 직접 구현은 필요 없음) |
-| 7. 펫 7마리를 그릴 때 CPU와 메모리가 예산 안에 드는가? | 렌더: 통과(조건부: malloc 큰 블록 캐시를 끌 때) / 팔레트: 계획 방식은 실패, 대안 통과 | 펫 7마리 12fps, 펫마다 CALayer + 시트 IOSurface(`surfaces`): CPU 평균 0.42%(배율 1)·0.78%(배율 2), physical footprint 31MB(`MallocLargeCache=0`, 기본이면 53MB). 띠 전체 그리기 5.4%·19.1%. 구운 시트 정확 일치 치환은 일치 0%, color 층 치환 + 색별 glow는 pixelfx 시트와 6색 모두 바이트 단위로 같음 | 그리기는 `surfaces`(펫마다 CALayer, `contentsRect`만 바꿈), 메모리는 footprint로 판정. 팔레트: 색 픽셀만 치환하고 glow는 따로 굽기 |
+| 7. 펫 7마리를 그릴 때 CPU와 메모리가 예산 안에 드는가? | 부분(렌더 CPU 통과. footprint는 기본 malloc에서 53MB로 초과, `MallocLargeCache=0`일 때 31MB. 팔레트: 계획 방식은 실패, 대안 통과) | 펫 7마리 12fps, 펫마다 CALayer + 시트 IOSurface(`surfaces`): CPU 평균 0.42%(배율 1)·0.78%(배율 2), physical footprint 31MB(`MallocLargeCache=0`, 기본이면 53MB). 띠 전체 그리기 5.4%·19.1%. 구운 시트 정확 일치 치환은 일치 0%, color 층 치환 + 색별 glow는 pixelfx 시트와 6색 모두 바이트 단위로 같음 | 그리기는 `surfaces`(펫마다 CALayer, `contentsRect`만 바꿈), 메모리는 footprint로 판정. 계획 4에서 실제 로드 경로(상태 전환 때 시트를 다시 올리는 것 포함)로 footprint를 다시 재서 기본 malloc에서 50MB 아래인지 확인한다. 먼저 큰 임시 버퍼를 없앤다(PNG를 IOSurface에 바로 풀기, 버퍼 재사용). `LSEnvironment`의 `MallocLargeCache=0`은 효과가 확인될 때만 쓴다. 팔레트: 색 픽셀만 치환하고 glow는 따로 굽기 |
 | 8. 서명하지 않은(ad-hoc) `.app`을 `.dmg`로 받았을 때 "그래도 열기" 뒤에 hook이 앱 안의 실행 파일을 문제없이 부르는가? | | | |
 | 9. tree-sitter로 Rust, TS/JS, Python, Go의 "바뀐 줄을 감싸는 함수"를 찾을 수 있는가? | | | |
 
@@ -600,12 +600,12 @@ p3부터는 **임시 `COPILOT_HOME`**(스크래치 폴더, 내용은 `{"trustedF
 
 ### 결과
 
-- **렌더 비용: 통과(`surfaces` 방식, 조건 하나).** 펫 7마리, 12fps에서 평균 CPU 0.42%(주 모니터, 배율 1) / 0.78%(내장 Retina, 배율 2), physical footprint 31.2 / 31.3MB(peak 40.1MB). 30fps에서도 평균 CPU 0.93% / 1.03%. 펫이 없을 때(프레임 타이머 정지)는 CPU 0.02%, footprint 16.0MB.
-  - 조건: 시트를 읽고 합성할 때 쓴 큰 임시 버퍼가 macOS malloc의 큰 블록 캐시로 남아 footprint에 21MB 잡힌다. 그대로 두면 `surfaces`도 52.7–53.1MB로 예산을 조금 넘는다. 위 31MB는 `MallocLargeCache=0`으로 그 캐시를 끄고 잰 값이다(CPU는 캐시와 상관없이 0.7–0.9%로 1% 아래). 앱에서 이 임시 버퍼를 만들지 않거나 같은 설정을 주어야 한다(결정 참고).
+- **렌더 비용: 부분(`surfaces` 방식). CPU는 통과, footprint는 기본 malloc에서 초과.** 펫 7마리, 12fps에서 평균 CPU 0.42%(주 모니터, 배율 1) / 0.78%(내장 Retina, 배율 2), physical footprint 31.2 / 31.3MB(peak 40.1MB, `MallocLargeCache=0`). 기본 malloc에서는 CPU 0.72% / 0.75%, footprint 52.7 / 53.1MB. 30fps에서도 평균 CPU 0.93% / 1.03%. 펫이 없을 때(프레임 타이머 정지)는 CPU 0.02%, footprint 16.0MB.
+  - 초과 원인: 시트를 읽고 합성할 때 쓴 큰 임시 버퍼가 macOS malloc의 큰 블록 캐시로 남아 footprint에 21MB 잡힌다. 31MB는 실행할 때 환경 변수 `MallocLargeCache=0`으로 그 캐시를 끄고 잰 값이다(CPU는 캐시와 상관없이 0.7–0.9%로 1% 아래). `MallocLargeCache`는 문서에 없는 libmalloc 설정이고, 프로세스가 시작할 때 읽는 것으로 보여 실행 중 `setenv`로는 안 될 가능성이 크다. `LSEnvironment`는 LaunchServices로 띄울 때만 적용된다. 그래서 이 설정에 기대지 않고 임시 버퍼를 없애는 쪽을 먼저 한다. 상태가 바뀔 때 시트를 다시 올리면 임시 버퍼가 또 생길 수 있으니 계획 4에서 다시 잰다(결정 참고).
   - 계획대로 띠 전체를 매 프레임 그리는 방식(`strip`, Task 5 방식에서 매 프레임 할당·복사만 없앤 것)은 12fps에서 5.4%(배율 1)·19.1%(배율 2)로 예산의 5–19배다.
   - 펫마다 CALayer를 두는 방식은 CPU가 0.3–1.0%로 내려가지만, 내용을 어떻게 주느냐에 따라 메모리가 갈린다. 시트 CGImage를 `contents`로 두면(`layers`, `cells`) CoreAnimation이 시트를 한 벌 더 가져 footprint가 54–61MB로 예산을 넘는다. 매 프레임 잘라 낸 CGImage를 주면(`frames`) 메모리는 33–41MB지만 CPU가 3.0–3.2%다. 시트를 IOSurface에 담아 `contents`로 주면(`surfaces`) 시트가 IOSurface 한 곳에만 들고 CPU도 1% 아래다.
 - **메모리 지표: physical footprint로 판정한다.** 활동 모니터의 "메모리" 열과 같은 값이다. `ps`의 RSS는 공유 프레임워크 페이지까지 세서 펫이 없어도 74MB다(footprint는 16MB). 스펙 8-3의 "메모리 50MB 미만"과 계획의 "RSS 50MB 미만"은 footprint로 읽는다(Task 6 지시).
-- **팔레트: 계획의 런타임 치환(구운 시트의 RGB 정확 일치)은 쓸 수 없다.** 일치하는 픽셀이 0%다. pixelfx는 glow를 몸 위에까지 빛으로 더해 굽기 때문이다. 대신 pixelfx의 color 층과 glow(light) 층을 따로 구워, color 층만 런타임에 치환하고 glow는 색마다 구운 것을 쓰면 pixelfx가 그 색으로 구운 시트와 **6색 모두 바이트 단위로 같다**.
+- **팔레트: 계획의 런타임 치환(구운 시트의 RGB 정확 일치)은 쓸 수 없다.** 일치하는 픽셀이 0%다. 두 가지 때문이다. pixelfx는 glow를 몸 위에까지 빛으로 더해 굽고, 시트 RGB를 알파를 곱한(premultiplied) 값으로 저장한다(몸 알파가 0.92라 glow가 없는 몸 픽셀도 RGB가 팔레트 색이 아니다). 대신 pixelfx의 color 층과 glow(light) 층을 따로 구워, color 층만 런타임에 치환하고 glow는 색마다 구운 것을 쓰면 pixelfx가 그 색으로 구운 시트와 **6색 모두 바이트 단위로 같다**.
 
 ### 근거
 
@@ -667,7 +667,7 @@ p3부터는 **임시 `COPILOT_HOME`**(스크래치 폴더, 내용은 `{"trustedF
 | `MallocLargeCache=0`로 실행: surfaces / frames / layers | 31 / 31 / 46MB | surfaces: IOSurface 15MB + Malloc Small 10MB, Malloc Large 0. frames: Malloc Large 15MB. layers: CoreAnimation 15MB + Malloc Large 15MB |
 
 - 합성한 시트 한 장은 784×704×4 = 2.2MB, 7마리면 15.4MB다. 이것이 들어갈 자리는 하나면 된다. `layers`·`cells`는 앱 메모리(Malloc Large)와 CoreAnimation(렌더 서버에 넘기려고 CA가 만드는 사본)에 두 번 든다. `surfaces`는 IOSurface 한 곳에만 든다.
-- `surfaces`에서 앱 쪽 시트를 다 버린 뒤에도 Malloc Large가 21MB로 남았다. `heap <pid>`로 보면 살아 있는 malloc은 11.6MB뿐이고 544KB보다 큰 블록이 없다. macOS malloc이 해제한 큰 블록을 캐시에 두고, 그 페이지가 footprint에 잡힌 것이다. `malloc_zone_pressure_relief(NULL, 0)`는 0바이트를 돌려줬다. 환경 변수 `MallocLargeCache=0`로 그 캐시를 끄면 사라진다(위 표). 앱에서는 시트를 읽고 합성할 때 큰 임시 버퍼를 만들지 않거나(PNG를 IOSurface 줄에 바로 풀기), 앱 번들 `Info.plist`의 `LSEnvironment`로 `MallocLargeCache=0`을 주면 된다.
+- `surfaces`에서 앱 쪽 시트를 다 버린 뒤에도 Malloc Large가 21MB로 남았다. `heap <pid>`로 보면 살아 있는 malloc은 11.6MB뿐이고 544KB보다 큰 블록이 없다. macOS malloc이 해제한 큰 블록을 캐시에 두고, 그 페이지가 footprint에 잡힌 것이다. `malloc_zone_pressure_relief(NULL, 0)`는 0바이트를 돌려줬다. 환경 변수 `MallocLargeCache=0`로 그 캐시를 끄면 사라진다(위 표). 앱에서는 먼저 시트를 읽고 합성할 때 큰 임시 버퍼를 만들지 않는다(PNG를 IOSurface 줄에 바로 풀기, 버퍼 재사용). `Info.plist`의 `LSEnvironment`로 `MallocLargeCache=0`을 주는 것은 효과가 확인될 때만 쓰는 대안이다. 이 설정을 실행 중에 `setenv`로 줘도 되는지 작은 C 프로그램(2.2–17MB 블록을 할당·해제)으로 확인하려 했지만, 그 프로그램에서는 기본 설정에서도 큰 블록 캐시가 남지 않아(Malloc Large 0) 판단하지 못했다.
 
 #### 그리기 결과가 같은지 (화면 기록 권한 없이)
 
@@ -704,7 +704,7 @@ p3부터는 **임시 `COPILOT_HOME`**(스크래치 폴더, 내용은 `{"trustedF
 - **그리기: `surfaces` 방식으로 한다.** 펫마다 CALayer 하나를 두고, 그 펫의 현재 상태 시트를 IOSurface 하나에 담아 `contents`로 준다. 매 프레임 `frame`과 `contentsRect`만 바꾸고, 모두 한 `CATransaction`에 넣어 `setDisableActions(true)`로 암묵 애니메이션을 끈다. 확대 필터는 `kCAFilterNearest`, 위치는 물리 픽셀에 맞춘다. 펫이 하나도 없으면 프레임 타이머를 멈춘다.
   - 띠 전체를 그리는 방식(`strip`)은 쓰지 않는다. 12fps에서도 5.4%(배율 1)·19.1%(배율 2)다.
   - 시트 CGImage를 `contents`로 주는 방식(`layers`, `cells`)은 CPU는 되지만 CoreAnimation이 시트를 한 벌 더 가져 footprint가 50MB를 넘는다. 매 프레임 CGImage를 새로 만드는 방식(`frames`)은 CPU가 3%다.
-- **메모리 예산은 physical footprint 50MB로 본다(RSS 아님).** 앱에서는 상태가 바뀔 때 그 상태 시트만 IOSurface에 올리고 앞 시트는 놓는다(슬라임 한 상태 2.2MB × 7마리). 시트를 읽을 때 큰 임시 버퍼가 malloc 캐시로 남으므로, PNG를 IOSurface에 바로 풀거나 `MallocLargeCache=0`을 앱 환경에 준다(계획 4에서 하나를 고른다).
+- **메모리 예산은 physical footprint 50MB로 본다(RSS 아님).** 앱에서는 상태가 바뀔 때 그 상태 시트만 IOSurface에 올리고 앞 시트는 놓는다(슬라임 한 상태 2.2MB × 7마리). 기본 malloc에서는 시트를 읽을 때 쓴 큰 임시 버퍼가 malloc 캐시로 남아 53MB로 예산을 넘는다. 계획 4에서 실제 로드 경로(상태 전환 때 다시 올리는 것 포함)로 footprint를 다시 재서 **기본 malloc에서** 50MB 아래인지 확인한다. 먼저 큰 임시 버퍼를 없앤다(PNG를 IOSurface 줄에 바로 풀기, 버퍼 재사용). 앱 번들 `Info.plist`의 `LSEnvironment`로 `MallocLargeCache=0`을 주는 것은 그 방법으로 효과가 확인될 때만 쓴다(문서에 없는 설정이고, LaunchServices로 띄울 때만 적용된다).
 - **팔레트: 색 픽셀만 치환하고 glow는 따로 굽기**
   - 에셋은 pixelfx에서 color 층(초록 기본 팔레트) 한 장과, 에이전트 색마다 light(glow) 층을 굽는다. 앱은 시작할 때(또는 상태 시트를 올릴 때) color 층의 팔레트 색을 정확 일치로 바꾸고, 그 색의 light 층과 pixelfx `composite`와 같은 식으로 합성한다. 결과는 pixelfx가 그 색으로 구운 시트와 같다.
   - glow를 색마다 굽지 않고 초록 glow의 색상만 돌리는 방법도 눈으로는 거의 같다(파랑은 구별하기 어렵다). 에셋 크기가 문제가 되면 이것으로 바꿀 수 있다.
