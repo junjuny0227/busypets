@@ -1,0 +1,46 @@
+{
+  "_note": "헤드리스 실행 c7. 홈 경로는 /Users/dev로 바꿨다.",
+  "agent": "codex",
+  "argv": [
+    "/Users/dev/agent-pet/spikes/probe/target/release/hooklog",
+    "--agent",
+    "codex"
+  ],
+  "env": {
+    "TERM": "xterm-256color"
+  },
+  "env_keys": [
+    "HOME",
+    "HOOKLOG_OUT",
+    "LANG",
+    "LOGNAME",
+    "OLDPWD",
+    "PATH",
+    "PWD",
+    "SHELL",
+    "SHLVL",
+    "TERM",
+    "USER",
+    "_",
+    "__CF_USER_TEXT_ENCODING"
+  ],
+  "input": {
+    "agent_id": "01a27819-c300-7141-b21c-daaf6cea1abd",
+    "agent_type": "default",
+    "cwd": "/Users/dev/agent-pet/spikes/out/hook-lab",
+    "hook_event_name": "SubagentStart",
+    "model": "gpt-6.2-sol",
+    "permission_mode": "default",
+    "session_id": "01a27819-a510-78b3-ae02-1aef392e5b2a",
+    "transcript_path": "/Users/dev/.codex/sessions/2026/12/15/rollout-2026-12-15T14-08-03-01a27819-c300-7141-b21c-daaf6cea1abd.jsonl",
+    "turn_id": "01a27819-c325-7ed1-87aa-4a1814c14ea0"
+  },
+  "isatty": {
+    "stderr": false,
+    "stdin": false,
+    "stdout": false
+  },
+  "ppid": 75414,
+  "ts_ms": 1797311285326,
+  "warned": false
+}

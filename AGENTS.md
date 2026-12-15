@@ -1,0 +1,75 @@
+# AGENTS.md
+
+<!-- omh:agent-instructions:begin -->
+## 기준 문서
+
+- 제품 결정의 기준은 `docs/superpowers/specs/2026-12-15-agent-pet-design.md`이다. 구현 순서와 인터페이스는 `docs/superpowers/plans/2026-12-15-0[1-5]-*.md`를 따른다. 각 계획 첫머리의 Global Constraints와 Review Focus를 먼저 읽는다.
+- 계획은 1(실현 가능성 실험) → 2(Core) → (3 아트, 2와 병행 가능) → 4(App, macOS) → 5(배포) 순서다.
+- 계획 1의 결과 문서 `docs/spikes/01-feasibility.md`가 계획 2–5의 입력이다. 계획 2–5의 `[실험 N]` 표시는 2026-12-15에 모두 고쳤다. 실행 중 결과 문서와 다른 점을 찾으면 그 계획 끝 "변경 기록"에 적는다.
+- 계획 실행 규칙: 계획 안의 Task와 Step을 순서대로 하고 체크박스를 채운다. "(사용자)"로 표시된 단계에서는 멈추고 사용자에게 할 일을 한 번에 정리해 전달한 뒤 결과를 받는다. 계획과 다르게 정한 것은 그 계획의 "변경 기록"과 스펙에 함께 적는다.
+
+## 현재 상태와 다음 할 일
+
+- 계획 1(실현 가능성 실험)은 끝났다. 결과는 `docs/spikes/01-feasibility.md`, 스펙은 그 결과로 고쳤다.
+- 다음은 계획 2(Core)다. 브랜치 `feat/core`를 `main`에서 만든다(계획 1 결과는 `main`에 합쳤다).
+- 계획 3(아트, `feat/art`)은 계획 2와 병행할 수 있다. 계획 4는 2와 3이 합쳐진 뒤, 계획 5는 4 뒤다.
+- 계획 4는 펫 클릭이 포커스를 뺏는 문제를 푸는 Task 6(차단)을 통과해야 이어 갈 수 있다.
+- 정식 이름은 `busypets`다(2026-12-15 결정): 실행 파일·패키지 `busypets`, 번들 ID `io.github.junjuny0227.busypets`, 저장소 `junjuny0227/busypets`, 환경 변수 접두사 `BUSYPETS_`. 스펙 파일 이름과 로컬 폴더 이름 `agent-pet`은 기존 참조 때문에 그대로 둔다. 계획 1 결과 문서와 샘플의 `agent-pet`은 당시 기록이라 바꾸지 않는다.
+- 사용자가 아직 정하지 않은 것: 저장소 라이선스. 계획 5를 시작하기 전에 묻는다.
+- 각 계획을 시작하기 전에 그 계획의 Global Constraints, Review Focus, 끝의 "변경 기록"을 읽는다.
+
+## 빌드와 테스트
+
+아직 실행하지 않은 명령은 unverified다. 해당 Task에서 처음 실행해 exit 0을 보면 `verified (exit 0, <날짜>)`로 바꾼다.
+
+아래는 모두 **계획 1에서만 사용**한 명령이다. `spikes/`는 계획 1 마지막 Task에서 지웠으므로 지금은 실행할 수 없다. 원본은 `git show eff3f4f:spikes/<경로>`로 본다(`docs/spikes/01-feasibility.md` "실험 환경").
+
+| 명령 | 상태 | 생기는 시점 |
+|---|---|---|
+| `cargo build --release --manifest-path spikes/probe/Cargo.toml` | verified (exit 0, 2026-12-15), 계획 1에서만 사용 | 계획 1 Task 1 |
+| `spikes/probe/target/release/hello` | verified (exit 0, 2026-12-15), 계획 1에서만 사용 | 계획 1 Task 1 |
+| `sh spikes/hook-lab.sh` (실험 폴더와 에이전트 4개의 프로젝트 범위 hook 설정 생성) | verified (exit 0, 2026-12-15), 계획 1에서만 사용 | 계획 1 Task 2 |
+| `spikes/probe/target/release/hooklog --agent <id>` (hook stdin을 JSONL로 기록) | verified (exit 0, 2026-12-15), 계획 1에서만 사용 | 계획 1 Task 2 |
+| `spikes/probe/target/release/latency --runs 50 -- spikes/probe/target/release/hook_client` | verified (exit 0, 2026-12-15), 계획 1에서만 사용 | 계획 1 Task 4 |
+| `spikes/probe/target/release/overlay` (옵션 `--pets`, `--sheet`, `--present`, `--frame`, `--screen`) | verified (exit 0, 2026-12-15), 계획 1에서만 사용 | 계획 1 Task 5, 6 |
+| `sh spikes/assets.sh` (pixelfx 슬라임 시트 굽기, Node 필요) | verified (exit 0, 2026-12-15), 계획 1에서만 사용 | 계획 1 Task 6 |
+| `spikes/probe/target/release/palette` | verified (exit 0, 2026-12-15), 계획 1에서만 사용 | 계획 1 Task 6 |
+| `sh spikes/bundle.sh` (ad-hoc 서명 `.app`과 `.dmg`) | verified (exit 0, 2026-12-15), 계획 1에서만 사용 | 계획 1 Task 7 |
+| `sh spikes/check-enclosing.sh` (tree-sitter fixture 32개) | verified (exit 0, 2026-12-15), 계획 1에서만 사용 | 계획 1 Task 8 |
+| `sh spikes/merge-lab.sh` (미커밋 `merge-tree` 충돌 검출) | verified (exit 0, 2026-12-15), 계획 1에서만 사용 | 계획 1 Task 8 |
+
+## 지켜야 할 경계
+
+- 에이전트의 사용자 전역 설정(`~/.claude/`, `~/.codex/`, `~/.gemini/`, `~/.copilot/`)을 수정하지 않는다. 테스트는 임시 home(`tempfile`)에만 설치한다. hook 실험은 실험 폴더의 프로젝트 범위 설정에만 등록한다(계획 1은 `spikes/out/hook-lab/`, 계획 2는 `target/e2e/hook-lab/`).
+- 예외는 계획에 "(사용자)"로 표시하고 이 예외를 적어 둔 단계뿐이다: 계획 2 Task 10·12 Step 0, Task 11 Step 5, Task 14 Step 5의 신뢰 기록 정리, 계획 4에서 `/Applications`의 앱으로 에이전트를 연결하는 확인 단계(Task 10 Step 5, Task 12 Step 2). 이때는 ① 바꿀 파일, 바꿀 내용, 되돌리는 방법을 사용자에게 보여 주고 ② 사용자가 그 단계에 명시적으로 동의한 뒤에만 ③ 원본을 `<파일>.busypets-probe.bak`으로 백업하고(파일이 없었으면 없었다고 적는다) ④ 끝나면 되돌리고 `cmp`로 원본과 같은지 확인하고(원래 없던 파일은 지운다) ⑤ 결과를 그 계획의 "변경 기록"에 적는다. 동의하지 않으면 그 단계를 건너뛰고 계획에 적힌 대안을 쓴다.
+- 관리자 권한(`sudo`)을 쓰지 않는다.
+- 측정 출력(`spikes/out/` 등)은 커밋하지 않는다. 커밋하는 샘플(`docs/spikes/samples/`)은 홈 경로를 `/Users/dev`로 바꾼다.
+- `.superpowers/`는 git이 무시하는 작업 폴더다. 커밋하지 않고 지우지 않는다.
+
+## 함정
+
+계획 1에서 겪은 것이다. 근거는 `docs/spikes/01-feasibility.md`의 해당 질문 절에 있다.
+
+- 헤드리스 `claude -p`에는 사용자 전역 hook도 돈다. 실험에서는 `--setting-sources project,local`로 빼야 결과가 섞이지 않는다. 대화형 세션은 전역 hook이 켜진 채이므로 그 영향을 따로 적는다.
+- 셸의 에이전트 래퍼 함수나 스크립트를 거치지 말고 설치된 실행 파일을 `env -i`로 비운 환경에서 직접 실행한다. 그래야 hook 환경 변수가 에이전트가 넣은 값인지 알 수 있다.
+- Codex 프로젝트 hook은 신뢰가 두 겹이다: 프로젝트 신뢰(`trust_level`)와 hook마다의 신뢰(`/hooks`, `trusted_hash`). 신뢰가 없으면 `codex exec`는 경고 없이 hook을 건너뛴다. `-c 'projects…trust_level=…'`로 한 번만 덮어쓰는 방법은 통하지 않았다.
+- `codex exec --trust`와 `/hooks`의 신뢰는 사용자 `~/.codex/config.toml`에 영구로 쓰인다. 실험 한 번만이면 `--dangerously-bypass-hook-trust`를 쓰고, 그래도 생긴 항목은 결과 문서에 적고 사용자에게 알린다.
+- Copilot 저장소 hook은 폴더 신뢰(`trustedFolders`)가 있어야 돈다. `-p`에서는 경고 없이 건너뛴다. 실험은 임시 `COPILOT_HOME`(내용은 `trustedFolders`만 넣은 `config.json`)으로 사용자 `~/.copilot`을 건드리지 않는다. 로그인은 키체인을 그대로 쓴다(사용자 계정으로 요청이 나간다). `COPILOT_PROMPT_MODE_REPO_HOOKS`는 1.0.51에서 효과가 없었다.
+- Copilot은 문서와 달리 저장소의 `.claude/settings*.json` hook을 읽지 않았다. 또 hook 환경에 `CLAUDE_PROJECT_DIR`을 넣는다. 환경 변수로 에이전트를 추측하지 않는다.
+- 화면 기록 권한이 없는 셸의 `screencapture`는 배경화면만 찍는다(오류 없음). 그리기 결과 비교는 프로세스 안 스냅샷(`CALayer renderInContext`)으로 하거나 권한 있는 도구를 쓴다.
+- 비대화형 셸의 백그라운드 작업은 SIGINT를 무시한 채 시작한다. `kill -INT`가 안 듣는다고 Ctrl+C가 안 듣는 것은 아니다. `kill -TERM`으로 끝낸다.
+- 격리(quarantine)·translocation 시험은 사람이 Finder로 끌어 옮긴 사본으로 해야 한다. `cp`·`ditto`는 격리 표시가 따라오지 않고, Finder AppleScript `duplicate` 사본은 승인 뒤에도 translocation된다. Gatekeeper 승인은 같은 실행 파일에서 다시 재현되지 않으니 창 문구는 처음에 캡처한다.
+- 승인 전의 ad-hoc 앱 실행 파일을 터미널이나 hook에서 부르면 Gatekeeper 창에서 멈춘다. 자동화 스크립트에서 부르지 않는다.
+- macOS 27 노치 화면에서는 메뉴바 아이콘이 오버플로(`≪`)에 숨는다. 화면 클릭 자동화가 안 되면 접근성 API(AXPress)로 연다.
+- 메모리는 `ps` RSS가 아니라 `vmmap --summary`의 physical footprint로 잰다. 큰 버퍼를 해제해도 malloc 캐시가 footprint에 남는다.
+- winit 창을 만든 뒤 `object_setClass`로 클래스를 바꾸지 않는다. 종료 때 KVO crash가 난다.
+- 앱이 등록하는 hook 명령은 셸(`… || true`)을 거치므로 hook의 부모 프로세스는 에이전트가 아니라 셸이다. 계획 1 샘플의 `ppid`·`parent_cmd`는 셸 없이 잰 값이다(계획 2 Task 13 "에이전트 pid").
+- 샘플 fixture는 세션 id가 에이전트마다 하나다. 펫 여러 마리를 띄우려면 `jq`로 `session_id`(Copilot은 `sessionId`)를 바꿔 보낸다. Claude는 hook 환경에 `CLAUDE_CODE_ENTRYPOINT=cli`가 없으면 10초 동안 숨는다.
+- AppKit 창을 만드는 테스트는 `harness = false`로 메인 스레드에서 돌린다.
+
+## 규칙
+
+- 브랜치는 계획마다 정해져 있다: 1 `spike/feasibility`, 2 `feat/core`, 3 `feat/art`, 4 `feat/app`, 5 `ci/release`. 모두 그때의 `main`에서 만든다.
+- 문서는 한국어, 커밋 메시지는 영어 Conventional Commits(`chore(spike): …`, `docs: …`)로 쓴다.
+- push, 태그, 릴리스, 원격 저장소 생성은 실행 전에 사용자에게 확인을 받는다.
+<!-- omh:agent-instructions:end -->

@@ -1,0 +1,57 @@
+{
+  "_note": "헤드리스 실행 p6. SIGINT로 끊은 p9도 reason=complete였다. 홈 경로는 /Users/dev로 바꿨다.",
+  "agent": "copilot",
+  "argv": [
+    "/Users/dev/agent-pet/spikes/probe/target/release/hooklog",
+    "--agent",
+    "copilot",
+    "--event",
+    "sessionEnd"
+  ],
+  "env": {
+    "CLAUDE_PROJECT_DIR": "/Users/dev/agent-pet/spikes/out/hook-lab",
+    "COPILOT_CLI": "1",
+    "COPILOT_CLI_BINARY_VERSION": "1.0.51",
+    "COPILOT_HOME": "/Users/dev/.copilot-lab-home",
+    "COPILOT_PROJECT_DIR": "/Users/dev/agent-pet/spikes/out/hook-lab",
+    "TERM": "xterm-256color"
+  },
+  "env_keys": [
+    "CLAUDE_PROJECT_DIR",
+    "COPILOT_CLI",
+    "COPILOT_CLI_BINARY_VERSION",
+    "COPILOT_HOME",
+    "COPILOT_PROJECT_DIR",
+    "GIT_CONFIG_COUNT",
+    "GIT_CONFIG_KEY_0",
+    "GIT_CONFIG_VALUE_0",
+    "HOME",
+    "HOOKLOG_OUT",
+    "HOOKLOG_WARN",
+    "LANG",
+    "LOGNAME",
+    "PATH",
+    "PWD",
+    "SHELL",
+    "SHLVL",
+    "TERM",
+    "USER",
+    "_",
+    "__CF_USER_TEXT_ENCODING"
+  ],
+  "input": {
+    "cwd": "/Users/dev/agent-pet/spikes/out/hook-lab",
+    "reason": "complete",
+    "sessionId": "6f13da1e-d1e6-41d8-8efa-81465c55e618",
+    "timestamp": 1797311503540
+  },
+  "isatty": {
+    "stderr": false,
+    "stdin": false,
+    "stdout": false
+  },
+  "parent_cmd": "/opt/homebrew/bin/copilot -p src/lib.rs의",
+  "ppid": 80855,
+  "ts_ms": 1797311503548,
+  "warned": false
+}

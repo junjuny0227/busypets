@@ -1,0 +1,69 @@
+{
+  "_note": "대화형 실행(Task 3i) 6번 뒤: 모델 호출이 요청 한도에 걸렸을 때. recoverable true이고 Copilot은 몇 초 간격으로 다시 시도하며 그때마다 이 이벤트를 보냈다. 계정 종류를 드러내는 코드 끝부분은 <생략>으로 바꿨다. 홈 경로는 /Users/dev로 바꿨다.",
+  "agent": "copilot",
+  "argv": [
+    "/Users/dev/agent-pet/spikes/probe/target/release/hooklog",
+    "--agent",
+    "copilot",
+    "--event",
+    "errorOccurred"
+  ],
+  "env": {
+    "CLAUDE_PROJECT_DIR": "/Users/dev/agent-pet/spikes/out/hook-lab",
+    "COPILOT_CLI": "1",
+    "COPILOT_CLI_BINARY_VERSION": "1.0.51",
+    "COPILOT_HOME": "/Users/dev/.copilot-lab-home",
+    "COPILOT_LOADER_PID": "14689",
+    "COPILOT_PROJECT_DIR": "/Users/dev/agent-pet/spikes/out/hook-lab",
+    "COPILOT_RUN_APP": "1",
+    "TERM": "xterm-256color"
+  },
+  "env_keys": [
+    "CLAUDE_PROJECT_DIR",
+    "COLUMNS",
+    "COPILOT_CLI",
+    "COPILOT_CLI_BINARY_VERSION",
+    "COPILOT_HOME",
+    "COPILOT_LOADER_PID",
+    "COPILOT_PROJECT_DIR",
+    "COPILOT_RUN_APP",
+    "GIT_CONFIG_COUNT",
+    "GIT_CONFIG_KEY_0",
+    "GIT_CONFIG_VALUE_0",
+    "HOME",
+    "HOOKLOG_OUT",
+    "HOOKLOG_WARN",
+    "LANG",
+    "LINES",
+    "LOGNAME",
+    "PATH",
+    "PWD",
+    "SHELL",
+    "SHLVL",
+    "TERM",
+    "USER",
+    "_",
+    "__CF_USER_TEXT_ENCODING"
+  ],
+  "input": {
+    "cwd": "/Users/dev/agent-pet/spikes/out/hook-lab",
+    "error": {
+      "message": "{\"message\":\"Sorry, you've exceeded your rate limit for utility models. Please review our [Terms of Service](https://docs.github.com/en/site-policy/github-terms/github-terms-of-service).\",\"code\":\"user_global_rate_limited:<생략>\"}",
+      "name": "Error",
+      "stack": "Error: {\"message\":\"Sorry, you've exceeded your rate limit for utility models. Please review our [Terms of Service](https://docs.github.com/en/site-policy/github-terms/github-terms-of-service).\",\"code\":\"user_global_rate_limited:<생략>\"}\n    at t.runAgenticLoop (file:///Users/dev/Library/Caches/copilot/pkg/darwin-arm64/1.0.51/app.js:4929:1920)\n    at process.processTicksAndRejections (node:internal/process/task_queues:104:5)\n    at async t.processQueuedItems (file:///Users/dev/Library/Caches/copilot/pkg/darwin-arm64/1.0.51/app.js:4926:12657)\n    at async t.processQueue (file:///Users/dev/Library/Caches/copilot/pkg/darwin-arm64/1.0.51/app.js:4926:3448)\n    at async t.send (file:///Users/dev/Library/Caches/copilot/pkg/darwin-arm64/1.0.51/app.js:4924:4400)\n    at async file:///Users/dev/Library/Caches/copilot/pkg/darwin-arm64/1.0.51/app.js:7736:17158"
+    },
+    "errorContext": "model_call",
+    "recoverable": true,
+    "sessionId": "f58072fb-6ddb-4f63-9a1e-132ed652017a",
+    "timestamp": 1797323240740
+  },
+  "isatty": {
+    "stderr": false,
+    "stdin": false,
+    "stdout": false
+  },
+  "parent_cmd": "/opt/homebrew/Caskroom/copilot-cli/1.0.51/copilot --no-auto-update",
+  "ppid": 14718,
+  "ts_ms": 1797323240748,
+  "warned": false
+}

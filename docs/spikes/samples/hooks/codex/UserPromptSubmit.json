@@ -1,0 +1,46 @@
+{
+  "_note": "헤드리스 실행 c10. 홈 경로는 /Users/dev로 바꿨다.",
+  "agent": "codex",
+  "argv": [
+    "/Users/dev/agent-pet/spikes/probe/target/release/hooklog",
+    "--agent",
+    "codex"
+  ],
+  "env": {
+    "TERM": "xterm-256color"
+  },
+  "env_keys": [
+    "HOME",
+    "HOOKLOG_OUT",
+    "LANG",
+    "LOGNAME",
+    "OLDPWD",
+    "PATH",
+    "PWD",
+    "SHELL",
+    "SHLVL",
+    "TERM",
+    "USER",
+    "_",
+    "__CF_USER_TEXT_ENCODING"
+  ],
+  "input": {
+    "cwd": "/Users/dev/agent-pet/spikes/out/hook-lab",
+    "hook_event_name": "UserPromptSubmit",
+    "model": "gpt-6.2-sol",
+    "permission_mode": "default",
+    "prompt": "안녕이라고만 답해.",
+    "session_id": "01a2781a-fb17-7713-a90c-d4a1e8dc2da5",
+    "transcript_path": "/Users/dev/.codex/sessions/2026/12/15/rollout-2026-12-15T14-09-23-01a2781a-fb17-7713-a90c-d4a1e8dc2da5.jsonl",
+    "turn_id": "01a2781a-ff10-7800-9390-252e074c64b8"
+  },
+  "isatty": {
+    "stderr": false,
+    "stdin": false,
+    "stdout": false
+  },
+  "parent_cmd": "/Users/dev/.local/bin/codex exec --json",
+  "ppid": 77967,
+  "ts_ms": 1797311367234,
+  "warned": false
+}

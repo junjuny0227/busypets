@@ -1,0 +1,69 @@
+{
+  "_note": "대화형 실행(Task 3i) 2번: edit 승인 창이 뜰 때. 11ms 뒤 notification(permission_prompt)이 따라왔다. 홈 경로는 /Users/dev로 바꿨다.",
+  "agent": "copilot",
+  "argv": [
+    "/Users/dev/agent-pet/spikes/probe/target/release/hooklog",
+    "--agent",
+    "copilot",
+    "--event",
+    "permissionRequest"
+  ],
+  "env": {
+    "CLAUDE_PROJECT_DIR": "/Users/dev/agent-pet/spikes/out/hook-lab",
+    "COPILOT_CLI": "1",
+    "COPILOT_CLI_BINARY_VERSION": "1.0.51",
+    "COPILOT_HOME": "/Users/dev/.copilot-lab-home",
+    "COPILOT_LOADER_PID": "14689",
+    "COPILOT_PROJECT_DIR": "/Users/dev/agent-pet/spikes/out/hook-lab",
+    "COPILOT_RUN_APP": "1",
+    "TERM": "xterm-256color"
+  },
+  "env_keys": [
+    "CLAUDE_PROJECT_DIR",
+    "COLUMNS",
+    "COPILOT_CLI",
+    "COPILOT_CLI_BINARY_VERSION",
+    "COPILOT_HOME",
+    "COPILOT_LOADER_PID",
+    "COPILOT_PROJECT_DIR",
+    "COPILOT_RUN_APP",
+    "GIT_CONFIG_COUNT",
+    "GIT_CONFIG_KEY_0",
+    "GIT_CONFIG_VALUE_0",
+    "HOME",
+    "HOOKLOG_OUT",
+    "HOOKLOG_WARN",
+    "LANG",
+    "LINES",
+    "LOGNAME",
+    "PATH",
+    "PWD",
+    "SHELL",
+    "SHLVL",
+    "TERM",
+    "USER",
+    "_",
+    "__CF_USER_TEXT_ENCODING"
+  ],
+  "input": {
+    "cwd": "/Users/dev/agent-pet/spikes/out/hook-lab",
+    "hookName": "permissionRequest",
+    "permissionSuggestions": [],
+    "sessionId": "f58072fb-6ddb-4f63-9a1e-132ed652017a",
+    "timestamp": 1797323113841,
+    "toolInput": {
+      "diff": "\ndiff --git a/Users/dev/agent-pet/spikes/out/hook-lab/src/lib.rs b/Users/dev/agent-pet/spikes/out/hook-lab/src/lib.rs\nindex 0000000..0000000 100644\n--- a/Users/dev/agent-pet/spikes/out/hook-lab/src/lib.rs\n+++ b/Users/dev/agent-pet/spikes/out/hook-lab/src/lib.rs\n@@ -1,3 +1,4 @@\n+// 두 정수를 더하는 함수\n pub fn add(a: i32, b: i32) -> i32 {\n     a + b\n }\n",
+      "file_path": "/Users/dev/agent-pet/spikes/out/hook-lab/src/lib.rs"
+    },
+    "toolName": "edit"
+  },
+  "isatty": {
+    "stderr": false,
+    "stdin": false,
+    "stdout": false
+  },
+  "parent_cmd": "/opt/homebrew/Caskroom/copilot-cli/1.0.51/copilot --no-auto-update",
+  "ppid": 14718,
+  "ts_ms": 1797323113845,
+  "warned": false
+}
