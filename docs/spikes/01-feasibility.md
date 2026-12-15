@@ -17,9 +17,9 @@
 | 2. 에이전트마다 수정 직전 hook에서 수정을 막지 않고 경고만 넣을 수 있는가? | Claude Code: 통과 / Codex CLI: 통과(헤드리스는 인용 거절, 대화형은 원문 인용) / Gemini CLI: 문서 기준 불가, 실측 대기(사용자 선택으로 생략) / Copilot CLI: 통과 | r3에서 경고 출력 후 Edit 성공, transcript에 `<system-reminder>`로 들어간 원문 확인, r2b에서 Claude가 인용 / Codex c5(developer 메시지로 원문 전달), c5b 요약 답, 대화형 c-i3 원문 인용. Copilot p6, p6b, 대화형 p-i3 원문 인용. Gemini 문서·소스(BeforeTool에 `additionalContext` 없음) | Claude Code 수준 "전체" / Codex "전체", Copilot "전체", Gemini "경고 없음"(문서 기준, AfterTool 수정 직후 경고 안을 실측 대기) |
 | 3. 에이전트마다 헤드리스 실행(`claude -p`, `codex exec`, `gemini -p`, `copilot -p`)을 대화형 세션과 구별할 수 있는가? | Claude Code: 통과(대화형 hook은 `cli`·`1`, `-p`는 TTY가 있어도 `sdk-cli`·`0`) / Codex CLI: 통과(세션 기록 `source`가 헤드리스 `exec`, 대화형 `cli`) / Gemini CLI: 문서 기준 신호 없음, 실측 대기(사용자 선택으로 생략) / Copilot CLI: 통과(부모 argv `-p` 유무, 대화형에만 `COPILOT_RUN_APP`) | hook 환경 변수 `CLAUDE_CODE_ENTRYPOINT`·`CLAUDE_CODE_SESSION_ATTENDED`: 헤드리스 `sdk-cli`·`0`(TTY 없음, 의사 TTY r8·i12 모두), 대화형 `cli`·`1`(i1–i11의 103줄 전부) / Codex: hook 환경 변수 없음, 세션 기록 `session_meta.source` 헤드리스 `exec`·대화형 `cli`(`originator` `codex_exec`·`codex-tui`), 부모 argv `codex exec` 유무. Copilot: 부모 argv `copilot -p` 유무, hook env `COPILOT_RUN_APP`·`COPILOT_LOADER_PID`가 대화형 75줄에만 있음, `initialPrompt`는 대화형에도 있음 | `CLAUDE_CODE_ENTRYPOINT`가 `sdk`로 시작하면 헤드리스(대화형 `cli`와 비교해 확정, 10초 대안 병행) / 확정(대화형 비교 반영): Codex는 `session_meta.source`(보조: 부모 argv `exec`), Copilot은 부모 argv의 `-p`(보조: `COPILOT_RUN_APP` 없음). 둘 다 10초 대안 병행 |
 | 4. hook 실행 파일의 전체 실행 시간은 어느 정도인가? | 통과 | `--release`, 50회씩(macOS 27.2 arm64). p95: 앱 없음 4.2ms, 정상 4.4ms, 소켓만 남음 3.1ms(기준 30ms), 응답 없음 109.2ms(기준 120ms). 종료 코드 전부 0, stdout 0바이트 | hook 전체 제한은 100ms 그대로 쓴다. 연결·쓰기·읽기는 별도 스레드 + `recv_timeout`으로 합산 제한한다 |
-| 5. `winit`과 `objc2`로 만든 투명 창이 전체화면 앱 위, 모든 Space에 보이고, 포커스를 뺏지 않고, 펫 픽셀 밖의 클릭은 아래로 통과시키는가? | 부분(자동 확인만. 체크리스트 1–5, 7, 8은 대기: 사용자 체크리스트 (user-checklist.md Task 5)) | `overlay` 실행 + `screencapture`: 주 모니터 아래 투명 띠에 원 3개, 창 레벨 1000, 앱 종류 `UIElement`(Dock 아이콘 없음), 실행 뒤 앞 앱 그대로. softbuffer 0.4.8은 macOS에서 알파를 버려 쓸 수 없음 | 잠정: 레벨 `NSScreenSaverWindowLevel`, 그리기는 CALayer에 premultiplied CGImage. 클릭 통과는 전역 커서 위치 폴링(30Hz/4Hz) + `set_cursor_hittest`. 포커스는 기본과 `--panel`을 사용자 결과로 고른다 |
-| 6. 메뉴바 아이콘과 메뉴(체크 항목, 동적 행)가 `winit` 이벤트 루프와 함께 동작하는가? | 부분(아이콘 생성만 자동 확인. 메뉴 열기·체크·`tick N` 갱신은 대기: 사용자 체크리스트 (user-checklist.md Task 5)) | `tray-icon` 0.28.0을 `StartCause::Init`에서 생성, 메뉴바 캡처에 아이콘 확인 | 잠정: `tray-icon` 사용(NSStatusItem 직접 구현은 필요 없음) |
-| 7. 펫 7마리를 그릴 때 CPU와 메모리가 예산 안에 드는가? | 부분(렌더 CPU 통과. footprint는 기본 malloc에서 53MB로 초과, `MallocLargeCache=0`일 때 31MB. 팔레트: 계획 방식은 실패, 대안 통과) | 펫 7마리 12fps, 펫마다 CALayer + 시트 IOSurface(`surfaces`): CPU 평균 0.42%(배율 1)·0.78%(배율 2), physical footprint 31MB(`MallocLargeCache=0`, 기본이면 53MB). 띠 전체 그리기 5.4%·19.1%. 구운 시트 정확 일치 치환은 일치 0%, color 층 치환 + 색별 glow는 pixelfx 시트와 6색 모두 바이트 단위로 같음 | 그리기는 `surfaces`(펫마다 CALayer, `contentsRect`만 바꿈), 메모리는 footprint로 판정. 계획 4에서 실제 로드 경로(상태 전환 때 시트를 다시 올리는 것 포함)로 footprint를 다시 재서 기본 malloc에서 50MB 아래인지 확인한다. 먼저 큰 임시 버퍼를 없앤다(PNG를 IOSurface에 바로 풀기, 버퍼 재사용). `LSEnvironment`의 `MallocLargeCache=0`은 효과가 확인될 때만 쓴다. 팔레트: 색 픽셀만 치환하고 glow는 따로 굽기 |
+| 5. `winit`과 `objc2`로 만든 투명 창이 전체화면 앱 위, 모든 Space에 보이고, 포커스를 뺏지 않고, 펫 픽셀 밖의 클릭은 아래로 통과시키는가? | 부분(체크리스트 1–4, 8 통과, 5 포커스 실패, 7 생략. 사람 눈 항목은 사용자 요청으로 실행자가 컴퓨터 사용으로 대신 확인(user-checklist.md Task 5)) | `overlay` 실행 + `screencapture`: 주 모니터 아래 투명 띠에 원 3개, 창 레벨 1000, 앱 종류 `UIElement`(Dock 아이콘 없음), 실행 뒤 앞 앱 그대로. softbuffer 0.4.8은 macOS에서 알파를 버려 쓸 수 없음. 실행자 확인(내장 Retina 하나): 전체화면 앱 위·Space 6개·Mission Control·Dock(자동 가리기 켬·끔) 위에 보임, 원 밖 클릭·더블클릭·버튼이 아래 TextEdit에 닿음, 원 클릭은 `clicked pet N`이 맞지만 기본과 `--panel` 모두 `overlay`가 앞 앱이 되어 이어 친 글자를 잃음, `--panel` `종료`는 KVO `NSRangeException`으로 crash | 레벨 `NSScreenSaverWindowLevel`과 6.6절 collectionBehavior 확정. 그리기는 CALayer에 premultiplied CGImage. 클릭 통과는 전역 커서 위치 폴링(30Hz/4Hz) + `set_cursor_hittest`. 포커스: 기본·`object_setClass` 패널 둘 다 쓰지 않고, 계획 4에서 처음부터 nonactivating 패널로 만드는 방법 등 다른 대안을 같은 시험으로 확인 |
+| 6. 메뉴바 아이콘과 메뉴(체크 항목, 동적 행)가 `winit` 이벤트 루프와 함께 동작하는가? | 통과(메뉴 열기·체크 토글·열린 메뉴의 `tick N` 갱신을 사용자 요청으로 실행자가 컴퓨터 사용으로 대신 확인(user-checklist.md Task 5)) | `tray-icon` 0.28.0을 `StartCause::Init`에서 생성, 메뉴바 캡처에 아이콘 확인. 열린 메뉴에서 `tick 381` → `tick 390`, `menu: 이름표 표시 = false`/`true`와 다시 연 메뉴의 체크 해제. 노치 화면에서는 아이콘이 숨긴 항목 쪽에 들어가 처음에 보이지 않음 | `tray-icon` 사용(NSStatusItem 직접 구현과 `menuWillOpen` 갱신은 필요 없음). 노치 맥에서 아이콘이 숨겨질 수 있어 다른 진입점 필요 여부를 계획 4에서 정함 |
+| 7. 펫 7마리를 그릴 때 CPU와 메모리가 예산 안에 드는가? | 부분(렌더 CPU 통과. footprint는 기본 malloc에서 53MB로 초과, `MallocLargeCache=0`일 때 31MB. 팔레트: 계획 방식은 실패, 대안 통과. 실제 화면 보기: 통과, 밝은 배경은 추정(user-checklist.md Task 6, 사용자 요청으로 실행자가 컴퓨터 사용으로 대신 확인)) | 펫 7마리 12fps, 펫마다 CALayer + 시트 IOSurface(`surfaces`): CPU 평균 0.42%(배율 1)·0.78%(배율 2), physical footprint 31MB(`MallocLargeCache=0`, 기본이면 53MB). 띠 전체 그리기 5.4%·19.1%. 구운 시트 정확 일치 치환은 일치 0%, color 층 치환 + 색별 glow는 pixelfx 시트와 6색 모두 바이트 단위로 같음 | 그리기는 `surfaces`(펫마다 CALayer, `contentsRect`만 바꿈), 메모리는 footprint로 판정. 계획 4에서 실제 로드 경로(상태 전환 때 시트를 다시 올리는 것 포함)로 footprint를 다시 재서 기본 malloc에서 50MB 아래인지 확인한다. 먼저 큰 임시 버퍼를 없앤다(PNG를 IOSurface에 바로 풀기, 버퍼 재사용). `LSEnvironment`의 `MallocLargeCache=0`은 효과가 확인될 때만 쓴다. 팔레트: 색 픽셀만 치환하고 glow는 따로 굽기 |
 | 8. 서명하지 않은(ad-hoc) `.app`을 `.dmg`로 받았을 때 "그래도 열기" 뒤에 hook이 앱 안의 실행 파일을 문제없이 부르는가? | 부분(자동 확인만. "그래도 열기", Translocation 실측, 승인 전후 hook, 로그인 항목은 대기: 사용자 체크리스트 (user-checklist.md Task 7)) | `spikes/bundle.sh`: `Signature=adhoc`, `codesign --verify --deep --strict` 통과, dmg(UDZO) 안에 앱과 `Applications` 바로가기. `spctl --assess --type execute`는 격리 표시가 없어도 `rejected`(Gatekeeper가 막을 것으로 예상). 번들 안 `probe_app hook`은 종료 코드 0, 출력 0바이트. `open`으로 띄운 앱의 로그 `translocation=false sec_translocate=false`, `sm=NotFound` | 대기: 사용자 체크리스트 (user-checklist.md Task 7). 잠정: Translocation은 경로 문자열 `/AppTranslocation/`와 `SecTranslocateIsTranslocatedURL`(dlsym)을 함께 기록해 비교한 뒤 정한다 |
 | 9. tree-sitter로 Rust, TS/JS, Python, Go의 "바뀐 줄을 감싸는 함수"를 찾을 수 있는가? | 통과 | 5개 fixture 32개 경우 모두 일치(`sh spikes/check-enclosing.sh`). 미커밋 변경 2개 worktree에서 `git merge-tree` 충돌 1개 검출, index·status 불변. Repot(파일 388개)에서 `conflict merge` 10회 중앙값 69.6ms, 최대 95.5ms(기준 500ms). 1,149줄 파일 `enclosing` 약 5ms | tree-sitter 0.27.3 + 임시 `GIT_INDEX_FILE` 스냅샷 + `merge-tree --write-tree`로 간다. 이름은 `Type::method`(Rust), `Class.method`(TS/JS/Python/Go). 익명 클로저는 바깥 이름 있는 함수로 보고한다. 계산이 500ms보다 훨씬 짧아 3단계를 주기 계산에서 빼지 않는다 |
 
@@ -699,18 +699,18 @@ p3부터는 **임시 `COPILOT_HOME`**(스크래치 폴더, 내용은 `{"trustedF
 
 ### 결과
 
-**부분.** 실행자가 자동으로 확인한 것은 통과했다. 사람이 봐야 하는 체크리스트 항목은 대기 중이다.
+**부분.** 항목 1–4, 8은 통과, 항목 5(포커스)는 실패, 항목 7은 생략. 사람 눈 항목은 사용자 요청으로 실행자가 컴퓨터 사용(cmux-cua 화면 캡처 + 전역 마우스·키 이벤트)으로 대신 확인했다(user-checklist.md Task 5, 2026-12-15). 원 클릭 자체(`clicked pet N`, 색과 N 일치)는 되지만, 기본 창과 `--panel` 모두 원을 누르면 키 입력이 overlay로 넘어가 타이핑하던 창이 입력을 잃는다.
 
 | 6.6절 체크리스트 | 결과 |
 |---|---|
 | 0. 화면 아래 원 3개, 메뉴바 아이콘, Dock 아이콘 없음 | 통과(자동). 아래 근거 |
-| 1. 전체화면 앱 위에 보임 | 대기: 사용자 체크리스트 (user-checklist.md Task 5) |
-| 2. Space를 오가도 따라옴 | 대기: 사용자 체크리스트 (user-checklist.md Task 5) |
-| 3. Mission Control에서 창으로 잡히지 않음 | 대기: 사용자 체크리스트 (user-checklist.md Task 5) |
-| 4. 원 밖 클릭이 아래 창으로 통과 | 대기: 사용자 체크리스트 (user-checklist.md Task 5) |
-| 5. 원 클릭 시 `clicked pet N`, 포커스 안 뺏음 | 대기: 사용자 체크리스트 (user-checklist.md Task 5). 기본과 `--panel` 둘 다 본다 |
-| 7. 해상도·모니터 연결 변경 뒤에도 주 모니터 아래 | 대기: 사용자 체크리스트 (user-checklist.md Task 5) |
-| 8. Dock 자동 가리기 켬·끔에서 Dock 위인지 가려지는지 | 대기: 사용자 체크리스트 (user-checklist.md Task 5) |
+| 1. 전체화면 앱 위에 보임 | 통과. 서로 다른 전체화면 앱 두 개(실행할 때 이미 전체화면이던 앱 Space와 다른 전체화면 앱 Space) 위에서 원 3개가 화면 아래에 보였다(캡처) |
+| 2. Space를 오가도 따라옴 | 통과. 기존 Space 6개(데스크톱 + 전체화면 앱 5개)를 썼고 새로 만들지 않았다. 한 번 띄운 채 전체화면 앱 Space → 데스크톱 Space(TextEdit 활성화로 전환) → 다른 전체화면 앱 Space에서 모두 보였다 |
+| 3. Mission Control에서 창으로 잡히지 않음 | 통과. Mission Control 화면에 이 창의 썸네일이 없고, 원은 Mission Control 위 화면 아래(Dock 위)에 그대로 그려졌다 |
+| 4. 원 밖 클릭이 아래 창으로 통과 | 통과(기본, `--panel` 둘 다). 띠 안 빈 곳 더블클릭으로 아래 TextEdit 글자가 선택되고 이어 친 글자가 그 자리를 바꿨다(선택 범위가 단어가 아니라 그 단어부터 문서 끝까지였다. 합성 더블클릭 이벤트 탓으로 추정). 빈 곳 클릭으로 캐럿이 옮겨졌다. 띠 안에 놓인 TextEdit 볼드체 버튼을 누르면 AX 값이 0 → 1로 바뀌었다. 이때 overlay 로그에 클릭 줄이 없었다 |
+| 5. 원 클릭 시 `clicked pet N`, 포커스 안 뺏음 | **실패(포커스).** `clicked pet N`은 맞다(빨강 → 1, 파랑 → 3, 기본과 `--panel` 모두). 하지만 TextEdit에 치다가 원을 누르면 `lsappinfo front`가 `overlay`로 바뀌고 바로 친 글자가 TextEdit에 들어가지 않았다(기본, `--panel` 둘 다 포커스를 뺏음). 메뉴 막대 왼쪽은 `텍스트 편집기` 메뉴 그대로였다(overlay는 메뉴가 없어 바뀌지 않음). 그래서 앱 이름으로는 알 수 없다. `--panel`을 메뉴 `종료`로 끝내면 crash(아래 근거) |
+| 7. 해상도·모니터 연결 변경 뒤에도 주 모니터 아래 | 생략 (실행자가 해상도·모니터 변경을 하지 않음). 부분 확인: 모든 실행 로그에 `screen changed` 줄이 한 번도 없었다(실행 중 화면 구성이 바뀌지 않음) |
+| 8. Dock 자동 가리기 켬·끔에서 Dock 위인지 가려지는지 | 통과. 두 경우 모두 원이 Dock 위에 그려졌다. 자동 가리기 끔(원래 설정): Dock 아이콘 위에 원. 켬: 커서를 화면 아래 끝에 대 Dock을 띄웠을 때 원이 Dock 위, Dock이 숨었을 때도 원이 같은 자리에 보임 |
 
 (6번은 메뉴바라 질문 6에 적는다.)
 
@@ -732,15 +732,23 @@ p3부터는 **임시 `COPILOT_HOME`**(스크래치 폴더, 내용은 `{"trustedF
 - 실행 중 사람이 원을 클릭해 `clicked pet 1`이 찍힌 실행이 한 번 있었다(기본 모드). 그 뒤 `lsappinfo front`는 실행 전과 같았다. 시점이 통제되지 않아 항목 5의 근거로 쓰지 않는다.
 - `--panel`: `object_setClass`로 창 클래스를 `NSPanel` 하위 클래스(`canBecomeKeyWindow`·`canBecomeMainWindow`가 NO)로 바꾸고 styleMask에 `nonactivatingPanel`을 더한다. 실제 창 클래스는 `NSKVONotifying_WinitWindow`(528B)였다. winit이 `effectiveAppearance`를 KVO로 관찰하기 때문이다. `ProbeOverlayPanel`(528B)과 크기가 같아 바꿨다. 이렇게 하면 KVO 하위 클래스가 빠져서 winit의 다크 모드 변경 알림이 끊길 수 있다. 실험에서는 문제가 없었다.
 - 참고 측정(질문 7에서 정식으로 잰다): 원 3개, 12fps, 1920×200 띠(배율 1)에서 5–20초 사이 CPU 시간 0.65초 = 평균 약 4.3%. `ps` RSS 89.7MB, `vmmap` physical footprint 29.2MB. 매 프레임 띠 전체를 CPU로 지우고 그린 뒤 복사해 CGImage를 새로 만들기 때문이다.
+- 사람 눈 체크리스트(user-checklist.md Task 5)는 사용자 요청으로 실행자가 컴퓨터 사용으로 대신 했다(2026-12-15).
+  - 화면 구성이 계획 때와 달랐다. 확인할 때 연결된 화면은 내장 Liquid Retina XDR 하나뿐이었다(`system_profiler SPDisplaysDataType`, 1512×982pt, 배율 2, 주 모니터). 그래서 띠는 3024×400px(배율 2)였다. 외장 모니터는 실행자가 건드리지 않았다.
+  - 관찰 도구: cmux-cua `get_desktop_state`(화면 기록 권한 있음)는 overlay 창, 메뉴바, 열린 메뉴, Mission Control을 찍었다. 터미널의 `screencapture`는 이번에도 쓰지 않았다. 클릭과 타이핑은 실제 커서를 움직이는 전역 이벤트(`CGEvent` HID 탭에 게시하는 작은 Swift 도구)로 했다. cmux-cua의 pid 지정 클릭은 창 라우팅을 거치지 않아 클릭 통과 시험이 되지 않기 때문이다. 원 위에서는 커서를 옮긴 뒤 300–450ms 기다렸다 눌렀다(폴링 hit-test).
+  - 클릭 시험은 원을 움직이지 않게 `--frame 0`으로 띄웠다(원 중심 (252, 922), (756, 922), (1260, 922)pt, 지름 80pt). 아래 창은 실행자가 새로 연 TextEdit 무제 문서(끝에 저장하지 않고 닫음)였다. 포커스는 원을 누르기 전후 `lsappinfo front`와 TextEdit 본문(AppleScript로 읽음)으로 판정했다: 기본 `…QZ1a3a`, `--panel` `…p1ap3a`처럼 클릭 전 글자(`a`)만 남고 클릭 직후 친 글자(`b`)가 없다.
+  - 메뉴 `종료` 뒤 마지막 줄: 기본(움직이는 원) `winit CursorMoved count: hittest off=1507 on=54`, 기본 `--frame 0` `off=543 on=27`, `--panel --frame 0` `off=5 on=6`. 기본 실행은 `종료`로 정상 종료했다.
+  - `--panel`을 메뉴 `종료`로 끝내면 **crash**: `NSRangeException`, "Cannot remove an observer <WinitWindowDelegate> for the key path "effectiveAppearance" from <ProbeOverlayPanel> because it is not registered as an observer"(winit `WindowDelegate` dealloc). `object_setClass`로 KVO 하위 클래스(`NSKVONotifying_WinitWindow`)를 빼서 winit이 등록한 관찰을 지울 수 없게 된 것이다(앞에서 걱정한 위험). 진단 보고서 `~/Library/Logs/DiagnosticReports/overlay-2026-12-15-194557.ips`.
+  - 백그라운드로 띄운 overlay는 `kill -INT`로 끝나지 않고 `kill -TERM`으로 끝났다. 비대화형 셸의 백그라운드 작업은 SIGINT를 무시한 채 시작하므로, 터미널 Ctrl-C에 대한 증거로 쓰지 않는다.
+  - 로그: `spikes/out/visual/t5-*.log`, 캡처 `spikes/out/visual/t5-item6-menu-unchecked.png`, `t5-item8-autohide-on-dock-{shown,hidden}.png`(커밋하지 않음).
 
 ### 결정
 
-- 잠정(체크리스트 결과를 받은 뒤 확정):
-  - 창 레벨은 `NSScreenSaverWindowLevel`, collectionBehavior는 6.6절 그대로. 항목 1이나 8이 실패하면 `--level status`·`popup` 결과로 바꾼다.
+- 체크리스트 결과 반영(항목 5 포커스는 미해결):
+  - 창 레벨은 `NSScreenSaverWindowLevel`, collectionBehavior는 6.6절 그대로 확정한다. 전체화면 앱 위, 모든 Space, Mission Control, Dock(자동 가리기 켬·끔) 모두 통과해 `--level status`·`popup`은 시험하지 않았다.
   - 이벤트 루프는 winit 0.30 `ApplicationHandler`. 시작할 때 `Accessory` + `activate_ignoring_other_apps(false)`를 꼭 건다. 창은 보이지 않게 만든 뒤 `orderFrontRegardless`로 띄운다.
   - 화면 그리기는 softbuffer 0.4 대신 CALayer `contents`에 premultiplied CGImage를 넣는다. 띠 전체를 매 프레임 새로 만드는 방식은 CPU 예산(1%)을 넘을 수 있다. 펫마다 CALayer를 두고 그 내용만 바꾸는 방식을 질문 7(Task 6)에서 함께 잰다.
   - 클릭 통과는 전역 커서 폴링(띠 안 30Hz, 밖 4Hz, 프레임마다) + 픽셀 알파 + `set_cursor_hittest`.
-  - 포커스(항목 5): 기본 창이 포커스를 뺏으면 `--panel` 방식(NSPanel nonactivating)을 쓴다. 둘 다 실패하면 다른 대안을 찾는다.
+  - 포커스(항목 5): 기본 창과 `--panel`(만든 뒤 `object_setClass`로 NSPanel로 바꾸는 방식) **둘 다 포커스를 뺏었다.** 그래서 이 두 방식은 쓰지 않는다. 체크리스트 메모대로 이 결과는 패널 방식 자체가 불가능하다는 증거가 아니다(만든 뒤 바꾸면 `nonactivatingPanel`이 적용되지 않을 수 있음). 계획 4에서 다른 대안을 찾아 같은 시험(타이핑 중 클릭 → 바로 친 글자가 원래 창에 들어가는지)으로 확인한다. 후보(미확인): 처음부터 nonactivating `NSPanel`로 만든 창(winit 창을 쓰지 않거나 winit에 패널 생성을 맡기는 방법), 클릭을 받는 쪽에서 앱을 활성화하지 않게 하는 방법. `object_setClass` 방식은 종료 때 crash도 나므로 다시 쓰지 않는다.
 
 ## 질문 6
 
@@ -750,7 +758,7 @@ p3부터는 **임시 `COPILOT_HOME`**(스크래치 폴더, 내용은 `{"trustedF
 
 ### 결과
 
-**부분.** 메뉴바 아이콘이 winit 이벤트 루프와 함께 생기는 것까지 자동으로 확인했다. 메뉴 열기, 체크 토글, `tick N` 갱신은 대기: 사용자 체크리스트 (user-checklist.md Task 5) 항목 6이다. 열린 메뉴에서 `tick N`이 바로 바뀌는지, 다시 열 때만 바뀌는지도 그때 적는다.
+**통과.** 메뉴가 열리고(`tick N`, `이름표 표시`, `종료`), 체크가 토글되고, 열린 메뉴에서 `tick N`이 바로 갱신된다. 사용자 요청으로 실행자가 컴퓨터 사용으로 대신 확인했다(user-checklist.md Task 5 항목 6, 2026-12-15).
 
 ### 근거
 
@@ -758,10 +766,16 @@ p3부터는 **임시 `COPILOT_HOME`**(스크래치 폴더, 내용은 `{"trustedF
 - 메뉴: `MenuItem("tick N", 비활성)`, `CheckMenuItem("이름표 표시", 체크됨)`, 구분선, `MenuItem("종료")`. `tick N`은 1초마다 `set_text`로 바꾼다(winit `ControlFlow::WaitUntil`로 깨어남).
 - 메뉴 이벤트: `MenuEvent::set_event_handler`(0.28에서는 `Arc<dyn Fn + Send + Sync>`)로 winit `EventLoopProxy`에 `UserEvent::Menu`를 보낸다. macOS의 proxy는 `Send + Sync`다. `muda`는 체크 항목을 누르면 스스로 체크를 뒤집고 이벤트를 보낸다(`platform_impl/macos/mod.rs`의 `MenuItemAction::Toggle`). `종료`는 `event_loop.exit()`.
 - 아이콘: 32×32 채운 원을 `with_icon_templated`(0.28에서 `with_icon_as_template`은 deprecated)로 넣었다. 캡처 `spikes/out/overlay/run1-menubar.png`에서 확인했다.
+- 체크리스트 항목 6(실행자가 대신, 내장 Retina 화면 하나):
+  - 아이콘을 눌러 메뉴가 열렸다. 연 채로 둔 두 캡처에서 `tick 381` → `tick 390`(같은 메뉴가 열린 채, 캡처 사이 몇 초)으로 바뀌었다. 열린 메뉴에서 바로 갱신된다(다시 열 때만 바뀌는 것이 아님).
+  - `이름표 표시`를 누르자 로그 `menu: 이름표 표시 = false`, 다시 연 메뉴에서 체크가 빠져 있었다(`spikes/out/visual/t5-item6-menu-unchecked.png`). 한 번 더 누르자 `= true`.
+  - `종료`: 기본 실행은 정상 종료(`menu: 종료` 뒤 `winit CursorMoved count: …`). `--panel` 실행은 종료 때 crash(질문 5 근거).
+  - 노치가 있는 화면에서 메뉴바 아이콘이 처음에 보이지 않았다. 메뉴바의 `≪` 단추(숨긴 항목 펼치기)를 누른 뒤에야 보였고, 시간이 지나면 다시 접혔다. 메뉴바 항목이 많고 노치가 있어 새 아이콘이 숨긴 쪽에 들어간 것으로 보인다(추정). 앱에서 사용자가 아이콘을 못 찾을 수 있다(스펙 5.5절에 적을 거리).
 
 ### 결정
 
-- 잠정: 메뉴바는 `tray-icon`으로 만든다. NSStatusItem을 objc2로 직접 만들 필요는 지금 없다. 열린 메뉴에서 행이 바로 갱신되지 않으면, 메뉴가 열릴 때 갱신하는 방식(`muda`의 메뉴 열림 이벤트나 `NSMenuDelegate.menuWillOpen`)을 확인한다.
+- 메뉴바는 `tray-icon`으로 만든다. NSStatusItem을 objc2로 직접 만들 필요는 없다. 열린 메뉴에서도 `set_text`로 행이 바로 갱신되므로 `menuWillOpen` 방식은 필요 없다.
+- 노치가 있는 맥에서는 메뉴바 아이콘이 숨겨질 수 있다. 계획 4에서 아이콘 말고 다른 진입점(예: 펫 클릭 메뉴)이 필요한지 정한다.
 
 ## 질문 7
 
@@ -777,6 +791,7 @@ p3부터는 **임시 `COPILOT_HOME`**(스크래치 폴더, 내용은 `{"trustedF
   - 펫마다 CALayer를 두는 방식은 CPU가 0.3–1.0%로 내려가지만, 내용을 어떻게 주느냐에 따라 메모리가 갈린다. 시트 CGImage를 `contents`로 두면(`layers`, `cells`) CoreAnimation이 시트를 한 벌 더 가져 footprint가 54–61MB로 예산을 넘는다. 매 프레임 잘라 낸 CGImage를 주면(`frames`) 메모리는 33–41MB지만 CPU가 3.0–3.2%다. 시트를 IOSurface에 담아 `contents`로 주면(`surfaces`) 시트가 IOSurface 한 곳에만 들고 CPU도 1% 아래다.
 - **메모리 지표: physical footprint로 판정한다.** 활동 모니터의 "메모리" 열과 같은 값이다. `ps`의 RSS는 공유 프레임워크 페이지까지 세서 펫이 없어도 74MB다(footprint는 16MB). 스펙 8-3의 "메모리 50MB 미만"과 계획의 "RSS 50MB 미만"은 footprint로 읽는다(Task 6 지시).
 - **팔레트: 계획의 런타임 치환(구운 시트의 RGB 정확 일치)은 쓸 수 없다.** 일치하는 픽셀이 0%다. 두 가지 때문이다. pixelfx는 glow를 몸 위에까지 빛으로 더해 굽고, 시트 RGB를 알파를 곱한(premultiplied) 값으로 저장한다(몸 알파가 0.92라 glow가 없는 몸 픽셀도 RGB가 팔레트 색이 아니다). 대신 pixelfx의 color 층과 glow(light) 층을 따로 구워, color 층만 런타임에 치환하고 glow는 색마다 구운 것을 쓰면 pixelfx가 그 색으로 구운 시트와 **6색 모두 바이트 단위로 같다**.
+- **실제 화면(user-checklist.md Task 6, 실행자가 대신 확인): 통과(밝은 배경은 추정).** 7색이 어두운 배경에서 구별되고 glow가 제 색으로 보인다. 흰 창 위에서 glow는 얼룩이 아니라 옅은 색 빛이다(배경화면이 아니라 흰 창으로 봐서 추정). 배율 2 화면에서 픽셀이 각지게 보인다. 몸 클릭은 `clicked pet N`, glow 클릭은 아래 창으로 통과한다.
 
 ### 근거
 
@@ -846,7 +861,19 @@ p3부터는 **임시 `COPILOT_HOME`**(스크래치 폴더, 내용은 `{"trustedF
 
 - 배율 1: `--frame 52`와 `3`에서 `strip` = `layers`, `--frame 40`에서 `strip` = `frames`, `--frame 45`에서 `strip` = `layers` = `cells` = `frames` = `surfaces`가 픽셀 단위로 같다(다른 픽셀 0). 스냅샷은 `spikes/out/q7/snap*.png`. `layers`의 `contentsRect` 방향(루트 layer `geometryFlipped = true`)도 이것으로 확인했다.
 - 처음에는 펫 위치가 소수점 pt라 17%가 달랐다(CA가 반 픽셀 위치를 보간). 그리는 위치를 물리 픽셀에 맞추자(`snap`) 0이 됐다. 픽셀 아트는 앱에서도 위치를 물리 픽셀에 맞춰야 한다.
-- 배율 2(`--screen 1`): 가장 잘 맞는 어긋남이 (0, 0)이고 53%가 조금씩 다르다. `renderInContext`가 확대할 때 `kCAFilterNearest`를 따르지 않고 보간하는 것으로 보인다(`strip`은 확대 없이 물리 픽셀로 직접 그림). 실제 화면에서 각진 픽셀로 보이는지는 사용자 체크리스트(user-checklist.md Task 6)로 확인한다.
+- 배율 2(`--screen 1`): 가장 잘 맞는 어긋남이 (0, 0)이고 53%가 조금씩 다르다. `renderInContext`가 확대할 때 `kCAFilterNearest`를 따르지 않고 보간하는 것으로 보인다(`strip`은 확대 없이 물리 픽셀로 직접 그림). 실제 화면에서는 각진 픽셀로 보였다(아래 "실제 화면 확인"). 그러니 이 53%는 `renderInContext`의 차이로 본다(추정).
+
+#### 실제 화면 확인 (user-checklist.md Task 6, 실행자가 대신)
+
+사용자 요청으로 실행자가 컴퓨터 사용(cmux-cua `get_desktop_state` 캡처, 전역 마우스·키 이벤트)으로 확인했다(2026-12-15). 명령은 `overlay --pets 7 --sheet spikes/out/assets/layers --present surfaces`.
+
+- 화면: 확인할 때 연결된 화면은 내장 Retina(1512×982pt, 배율 2) 하나였고 이것이 주 모니터였다. 그래서 기본 실행(`--screen 0`)이 곧 배율 2 확인이다. `--screen 1`은 화면이 하나라 첫 화면으로 돌아갔다(로그 `screen 0: 1512x982 pt … scale 2`만 있음). 띠는 3024×400px.
+- 항목 1(어두운 배경): 실행자가 연 TextEdit 문서(다크 모드, 짙은 회색)를 띠 뒤에 두었다. 배경화면을 바꾸지 않았다. 7색(초록, 파랑, 보라, 주황, 분홍, 청록, 노랑)이 모두 서로 구별됐고, 몸 둘레 glow가 각 색으로 보였다(`spikes/out/visual/t6-dark-{left,right}.png`).
+- 항목 2(밝은 배경): **추정.** 배경화면은 정확히 되돌릴 수 있다고 확신하지 못해 바꾸지 않았다. 대신 흰 PNG(4090×1000)를 미리보기로 띠 뒤 화면 아래 전체에 깔았다. glow는 회색·검은 얼룩이 아니라 그 색의 옅은 빛(노랑·초록·분홍·파랑·보라 기운)으로 보였다(`t6-light-{left,right}.png`). 밝아진 Dock 위에서도 같았다. 배경화면 자체(데스크톱 창 레벨)에서는 보지 않았다.
+- 항목 3(배율 2): 몸 가장자리와 빛 알갱이가 계단처럼 각진 픽셀로 보였고 흐리지 않았다(위 캡처, 물리 픽셀 그대로 크롭해 봄).
+- 항목 4(클릭): `--frame 0`으로 멈춰 두고 눌렀다. 몸 클릭: 맨 왼쪽(펫 1, 초록) 몸 (107, 935)pt → `clicked pet 1`, 맨 오른쪽(펫 7, 노랑) 몸 (1404, 935)pt → `clicked pet 7`. glow 클릭: 펫 1 몸 위 9pt의 glow (107, 913)과 몸 오른쪽 glow (134, 932)를 누르면 overlay 로그에 아무 줄도 없고, 아래 TextEdit의 캐럿이 1행에서 문서 끝으로 옮겨져 이어 친 글자(`G`, `H`)가 문서 끝에 들어갔다. glow 위 클릭은 아래로 통과한다(몸 알파 판정).
+- 몸 클릭 뒤 `lsappinfo front`가 `overlay`였다(질문 5 항목 5와 같은 포커스 문제).
+- Dock 자동 가리기 끔(원래 설정)이라 화면 아래 가운데 대부분이 Dock과 겹쳤다. 슬라임은 Dock 위에 그려졌다.
 
 #### 팔레트 치환 (Step 2)
 

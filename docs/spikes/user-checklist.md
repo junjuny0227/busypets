@@ -161,7 +161,7 @@ Gemini CLI는 설치되어 있지 않다. 실행자는 설치하지 않았다(�
 6. Gemini: 했다면 `gemini --version` 출력과 헤드리스 두 번을 실행했다는 알림. 안 했다면 "Gemini 건너뜀".
 7. 끝났다는 알림. 기록 파일 `spikes/out/hooks.jsonl`과 `spikes/out/hooks-headless-gemini.jsonl`은 실행자가 직접 읽으므로 붙이지 않아도 된다.
 
-## Task 5 — 오버레이와 메뉴바 체크리스트
+## Task 5 — 오버레이와 메뉴바 체크리스트 — 완료 (실행자가 대신 수행, 2026-12-15; 항목 7은 생략)
 
 목적: 질문 5(투명 오버레이 창)와 질문 6(메뉴바)의 사람 눈으로만 볼 수 있는 항목을 확인한다. 실행자는 원 3개가 화면 아래에 보이는 것, 메뉴바 아이콘이 생긴 것, Dock 아이콘이 없는 것(앱 종류 `UIElement`)까지 자동으로 확인했다.
 
@@ -217,7 +217,7 @@ cargo run --release --manifest-path spikes/probe/Cargo.toml --bin overlay
 5. `--panel`로 실행 중 `종료`했을 때 crash 여부.
 6. `종료`로 끝냈다면 터미널 마지막 줄 `winit CursorMoved count: hittest off=… on=…`.
 
-## Task 6 — 슬라임 7마리 오버레이 보기
+## Task 6 — 슬라임 7마리 오버레이 보기 — 완료 (실행자가 대신 수행, 2026-12-15; 항목 2는 배경화면 대신 흰 창으로 봐서 추정)
 
 목적: 질문 7(렌더 비용과 팔레트 치환)에서 실행자가 눈으로 볼 수 없었던 것을 확인한다. 이 실행 환경에는 화면 기록 권한이 없어 `screencapture`가 배경화면만 찍혔다. 그래서 실행자는 layer 트리를 프로세스 안에서 그려(`--snapshot`) 다섯 그리기 방식(`strip`, `layers`, `cells`, `frames`, `surfaces`)의 결과가 픽셀 단위로 같은지만 확인했다.
 
