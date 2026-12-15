@@ -386,7 +386,7 @@ p3부터는 **임시 `COPILOT_HOME`**(스크래치 폴더, 내용은 `{"trustedF
 - 체크섬 밖: Codex 세션 기록(`~/.codex/sessions/2026/12/15/rollout-…-01a278c6-….jsonl`) 1개가 생겼다.
 - 실험 뒤 신뢰를 지우려면 Codex `/hooks`에서 끄거나 `config.toml`에서 `hook-lab`이 들어간 `[projects…]`·`[hooks.state…]` 항목을 지우면 된다(실행자는 지우지 않았다).
 
-**Codex가 `~/.codex/config.toml`에 더한 것 전체와 처리(사용자 확인 중).** 실험 내내 우리가 이 파일을 손으로 고친 적은 없다. Codex가 스스로 쓴 항목은 다음 두 종류, 모두 13개 표다.
+**Codex가 `~/.codex/config.toml`에 더한 것 전체와 처리(사용자 결정: 지움).** 실험 내내 우리가 이 파일을 손으로 고친 적은 없다. Codex가 스스로 쓴 항목은 다음 두 종류, 모두 13개 표다.
 
 1. 프로젝트 신뢰 1개(헤드리스 c2의 `codex exec --trust`가 씀):
 
@@ -402,12 +402,12 @@ p3부터는 **임시 `COPILOT_HOME`**(스크래치 폴더, 내용은 `{"trustedF
    trusted_hash = "sha256:<64자리 16진수>"
    ```
 
-두 종류 모두 `spikes/out/hook-lab`(이제 없는 실험 폴더)을 가리키므로 남겨도 동작에는 영향이 없다. **사용자에게 남길지 지울지 묻는 중이다.** 지우는 방법은 둘 중 하나다.
+두 종류 모두 `spikes/out/hook-lab`(이제 없는 실험 폴더)을 가리키므로 남겨도 동작에는 영향이 없다. 사용자에게 물어 지우기로 했다. 지우는 방법은 둘 중 하나다(이번에는 두 번째 방법으로 실행자가 지웠다).
 
 - Codex 대화형에서 `/hooks`를 열어 `Source`가 hook-lab인 hook의 신뢰를 끈다. 프로젝트 신뢰는 `/hooks`로 지울 수 없으므로 아래 방법으로 지운다.
 - 편집기로 `~/.codex/config.toml`을 열어 표 이름에 `spikes/out/hook-lab`이 들어간 표 13개(각 표의 머리 줄과 그 아래 `trust_level`·`trusted_hash` 줄)를 지운다. 지우기 전에 `cp ~/.codex/config.toml ~/.codex/config.toml.bak`으로 사본을 둔다. 지울 줄은 `grep -n 'spikes/out/hook-lab' ~/.codex/config.toml`로 찾는다.
 
-결정: 사용자 확인 중.
+결정: 지움(사용자 결정, 2026-12-15). 실행자가 사본을 둔 뒤 표 13개(39줄)만 지웠고, 다른 줄은 바뀌지 않았으며 TOML로 다시 읽히는 것을 확인했다.
 
 ### 결과
 
