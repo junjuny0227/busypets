@@ -17,13 +17,14 @@ mod app {
     use std::time::{Duration, Instant};
 
     use busypets::platform::OverlayEvent;
+    use busypets::platform::macos::focus::procs::gui_app;
     use busypets::ui::overlay_view::OverlayView;
     use objc2::MainThreadMarker;
     use pet_core::event::{AgentId, SessionKey};
     use pet_core::session::{PetState, SessionInfo};
     use pet_core::view::{SessionView, Snapshot};
     use pet_core::warning::ConflictView;
-    use pet_engine::{EngineConfig, EngineHandle, load_config, now_ms};
+    use pet_engine::{Engine, EngineConfig, EngineHandle, load_config, now_ms};
     use winit::application::ApplicationHandler;
     use winit::event::{StartCause, WindowEvent};
     use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy};
@@ -84,7 +85,9 @@ mod app {
                 "busypets".to_string(),
                 load_config(&data.join("config.toml")),
             );
-            let handle = match pet_engine::start(cfg, pet_agents::all_connectors()) {
+            // 세션의 GUI 앱(Task 7a)을 알아야 펫 클릭이 그 터미널을 앞으로 가져온다.
+            let engine = Engine::new(cfg, pet_agents::all_connectors()).with_gui_app(gui_app);
+            let handle = match pet_engine::start_with(engine) {
                 Ok(h) => h,
                 Err(e) => {
                     eprintln!("overlay_demo: engine on {}: {e}", data.display());

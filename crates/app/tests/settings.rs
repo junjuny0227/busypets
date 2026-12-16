@@ -1,0 +1,168 @@
+//! 앱 조립과 설정 다시 읽기 (계획 4 Task 11).
+
+use std::path::Path;
+use std::time::{Duration, SystemTime};
+
+use busypets::app::{Step, assets_dir_from, duplicate_launch_message, startup_order};
+use busypets::l10n::Lang;
+use busypets::settings_watch::reload_if_changed;
+use pet_engine::AppConfig;
+
+/// 수정 시각을 분명히 다르게 남긴다(파일 시스템 시각 단위와 관계없이).
+fn write_at(path: &Path, text: &str, secs_after_epoch: u64) {
+    std::fs::write(path, text).unwrap();
+    let f = std::fs::File::options().write(true).open(path).unwrap();
+    f.set_modified(SystemTime::UNIX_EPOCH + Duration::from_secs(secs_after_epoch))
+        .unwrap();
+}
+
+#[test]
+fn reload_detects_change() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("config.toml");
+    write_at(&path, "name_tags = true\n", 1_000);
+    let mut last = None;
+    let first = reload_if_changed(&path, &mut last).expect("처음은 읽는다");
+    assert!(first.unwrap().name_tags);
+
+    write_at(&path, "name_tags = false\n", 2_000);
+    let cfg = reload_if_changed(&path, &mut last)
+        .expect("수정 시각이 바뀌면 다시 읽는다")
+        .expect("맞는 설정");
+    assert!(!cfg.name_tags);
+    assert_eq!(
+        cfg,
+        AppConfig {
+            name_tags: false,
+            ..AppConfig::default()
+        }
+    );
+}
+
+#[test]
+fn broken_config_falls_back_and_flags() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("config.toml");
+    let mut last = None;
+    for (n, text) in [
+        "name_tags = [\n",          // 문법 오류
+        "name_tags = \"yes\"\n",    // 형식 오류
+        "pet = 3\nonboarded = 1\n", // 형식 오류
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        write_at(&path, text, 1_000 + n as u64);
+        let got = reload_if_changed(&path, &mut last).expect("바뀌었다");
+        assert!(got.is_err(), "{text:?} → {got:?}");
+    }
+    // 판정은 원본을 바꾸거나 백업을 남기지 않는다.
+    assert_eq!(
+        std::fs::read_to_string(&path).unwrap(),
+        "pet = 3\nonboarded = 1\n"
+    );
+    let names: Vec<_> = std::fs::read_dir(dir.path())
+        .unwrap()
+        .map(|e| e.unwrap().file_name())
+        .collect();
+    assert_eq!(names, vec![std::ffi::OsString::from("config.toml")]);
+
+    // 기본값과 같은 내용·빈 파일은 오류가 아니다.
+    write_at(&path, "", 2_000);
+    assert_eq!(
+        reload_if_changed(&path, &mut last).unwrap(),
+        Ok(AppConfig::default())
+    );
+    write_at(&path, "# 주석\nname_tags = true\nunknown_key = 1\n", 3_000);
+    assert_eq!(
+        reload_if_changed(&path, &mut last).unwrap(),
+        Ok(AppConfig::default())
+    );
+}
+
+#[test]
+fn unchanged_file_returns_none() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("config.toml");
+    let mut last = None;
+    // 파일이 없고 처음부터 없었으면 바뀐 것이 없다.
+    assert!(reload_if_changed(&path, &mut last).is_none());
+
+    write_at(&path, "name_tags = false\n", 1_000);
+    assert!(reload_if_changed(&path, &mut last).is_some());
+    assert!(reload_if_changed(&path, &mut last).is_none());
+    assert!(reload_if_changed(&path, &mut last).is_none());
+
+    // 지우면 기본값으로 한 번 돌아간다.
+    std::fs::remove_file(&path).unwrap();
+    assert_eq!(
+        reload_if_changed(&path, &mut last),
+        Some(Ok(AppConfig::default()))
+    );
+    assert!(reload_if_changed(&path, &mut last).is_none());
+}
+
+#[test]
+fn engine_starts_before_any_alert() {
+    let order = startup_order();
+    let pos = |s: Step| order.iter().position(|&x| x == s).unwrap();
+    assert_eq!(
+        order,
+        [
+            Step::EventLoop,
+            Step::LoadConfig,
+            Step::StartEngine,
+            Step::MenuBar,
+            Step::Overlay,
+            Step::FirstRun,
+            Step::Hotkey,
+            Step::LoginItem,
+            Step::UpdateSchedule,
+        ]
+    );
+    // 첫 실행 알림창(모달)이 떠 있는 동안에도 소켓 서버가 hook에 답한다.
+    assert!(pos(Step::StartEngine) < pos(Step::FirstRun));
+    assert!(pos(Step::EventLoop) < pos(Step::StartEngine));
+}
+
+#[test]
+fn duplicate_launch_message_mentions_overflow() {
+    for lang in [Lang::Ko, Lang::En] {
+        let (title, body) = duplicate_launch_message(lang);
+        assert!(!title.is_empty());
+        assert!(body.contains('≪'), "{lang:?}: {body}");
+    }
+    assert!(
+        duplicate_launch_message(Lang::Ko)
+            .0
+            .contains("이미 실행 중")
+    );
+    assert!(
+        duplicate_launch_message(Lang::En)
+            .0
+            .contains("already running")
+    );
+}
+
+#[test]
+fn assets_dir_prefers_bundle_resources() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path().join("busypets.app/Contents");
+    let exe = app.join("MacOS/busypets");
+    std::fs::create_dir_all(exe.parent().unwrap()).unwrap();
+    let bundle = app.join("Resources/assets");
+    std::fs::create_dir_all(&bundle).unwrap();
+    let dev = dir.path().join("repo/assets");
+    std::fs::create_dir_all(&dev).unwrap();
+    let env = dir.path().join("override");
+
+    // 번들 안이면 개발 폴더보다 번들 리소스.
+    assert_eq!(assets_dir_from(None, &exe, &dev), bundle);
+    // 환경 변수가 가리키는 폴더가 있으면 그것이 먼저다. 없는 폴더면 건너뛴다.
+    assert_eq!(assets_dir_from(Some(&env), &exe, &dev), bundle);
+    std::fs::create_dir_all(&env).unwrap();
+    assert_eq!(assets_dir_from(Some(&env), &exe, &dev), env);
+    // 번들 밖 실행 파일(개발 빌드)은 개발 폴더.
+    let bare = dir.path().join("target/debug/busypets");
+    assert_eq!(assets_dir_from(None, &bare, &dev), dev);
+}
