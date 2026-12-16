@@ -387,7 +387,20 @@ fn headless_flag() {
     let c = CodexConnector;
     let mut req = fixture_request(&fx("SessionStart.interactive.json"));
 
-    // 세션 기록 첫 줄: exec → 헤드리스, cli → 대화형. parent_args보다 먼저 본다.
+    // 세션 기록 첫 줄(실측): exec → 헤드리스, 대화형 TUI → 대화형. parent_args보다 먼저 본다.
+    // 대화형 TUI는 app-server 데몬을 거쳐 `source`가 "vscode"라 `originator` "codex-tui"로 정한다.
+    let head = |name: &str| -> Value {
+        let text = std::fs::read_to_string(fx(name)).unwrap();
+        assert_eq!(text.lines().count(), 1, "{name}");
+        serde_json::from_str(&text).unwrap()
+    };
+    let cli = head("transcript-head.cli.jsonl");
+    assert_eq!(cli["type"], "session_meta");
+    assert_eq!(cli["payload"]["source"], "vscode");
+    assert_eq!(cli["payload"]["originator"], "codex-tui");
+    let exec = head("transcript-head.exec.jsonl");
+    assert_eq!(exec["payload"]["source"], "exec");
+    assert_eq!(exec["payload"]["originator"], "codex_exec");
     req.payload["transcript_path"] = json!(fx("transcript-head.exec.jsonl"));
     assert_eq!(
         c.interactive(&req, Some("/Users/dev/.local/bin/codex -c x=y")),
