@@ -10,7 +10,7 @@ use std::time::SystemTime;
 
 use pet_core::conflict::Touch;
 use pet_core::event::SessionKey;
-use pet_git::{FunctionSpan, RepoInfo, function_spans, innermost_function};
+use pet_git::{FunctionSpan, RepoInfo, function_spans, innermost_function, locate_lines};
 
 /// 세션별 수정 범위. 같은 (세션, worktree, 파일, 함수)는 최근 것 하나만 둔다.
 #[derive(Debug, Default)]
@@ -132,6 +132,14 @@ impl FunctionCache {
 
     pub fn function_at(&self, path: &Path, content: &str, range: (u32, u32)) -> Option<String> {
         self.files.get(path)?.function_at(content, range)
+    }
+
+    /// 캐시한 내용에서 `text`가 있는 줄의 함수(수정 뒤 경고용: 캐시는 보통 수정 전 내용이다).
+    /// 캐시가 없거나 `text`가 캐시한 내용에 없으면 None.
+    pub fn function_of_text(&self, path: &Path, text: &str) -> Option<String> {
+        let f = self.files.get(path)?;
+        let lines = locate_lines(&f.content, text)?;
+        f.function_at(&f.content, lines)
     }
 
     /// `keep`이 false인 경로를 지운다.

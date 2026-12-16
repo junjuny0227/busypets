@@ -2,6 +2,7 @@
 
 - 작성일: 2026-12-15
 - 상태: 사용자 검토 전 초안. 계획 1(실현 가능성 실험) 결과를 반영했다(2026-12-15). 계획 2–5를 맞춘 뒤 최종 검토(2026-12-15)로 고친 곳도 있다. 바뀐 절 목록은 둘 다 `docs/spikes/01-feasibility.md` 끝의 "스펙 변경" 표에 있다.
+- 2026-12-16 변경: Gemini CLI가 종료되고 Antigravity CLI(`agy`)로 바뀌어, v1 연결부의 Gemini CLI를 Antigravity CLI로 바꿨다(사용자 승인). 고친 절: 2 목표 6, 3, 6.1, 6.2, 6.3, 6.7, 6.8, 8-6, 8-7. 근거는 2026-12-16 실측(agy 1.5.31, `agy -p`, 워크스페이스 `.agents/hooks.json`)과 공식 문서 https://antigravity.google/docs/hooks.md?tab=cli 다. 계획 1의 Gemini 관련 문장(문서 기준)은 당시 기록으로 둔다. 같은 날 리뷰 수정으로 6.3(Antigravity Stop이 남은 서브에이전트 수를 지움), 6.8(수준 "전체(경고는 수정 직후)", IDE·앱 세션, 문서 값 fixture)을 더 고쳤다.
 - 이름: `busypets`(2026-12-15 사용자 결정). 처음 쓰던 임시 이름 `agent-pet`은 같은 이름의 오픈소스(MoraLin/agent-pet, ntd4996/agentpet)와 겹쳐 바꿨다. 사용자는 이름의 중심을 충돌 감지가 아니라 에이전트 상태 표시(바쁨, 기다림, 끝남)에 두기로 했다. 이 문서 파일 이름은 기존 참조를 지키려고 그대로 둔다
 
 ## 1. 의도와 이유
@@ -24,7 +25,7 @@ AI 코딩 에이전트(Claude Code 등) 상태에 반응하는 데스크톱 펫�
 3. 같은 레포 안에서 겹치는 수정을 3단계로 감지하고, 펫 반응과 에이전트 경고로 알린다. **수정을 막지는 않는다.**
 4. 펫 종류를 계속 늘릴 수 있는 구조로 만든다. 첫 펫은 슬라임이다.
 5. 메뉴바 아이콘과 메뉴로 상태를 확인하고 설정한다.
-6. **여러 코딩 에이전트를 지원한다.** v1은 Claude Code, Codex CLI, Gemini CLI, Copilot CLI다(사용자 결정: B). 그 뒤 Clawd on Desk처럼 하나씩 늘린다(§6.8).
+6. **여러 코딩 에이전트를 지원한다.** v1은 Claude Code, Codex CLI, Antigravity CLI, Copilot CLI다(사용자 결정: B. 처음 고른 Gemini CLI는 2026-12-16 종료되어 그 후속인 Antigravity CLI로 바꿨다). 그 뒤 Clawd on Desk처럼 하나씩 늘린다(§6.8).
 
 ### 비목표 (v1에서 하지 않음)
 - Windows와 Linux 지원. 코드 구조만 대비한다 (§6.7).
@@ -46,8 +47,8 @@ AI 코딩 에이전트(Claude Code 등) 상태에 반응하는 데스크톱 펫�
 
 - **플랫폼**: macOS 먼저.
 - **언어**: Rust. 사용자의 처음 목표가 "Rust로 만들기"다.
-- **에이전트 연동**: 각 에이전트가 공식 제공하는 hook을 쓴다. Codex CLI는 `hooks.json`/`config.toml`, Gemini CLI는 `settings.json`의 hooks, Copilot CLI는 `hooks.json`이다. 설정 위치, 이벤트 이름, payload, 출력 형식은 에이전트마다 다르므로 **빌더는 v1의 4개 에이전트 모두 현재 문서와 실제 동작을 확인한다.** Claude Code에서 쓰는 이벤트는 SessionStart, SessionEnd, UserPromptSubmit, PreToolUse, PostToolUse, PostToolUseFailure, Notification, PermissionRequest, SubagentStart, SubagentStop, Stop, PreCompact다. **빌더는 구현 전에 현재 Claude Code hooks 문서에서 각 이벤트의 존재 여부와 payload 필드를 확인해야 한다.** 특히 PermissionRequest, SubagentStart, PostToolUseFailure와, PreToolUse의 컨텍스트 주입 방식(`additionalContext` 등)을 확인한다. 참고로 Clawd on Desk가 이 이벤트들을 쓰고 있다.
-  - 계획 1에서 확인했다(Claude Code 2.1.347, Codex CLI 0.177.4, Copilot CLI 1.0.51. Gemini CLI는 설치하지 않아 문서 기준). 12개 모두 있다. 여기에 `Interrupt`(Esc로 턴을 끊으면 Stop 대신 온다)를 더해 쓴다. 에이전트별 대응은 §6.8 표, 근거는 `docs/spikes/01-feasibility.md` 질문 1–3이다.
+- **에이전트 연동**: 각 에이전트가 공식 제공하는 hook을 쓴다. Codex CLI는 `hooks.json`/`config.toml`, Antigravity CLI는 `hooks.json`(사용자 범위 `~/.gemini/config/hooks.json`), Copilot CLI는 `hooks.json`이다. 설정 위치, 이벤트 이름, payload, 출력 형식은 에이전트마다 다르므로 **빌더는 v1의 4개 에이전트 모두 현재 문서와 실제 동작을 확인한다.** Claude Code에서 쓰는 이벤트는 SessionStart, SessionEnd, UserPromptSubmit, PreToolUse, PostToolUse, PostToolUseFailure, Notification, PermissionRequest, SubagentStart, SubagentStop, Stop, PreCompact다. **빌더는 구현 전에 현재 Claude Code hooks 문서에서 각 이벤트의 존재 여부와 payload 필드를 확인해야 한다.** 특히 PermissionRequest, SubagentStart, PostToolUseFailure와, PreToolUse의 컨텍스트 주입 방식(`additionalContext` 등)을 확인한다. 참고로 Clawd on Desk가 이 이벤트들을 쓰고 있다.
+  - 계획 1에서 확인했다(Claude Code 2.1.347, Codex CLI 0.177.4, Copilot CLI 1.0.51. Gemini CLI는 설치하지 않아 문서 기준이었고, 2026-12-16 Antigravity CLI로 바뀌었다. Antigravity CLI는 agy 1.5.31로 실측했다, §6.8). 12개 모두 있다. 여기에 `Interrupt`(Esc로 턴을 끊으면 Stop 대신 온다)를 더해 쓴다. 에이전트별 대응은 §6.8 표, 근거는 `docs/spikes/01-feasibility.md` 질문 1–3이다.
 - **hook은 빨라야 한다**: 에이전트의 모든 도구 호출마다 실행된다. 앱이 꺼져 있거나 응답이 없으면 즉시(약 100ms 안에) 아무 출력 없이 종료 코드 0으로 끝낸다.
 - **아트**: pixelfx(https://github.com/patch-gg/pixelfx, MIT, Copyright Patch, Hugo Duprez)로 만든다. NOTICE에 출처를 남긴다. 스프라이트 시트는 개발할 때 Node로 미리 굽고, 실행할 때는 Node가 필요 없다.
 - **Linux Wayland**: 창 위치 지정과 항상 위에 두기가 막혀 있다. 나중에 Linux를 지원해도 X11 먼저, Wayland는 되는 데스크톱만 지원한다.
@@ -123,7 +124,7 @@ AI 코딩 에이전트(Claude Code 등) 상태에 반응하는 데스크톱 펫�
 
 ```
 busypets              # 메뉴바 앱 실행 (기본)
-busypets hook --agent <id> [--event <이름>]  # 각 에이전트의 hook에서 호출. stdin JSON을 앱으로 전달 (id: claude, codex, gemini, copilot). Copilot은 payload에 이벤트 이름이 없어 --event로 넘긴다
+busypets hook --agent <id> [--event <이름>]  # 각 에이전트의 hook에서 호출. stdin JSON을 앱으로 전달 (id: claude, codex, antigravity, copilot). Copilot은 payload에 이벤트 이름이 없어 --event로 넘긴다
 busypets status       # 앱 실행 여부, hook 설치 여부, 세션 목록 (문제 해결용)
 busypets serve        # UI 없이 엔진만 띄우고 snapshot을 JSON 줄로 출력 (개발·확인용)
 # hook 등록과 제거는 앱이 한다 (§9.2). 실행 파일은 OS별 설치 파일 안에 들어 있다.
@@ -139,14 +140,16 @@ busypets serve        # UI 없이 엔진만 띄우고 snapshot을 JSON 줄로 �
 ### 6.2 hook 처리 (`busypets hook`)
 - stdin으로 hook JSON을 받아 앱 소켓으로 보낸다. 연결과 응답을 합친 마감은 짧게 잡는다. 계획 2는 내부 마감을 90ms로 정했다(응답 없는 앱에서 100ms 마감의 최악이 110.5ms였다). 그래서 프로세스 시작과 종료를 포함해도 약 100ms 안에 끝난다.
 - 대부분의 이벤트는 보내고 끝낸다(출력 없음).
-- **수정 직전 이벤트이면서 도구가 파일 수정일 때만** 앱에 "이 세션이 이 파일을 고쳐도 되나"를 묻는다. 충돌이 있으면 **그 에이전트가 받아들이는 형식으로** 경고 컨텍스트를 출력한다. 경고만 하고 막지는 않는다. 경고를 넣을 수 없는 에이전트는 아무것도 출력하지 않는다. 에이전트별 형식(계획 1 질문 2에서 실측, 모두 종료 코드 0과 stdout):
+- **수정 직전 이벤트이면서 도구가 파일 수정일 때만**(Antigravity는 예외로 수정 직후, 아래 표) 앱에 "이 세션이 이 파일을 고쳐도 되나"를 묻는다. 충돌이 있으면 **그 에이전트가 받아들이는 형식으로** 경고 컨텍스트를 출력한다. 경고만 하고 막지는 않는다. 경고를 넣을 수 없는 에이전트는 아무것도 출력하지 않는다. 에이전트별 형식(계획 1 질문 2에서 실측, 모두 종료 코드 0과 stdout):
 
   | 에이전트 | 이벤트, 대상 도구 | 출력 |
   |---|---|---|
   | Claude Code | `PreToolUse`, `Edit`·`Write`·`MultiEdit`·`NotebookEdit` | `{"hookSpecificOutput":{"hookEventName":"PreToolUse","additionalContext":"<경고>"}}` |
   | Codex CLI | `PreToolUse`, `apply_patch` | Claude Code와 같다 |
   | Copilot CLI | `preToolUse`, `edit`·`create` | `{"additionalContext":"<경고>"}`. 레퍼런스 표에는 없고 changelog에만 있는 필드라 Copilot 버전이 바뀌면 다시 확인한다 |
-  | Gemini CLI | 없음 | 출력하지 않는다. BeforeTool에는 막지 않고 컨텍스트를 넣는 필드가 없다(문서·소스 기준, 실측 전). 실측에서 AfterTool `additionalContext`("수정 직후" 경고)가 닿으면 이 표에 예외로 더한다 |
+  | Antigravity CLI | **예외: 수정 직후** `PostToolUse`, `edit_file`·`write_file` | `{"overwriteResult":"<원래 result>\n\n<경고>"}`. 도구 결과 뒤에 경고를 붙여 돌려준다. `PreToolUse`의 `{"decision":"allow","reason":…}`는 에이전트에게 보이지 않았다(2026-12-16 실측). 그래서 경고는 수정 직전이 아니라 수정 직후에 닿는다 |
+
+  - Antigravity는 `PreInvocation`의 `{"injectSteps":[{"systemMessage":{"systemMessage":"<경고>"}}]}`도 에이전트가 원문을 인용했다(2026-12-16 실측). 모델 호출마다 오는 이벤트라 파일 수정에 묶이지 않아 경고에는 쓰지 않는다.
 
   - `permissionDecision` 같은 허용·거부 값은 넣지 않는다. 넣지 않으면 에이전트의 평소 권한 흐름이 그대로 간다.
   - Codex는 경고를 머리글 없는 developer 메시지로 받으므로 문구는 반드시 `⚠ busypets:`으로 시작한다. 실제 파일·함수 이름이 정확해야 에이전트가 경고를 자기 일과 연결한다.
@@ -166,12 +169,12 @@ busypets serve        # UI 없이 엔진만 띄우고 snapshot을 JSON 줄로 �
 - 서브에이전트 수는 에이전트마다 다르게 센다(계획 1 질문 1).
   - Claude Code·Codex: SubagentStart에서 본 `agent_id` 집합. 모르는 `agent_id`의 SubagentStop(예: `/compact` 요약기)은 무시한다. Stop이 와도 열린 `agent_id`가 남아 있으면 Juggling/Conducting을 유지한다(background 서브에이전트).
   - Copilot: `subagentStart`/`subagentStop`에 id가 없으므로 세션마다 열린 `task` 호출 수(`preToolUse(task)` +1, `postToolUse(task)` −1)로 센다. `mode: background` 서브에이전트는 끝 이벤트가 없어 잡히지 않는다.
-  - Gemini: 전용 이벤트가 없다. `invoke_agent` 도구의 BeforeTool/AfterTool 짝으로 세는 안(문서 기준).
+  - Antigravity: 서브에이전트 전용 이벤트가 없다. `invoke_subagent` 도구는 서브에이전트를 만들자마자 끝나므로(2026-12-16 실측) 그 짝으로 세지 않는다. 대신 서브에이전트 대화의 이벤트는 자기 `conversationId`와 최상위 대화의 `rootConversationId`를 함께 싣는다(최상위 대화에서는 둘이 같다). 그래서 세션 키는 `rootConversationId`로 잡고, `conversationId`가 다른 SessionStart/Stop을 SubagentStart/Stop으로 보며 그 안의 도구 호출은 부모 펫에 넣는다(새 펫을 만들지 않는다). 루트 Stop은 `fullyIdle`이 true일 때(모든 비동기 작업이 끝남, 공식 문서)만 응답 완료로 보므로, 그 Stop에서 남은 서브에이전트 수를 지운다. Stop 없이 끝난 서브에이전트(kill, 취소)가 남지 않게 하기 위해서다(계획 2 `TrackerConfig.stop_clears_subagents`). 다른 에이전트의 Stop은 서브에이전트 수를 지우지 않는다(background 서브에이전트).
 - 서브에이전트 안의 도구 호출은 부모 세션의 펫 상태에 넣는다. Claude Code·Codex는 부모 `session_id` + `agent_id`로 온다. **Copilot은 `sessionId`가 `call_…` 값으로 온다.** 처음 보는 `sessionId`로는 절대 펫을 만들지 않고, 같은 `cwd`에서 열린 `task` 호출이 있는 Copilot 세션에 붙인다(여럿이면 가장 최근 것).
 - 같은 `session_id`의 SessionStart(`resume`, `compact`)는 기존 펫을 그대로 쓴다. Claude Code `/clear`는 SessionEnd(`clear`, 옛 id) 바로 뒤 SessionStart(`clear`, 새 id)가 오고 hook env의 `CLAUDE_PID`가 같다. 이때 펫을 새로 만들지 않고 새 id로 옮긴다. 등록하는 hook 명령은 셸(`… || true`, §8-7)을 거치므로 hook의 부모 프로세스는 셸이다. 앱은 세션마다 한 번 에이전트 pid를 정한다(Claude는 `CLAUDE_PID`, 그 밖은 부모가 셸이면 그 부모). `/clear` 이어 붙이기, 헤드리스 판별의 부모 argv, 끝난 세션 정리는 이 pid를 쓴다.
 - Codex·Copilot 대화형은 세션 시작 이벤트가 세션을 연 때가 아니라 첫 프롬프트 때 온다. 터미널만 열어 둔 세션에는 펫이 없다. Copilot은 처음 보는 `sessionId`로 펫을 만들지 않으므로(서브에이전트 `call_…` 때문), 앱이 세션 도중에 켜지면 그 세션의 펫은 다음 프롬프트 때 생긴다.
 - **턴 끝**: Stop(응답 완료)과 함께 `Interrupt`(Claude Code·Codex의 Esc), SessionEnd도 턴 끝으로 처리해 Typing·Building·승인 대기를 끝낸다. Stop은 완료(약 3초)를 보이고, `Interrupt`는 완료 없이 바로 Idle로 간다. 열린 도구 호출은 그때 닫는다(Post 이벤트가 오지 않는다). 도구 시작 뒤 Post가 안 올 수도 있으므로(권한 거부, 다른 hook의 차단) `tool_use_id` 짝을 기다리지 않는다.
-- **시간 기반 복귀**: 이벤트가 빠지는 경우(Copilot의 Ctrl+C는 이벤트가 하나도 없다)를 위해, 마지막 이벤트 뒤 일정 시간 조용하면 대기 상태로 돌린다. 승인 대기에도 더 긴 상한을 둔다. 시간 값(마지막 이벤트 뒤 Idle / 열린 도구 / 승인 대기)은 Claude Code·Codex 120초 / 30분 / 30분, Copilot·Gemini 60초 / 10분 / 10분이다(계획 2 Task 3). Copilot은 Ctrl+C에 이벤트가 없어 이 규칙이 유일한 복귀 수단이다.
+- **시간 기반 복귀**: 이벤트가 빠지는 경우(Copilot의 Ctrl+C는 이벤트가 하나도 없다)를 위해, 마지막 이벤트 뒤 일정 시간 조용하면 대기 상태로 돌린다. 승인 대기에도 더 긴 상한을 둔다. 시간 값(마지막 이벤트 뒤 Idle / 열린 도구 / 승인 대기)은 Claude Code·Codex 120초 / 30분 / 30분, Copilot·Antigravity 60초 / 10분 / 10분이다(계획 2 Task 3. Antigravity는 Gemini 값을 이어받았다). Copilot은 Ctrl+C에 이벤트가 없어 이 규칙이 유일한 복귀 수단이다.
 - SessionEnd가 오면 펫이 퇴장한다(펑 하고 사라지거나 걸어 나감). 이벤트 없이 오래 조용하고 프로세스도 사라졌으면 정리한다.
 
 ### 6.4 충돌 감지
@@ -235,7 +238,7 @@ crates/
   pet-core/     # 이벤트, 세션, 상태 머신, 충돌 판단, 경고 정책, 이름표 (OS·파일·프로세스 접근 없음)
   pet-git/      # 레포 정보, tree-sitter 감싸는 함수, merge-tree 확인
   pet-ipc/      # 소켓 프로토콜, hook 클라이언트, 서버
-  pet-agents/   # 에이전트 연결부: claude.rs, codex.rs, gemini.rs, copilot.rs (설치·이벤트 변환·경고 출력, §6.8)
+  pet-agents/   # 에이전트 연결부: claude.rs, codex.rs, antigravity.rs, copilot.rs (설치·이벤트 변환·경고 출력, §6.8)
   pet-engine/   # 위를 묶는 엔진
   pet-render/   # 시트 로딩, 팔레트 치환과 glow 합성, 무대 배치 (OS 무관)
   app/          # 실행 파일(hook, serve, status, 앱). src/platform/macos/ 가 창·레이어·메뉴바·로그인 항목
@@ -258,16 +261,16 @@ crates/
   - 응답 완료(끊김 포함)
   - 컨텍스트 압축
 
-  | 공통 이벤트 | Claude Code | Codex CLI | Copilot CLI | Gemini CLI(문서 기준) |
+  | 공통 이벤트 | Claude Code | Codex CLI | Copilot CLI | Antigravity CLI(2026-12-16 실측) |
   |---|---|---|---|---|
-  | 세션 시작 / 끝 | SessionStart / SessionEnd | SessionStart(첫 프롬프트 때) / SessionEnd | sessionStart(첫 프롬프트 때) / sessionEnd | SessionStart / SessionEnd |
-  | 프롬프트 제출 | UserPromptSubmit | UserPromptSubmit | userPromptSubmitted | BeforeAgent |
-  | 도구 시작 | PreToolUse. 수정 `Edit`·`Write`·`MultiEdit`·`NotebookEdit`(`tool_input.file_path` 절대 경로), 읽기 `Read`·`Grep`·`Glob`, 명령 `Bash` | PreToolUse. 수정 `apply_patch`(패치 본문의 `*** Update File:` 등에서 cwd 기준 상대 경로), 명령 `Bash`(읽기도 Bash로 옴) | preToolUse(`toolArgs`는 JSON 문자열). 수정 `edit`·`create`(`path` 절대 경로), 읽기 `view`, 명령 `bash`, `report_intent`는 버림 | BeforeTool. 수정 `write_file`·`replace`, 읽기 `read_file`, 명령 `run_shell_command` |
-  | 도구 끝: 실패 | PostToolUseFailure | **없음**(0이 아닌 종료도 PostToolUse, 종료 코드 필드 없음) | postToolUseFailure, 또는 `bash` 결과 끝의 `<exited with exit code N>`(N≠0) | 없음 |
-  | 승인 대기 | PermissionRequest | PermissionRequest | `notification(permission_prompt)`. permissionRequest는 자동 승인 때도 와서 쓰지 않는다 | Notification만 |
-  | 서브에이전트 | SubagentStart/Stop(`agent_id`) | SubagentStart/Stop(`agent_id`) | subagentStart/Stop(id 없음, §6.3) | 없음(`invoke_agent` 도구) |
-  | 응답 완료 | Stop. Esc는 `Interrupt` | Stop. Esc는 `Interrupt` | agentStop. Ctrl+C는 이벤트 없음 | AfterAgent |
-  | 컨텍스트 압축 | PreCompact → SessionStart(compact) | PreCompact → PostCompact | preCompact(끝 이벤트 없음) | PreCompress |
+  | 세션 시작 / 끝 | SessionStart / SessionEnd | SessionStart(첫 프롬프트 때) / SessionEnd | sessionStart(첫 프롬프트 때) / sessionEnd | SessionStart(새 대화의 첫 모델 호출 전) / **없음** |
+  | 프롬프트 제출 | UserPromptSubmit | UserPromptSubmit | userPromptSubmitted | 없음. 대신 PreInvocation·PostInvocation이 모델 호출마다 온다(`invocationNum`) |
+  | 도구 시작 | PreToolUse. 수정 `Edit`·`Write`·`MultiEdit`·`NotebookEdit`(`tool_input.file_path` 절대 경로), 읽기 `Read`·`Grep`·`Glob`, 명령 `Bash` | PreToolUse. 수정 `apply_patch`(패치 본문의 `*** Update File:` 등에서 cwd 기준 상대 경로), 명령 `Bash`(읽기도 Bash로 옴) | preToolUse(`toolArgs`는 JSON 문자열). 수정 `edit`·`create`(`path` 절대 경로), 읽기 `view`, 명령 `bash`, `report_intent`는 버림 | PreToolUse(`toolCall.name`, `toolCall.args`). 수정 `edit_file`(`Path`·`Target`·`Replacement`)·`write_file`(`Path`·`Content`)(`Path` 절대 경로), 읽기 `read_file`(`Path`), 명령 `run_command`(`CommandLine`) |
+  | 도구 끝: 실패 | PostToolUseFailure | **없음**(0이 아닌 종료도 PostToolUse, 종료 코드 필드 없음) | postToolUseFailure, 또는 `bash` 결과 끝의 `<exited with exit code N>`(N≠0) | 없음. PostToolUse의 `error`(실패면 오류 문구, 성공이면 빈 문자열) |
+  | 승인 대기 | PermissionRequest | PermissionRequest | `notification(permission_prompt)`. permissionRequest는 자동 승인 때도 와서 쓰지 않는다 | 없음 |
+  | 서브에이전트 | SubagentStart/Stop(`agent_id`) | SubagentStart/Stop(`agent_id`) | subagentStart/Stop(id 없음, §6.3) | 없음(`conversationId` ≠ `rootConversationId`인 SessionStart/Stop, §6.3) |
+  | 응답 완료 | Stop. Esc는 `Interrupt` | Stop. Esc는 `Interrupt` | agentStop. Ctrl+C는 이벤트 없음 | Stop(`terminationReason`, `fullyIdle`) |
+  | 컨텍스트 압축 | PreCompact → SessionStart(compact) | PreCompact → PostCompact | preCompact(끝 이벤트 없음) | 없음 |
 
 - hook 명령에는 에이전트 id를 인자로 넣는다. 환경 변수로 에이전트를 추측하지 않는다(Copilot도 hook 환경에 `CLAUDE_PROJECT_DIR`을 넣는다). Copilot은 camelCase payload에 이벤트 이름이 없으므로 이벤트 이름도 인자로 넣는다(§6.1).
 - **기능 수준**: 에이전트마다 되는 범위가 다르다. 연결부는 자기 수준을 선언하고, 메뉴의 에이전트 목록에 표시한다.
@@ -275,22 +278,24 @@ crates/
 | 수준 | 조건 | 되는 것 |
 |---|---|---|
 | 전체 | 수정한 파일 경로를 알 수 있고, 수정 직전에 컨텍스트를 넣을 수 있다 | 펫 상태, 충돌 감지, 에이전트 경고 |
+| 전체(경고는 수정 직후) | 수정한 파일 경로를 알 수 있고, 수정 직전에는 컨텍스트를 넣을 수 없지만 수정 직후 도구 결과에 붙일 수 있다(Antigravity, §6.2) | 펫 상태, 충돌 감지, 에이전트 경고(수정이 끝난 뒤에 닿는다). 코드의 `Capability::PostEditWarning` |
 | 경고 없음 | 수정한 파일 경로는 알 수 있지만 컨텍스트를 넣을 수 없다 | 펫 상태, 충돌 감지(상대 에이전트에게만 경고) |
 | 상태만 | 파일 경로를 알 수 없다 | 펫 상태 |
 
   - 승인 대기, 서브에이전트처럼 에이전트가 이벤트를 주지 않는 상태는 그 에이전트에서 나타나지 않는다. 표에 따로 적는다.
-- **v1 연결부**: Claude Code, Codex CLI, Gemini CLI, Copilot CLI. 계획 1에서 정한 수준:
+- **v1 연결부**: Claude Code, Codex CLI, Antigravity CLI, Copilot CLI. 계획 1에서 정한 수준(Antigravity CLI는 2026-12-16 실측으로 정함):
 
   | 에이전트 | 수준 | 나타나지 않는 상태 / 주의 |
   |---|---|---|
   | Claude Code | 전체 | 없음 |
   | Codex CLI | 전체 | **에러(일시)**: 실패 이벤트와 종료 코드가 없다. 셸 명령으로 고친 파일은 경로를 모른다. 설치 뒤 Codex의 hook 신뢰 검토가 필요하다(아래 "설치 시점") |
   | Copilot CLI | 전체 | 끊기(Ctrl+C)에 이벤트가 없어 시간 기반 복귀에 기댄다(§6.3). 압축 끝 이벤트 없음. background 서브에이전트는 끝 이벤트가 없다. 서브에이전트 도구 호출은 `call_…` sessionId라 추정으로 붙인다(§6.3). 경고 필드가 문서화가 덜 됐다(§6.2) |
-  | Gemini CLI | 경고 없음(문서 기준, 실측 전) | 서브에이전트 전용 이벤트 없음, 승인 대기는 Notification으로만, 실패 전용 이벤트 없음. 설치해서 실측한 뒤 확정한다 |
+  | Antigravity CLI | 전체(경고는 수정 직후, §6.2) | **승인 대기**: 이벤트가 없다. 세션 끝·컨텍스트 압축 이벤트가 없어 세션 끝은 시간 기반 복귀(§6.3)와 프로세스 정리에 기댄다. 서브에이전트 전용 이벤트가 없다(§6.3). 실패 전용 이벤트 없이 PostToolUse `error`로 본다. 실측은 `agy -p`(1.5.31)로 했다. 취소(`USER_CANCELED`)와 에러(`ERROR`) Stop은 만들지 못해, 그 fixture는 측정한 Stop에서 `terminationReason`만 문서 값으로 바꾼 것이다(대응은 문서 기준) |
 - **헤드리스 판별**(§8-6)은 연결부마다 한다.
 - **설치 시점**: 앱이 첫 실행 때 **컴퓨터에 설치된 에이전트만** 찾아서 목록으로 보여주고, 사용자가 고른 것만 연결한다(§9.2). 나중에 메뉴의 "에이전트 연결 ▸"에서 켜고 끈다.
   - Codex: 사용자 범위 `~/.codex/hooks.json`에 넣어도 hook마다 신뢰가 필요하다. 새 hook이 있으면 Codex 세션을 열 때 "Hooks need review" 창이 뜬다. 안내에는 "`Source`가 busypets인 hook만 신뢰"(사용자의 다른 hook까지 신뢰하지 않게)를 적는다. 신뢰 해시를 busypets이 직접 써 넣지 않는다(규칙이 문서에 없음). 신뢰는 명령의 해시로 기록되므로, 앱을 옮겨 hook 명령이 바뀌면 다시 신뢰해야 한다. 신뢰가 없으면 Codex는 경고 없이 그 hook을 건너뛴다. 그래서 앱이 위치가 바뀐 것을 보고 다시 설치하면 이 안내를 알림창으로 다시 보여 준다(계획 4 Task 9).
   - Copilot: 사용자 범위 `~/.copilot/hooks/busypets.json`(camelCase 형식)에 넣는다. 저장소 범위는 폴더 신뢰가 필요해 쓰지 않는다. `notification`을 꼭 등록한다(승인 대기).
+  - Antigravity: 사용자 범위 `~/.gemini/config/hooks.json`에 넣는다. 최상위 키가 hook 이름이고, busypets는 `"busypets"` 키 하나 아래에 모든 이벤트를 둔다(지울 때 그 키만 뺀다). 이 파일은 Antigravity CLI·IDE·앱이 함께 쓴다. 그래서 연결하면 IDE·앱의 에이전트 세션도 펫과 경고 대상이 된다. IDE·앱의 payload는 재지 않았다. 워크스페이스 범위 `.agents/hooks.json`은 폴더 신뢰가 필요해 쓰지 않는다. `~/.gemini/antigravity-cli/settings.json`의 hook은 읽히지 않았다. hook은 `sh -c "<명령>"`으로 돈다(부모는 sh, 그 부모가 agy). 실측에서 hook 프로세스의 cwd는 `.agents` 폴더였으므로 레포는 payload `cwd`로 찾는다. hook 환경 변수는 걸러지지 않고(`BUSYPETS_DATA_DIR`가 전달됨) `ANTIGRAVITY_CONVERSATION_ID`가 들어온다(모두 2026-12-16 실측).
 - **이후 추가 후보**: Cursor, opencode(플러그인 방식), Kiro, Qwen Code, Pi, Hermes 등. Clawd on Desk의 연동 방식 문서를 참고한다.
 
 ### 6.9 설정과 데이터
@@ -324,14 +329,14 @@ crates/
    - 커서 위치 확인(클릭 통과용)은 펫 근처에서만 자주 하고, 나머지는 느리게 한다.
 4. **설정 화면**: "설정…"은 `config.toml`을 기본 편집기로 연다. 파일이 바뀌면 다시 읽는다. 별도 설정 창은 만들지 않는다.
 5. **같은 레포의 별도 클론**: v1에서는 비교하지 않는다. git common dir 기준(worktree)만 묶는다. 병렬 에이전트 도구들이 대개 worktree를 쓰기 때문이다.
-6. **어떤 세션에 펫을 띄울지**: 사람이 대화하는 세션만 띄운다. 헤드리스 실행(`claude -p`, `codex exec`, `gemini -p`, Agent SDK, CI)은 펫과 충돌 감지에서 모두 뺀다. 판별할 수 없으면 짧게 끝나는 세션(예: 첫 이벤트 후 10초 안에 종료)은 펫을 띄우지 않는다. 계획 1에서 정한 판별 신호(모두 문서에 없는 값이라 10초 대안을 함께 둔다. 권한 모드와 터미널 유무는 구별에 쓸 수 없었다):
+6. **어떤 세션에 펫을 띄울지**: 사람이 대화하는 세션만 띄운다. 헤드리스 실행(`claude -p`, `codex exec`, `agy -p`, Agent SDK, CI)은 펫과 충돌 감지에서 모두 뺀다. 판별할 수 없으면 짧게 끝나는 세션(예: 첫 이벤트 후 10초 안에 종료)은 펫을 띄우지 않는다. 계획 1에서 정한 판별 신호(모두 문서에 없는 값이라 10초 대안을 함께 둔다. 권한 모드와 터미널 유무는 구별에 쓸 수 없었다):
    - Claude Code: hook 환경 변수 `CLAUDE_CODE_ENTRYPOINT`가 `sdk`로 시작하면(`sdk-cli` 등) 헤드리스. 대화형은 `cli`.
    - Codex: SessionStart의 `transcript_path` 첫 줄 `session_meta.source == "exec"`(대화형은 `cli`)면 헤드리스. 보조로 hook 부모 프로세스 argv의 하위 명령 `exec`.
    - Copilot: hook 부모 프로세스 argv에 `-p`·`--prompt`가 있으면 헤드리스. 보조로 hook 환경에 `COPILOT_RUN_APP`이 없는 것.
-   - Gemini: 문서에 신호가 없다. 실측 전까지 10초 대안만 쓴다.
+   - Antigravity: payload에 신호가 없다. hook의 부모는 `sh`이고 그 위의 `agy` 실행 명령에 `-p`/`--print`/`--prompt`(값으로 프롬프트를 받음, `=` 형태 포함)가 있으면 헤드리스로 본다(2026-12-16 `agy -p` 실측). 대화형 `agy`의 실행 명령은 아직 재지 않았으므로 그 밖에는 "모름"으로 두고 10초 대안을 함께 쓴다.
    - 재개한 세션(`--resume`)은 같은 `session_id`면 같은 펫과 색을 유지한다.
 
-7. **hook 명령은 실패를 삼킨다**: 등록하는 명령은 `"<실행 파일>" hook --agent <id> 2>/dev/null || true # busypets-hook` 형태다(Copilot은 `--event <이름>`을 더한다, §6.1). Copilot `preToolUse`는 0이 아닌 종료 코드를 도구 거절로 다루므로 `|| true`가 꼭 필요하다. 앱을 연결 해제 없이 지워도 에이전트 쪽에서 오류가 나지 않게 하기 위해서다. 끝의 표식으로 우리 항목을 찾아 바꾸거나 지운다(계획 2).
+7. **hook 명령은 실패를 삼킨다**: 등록하는 명령은 `"<실행 파일>" hook --agent <id> 2>/dev/null || true # busypets-hook` 형태다(Copilot은 `--event <이름>`을 더한다, §6.1). Copilot `preToolUse`는 0이 아닌 종료 코드를 도구 거절로 다루므로 `|| true`가 꼭 필요하다. Antigravity는 0이 아닌 종료 코드와 시간 초과를 기록만 하고 넘어간다(fail open, 공식 문서). Antigravity hook도 같은 명령 형식이 `sh -c`로 돈다(2026-12-16 실측). 앱을 연결 해제 없이 지워도 에이전트 쪽에서 오류가 나지 않게 하기 위해서다. 끝의 표식으로 우리 항목을 찾아 바꾸거나 지운다(계획 2).
 8. **방해 금지(30분)**: 펫을 30분 동안 숨기고 메뉴바만 남긴다. 에이전트 충돌 경고는 계속 보낸다(계획 4).
 9. **같은 레포·같은 브랜치에 에이전트가 둘 이상이면** 이름표 끝에 도구를 붙인다(`api-server › main (codex)`). 브랜치가 없으면(detached) `(detached)`로 쓴다(계획 2).
 10. **앱 문구**는 한국어와 영어 두 벌이고 시스템 언어로 고른다. **README**는 사용자의 다른 프로젝트처럼 영어, 한국어, 일본어, 중국어 간체 네 벌이다(계획 4, 5).

@@ -59,7 +59,7 @@ fn same_repo_same_branch_adds_agent() {
 
 #[test]
 fn non_git_folder_shows_folder_name() {
-    let a = key(AgentId::Gemini, "a");
+    let a = key(AgentId::Antigravity, "a");
     let b = key(AgentId::Copilot, "b");
     let plain = RepoLabel {
         repo_id: None,

@@ -18,7 +18,7 @@ pub enum Command {
 pub const USAGE: &str = "\
 usage:
   busypets                                   run the app (for now the same as `serve`)
-  busypets hook --agent <id> [--event <name>]  forward a hook event from stdin (id: claude, codex, gemini, copilot)
+  busypets hook --agent <id> [--event <name>]  forward a hook event from stdin (id: claude, codex, antigravity, copilot)
   busypets serve                             run the engine without UI and print snapshots as JSON lines
   busypets status                            show whether the app runs, hook installs and sessions
   busypets --version | --help";

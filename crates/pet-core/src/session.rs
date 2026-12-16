@@ -58,6 +58,10 @@ pub struct TrackerConfig {
     pub headless_grace_ms: u64,
     /// `/clear`의 SessionEnd 뒤 새 키를 이어 붙일 수 있는 시간.
     pub clear_rekey_ms: u64,
+    /// Stop이 모든 비동기 작업이 끝났다는 뜻인 에이전트. 이 에이전트의 Stop은 id 있는 서브에이전트
+    /// 수를 지운다(Stop 없이 끝난 서브에이전트). Antigravity 연결부는 `fullyIdle` true인 루트 Stop만
+    /// Stop으로 낸다.
+    pub stop_clears_subagents: BTreeSet<AgentId>,
 }
 
 impl Default for TrackerConfig {
@@ -79,11 +83,12 @@ impl Default for TrackerConfig {
                 (AgentId::Claude, long),
                 (AgentId::Codex, long),
                 (AgentId::Copilot, short),
-                (AgentId::Gemini, short),
+                (AgentId::Antigravity, short),
             ]),
             stale_ms: 1_800_000,
             headless_grace_ms: 10_000,
             clear_rekey_ms: 5_000,
+            stop_clears_subagents: BTreeSet::from([AgentId::Antigravity]),
         }
     }
 }
@@ -329,7 +334,11 @@ impl Tracker {
                 }
             },
             EventKind::Stop => {
-                // 서브에이전트 수는 지우지 않는다(background 서브에이전트).
+                // 서브에이전트 수는 지우지 않는다(background 서브에이전트). 모든 작업이 끝난 뒤에만
+                // Stop을 내는 에이전트는 예외다.
+                if self.config.stop_clears_subagents.contains(&ev.key.agent) {
+                    s.subagent_ids.clear();
+                }
                 s.end_turn();
                 s.done_until_ms = Some(ev.at_ms + transient_ms);
                 if clears_waiting {

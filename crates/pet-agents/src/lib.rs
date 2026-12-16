@@ -1,11 +1,11 @@
 //! pet-agents: 에이전트별 hook payload 해석, 헤드리스 판별, 경고 출력, hook 설치.
 
+pub mod antigravity;
 pub mod claude;
 pub mod codex;
 pub mod config_merge;
 pub mod connector;
 pub mod copilot;
-pub mod gemini;
 mod payload;
 
 use std::path::Path;
@@ -33,12 +33,12 @@ pub fn hook_cmd(exe: &Path, agent: AgentId, event: Option<&str>) -> String {
     format!("\"{quoted}\" hook --agent {agent}{event} 2>/dev/null || true {HOOK_MARKER}")
 }
 
-/// v1 연결부. 순서는 claude, codex, gemini, copilot으로 고정한다(나머지는 Task 10–12에서 더한다).
+/// v1 연결부. 순서는 claude, codex, antigravity, copilot으로 고정한다.
 pub fn all_connectors() -> Vec<Box<dyn Connector>> {
     vec![
         Box::new(claude::ClaudeConnector),
         Box::new(codex::CodexConnector),
-        Box::new(gemini::GeminiConnector),
+        Box::new(antigravity::AntigravityConnector),
         Box::new(copilot::CopilotConnector),
     ]
 }

@@ -252,6 +252,29 @@ fn stop_keeps_open_subagents() {
     assert_eq!(s.subagents, 1);
 }
 
+/// Antigravity의 루트 Stop은 모든 비동기 작업이 끝난 뒤(`fullyIdle` true)에만 온다. 그래서 Stop 없이
+/// 끝난 서브에이전트(kill, 취소)의 수를 지운다. 다른 에이전트는 그대로 둔다.
+#[test]
+fn antigravity_stop_clears_subagents() {
+    let a = |at, kind| ev(AgentId::Antigravity, "R", at, kind);
+    let mut t = run(&[
+        a(0, sub_start(Some("c1"))),
+        a(1, sub_start(Some("c2"))),
+        a(2, sub_stop(Some("c1"))),
+        a(10, EventKind::Stop),
+    ]);
+    assert_eq!(only(&t).subagents, 0);
+    assert_eq!(state(&t), PetState::Done);
+    t.tick(3010, &alive);
+    assert_eq!(state(&t), PetState::Idle);
+
+    let t = run(&[
+        ev(AgentId::Copilot, "C", 0, sub_start(Some("x"))),
+        ev(AgentId::Copilot, "C", 10, EventKind::Stop),
+    ]);
+    assert_eq!(only(&t).subagents, 1);
+}
+
 #[test]
 fn unknown_subagent_stop_ignored() {
     let t = run(&[
@@ -286,7 +309,7 @@ fn quiet_period_per_agent() {
     quiet_case(AgentId::Claude, end(true), PetState::Thinking, 120_000);
     quiet_case(AgentId::Codex, end(true), PetState::Thinking, 120_000);
     quiet_case(AgentId::Copilot, end(true), PetState::Thinking, 60_000);
-    quiet_case(AgentId::Gemini, end(true), PetState::Thinking, 60_000);
+    quiet_case(AgentId::Antigravity, end(true), PetState::Thinking, 60_000);
     quiet_case(
         AgentId::Claude,
         exec("cargo test"),
@@ -306,7 +329,7 @@ fn quiet_period_per_agent() {
         600_000,
     );
     quiet_case(
-        AgentId::Gemini,
+        AgentId::Antigravity,
         exec("cargo test"),
         PetState::Building,
         600_000,
@@ -331,7 +354,7 @@ fn waiting_capped_per_agent() {
         600_000,
     );
     quiet_case(
-        AgentId::Gemini,
+        AgentId::Antigravity,
         EventKind::PermissionWait,
         PetState::Waiting,
         600_000,
