@@ -1,0 +1,53 @@
+# 고지 (assets)
+
+`assets/`의 그림(펫 시트, 공용 이펙트 시트, 아이콘)과 그것을 만든 `art/` 소스에 대한 고지다(계획 3 Task 8). 앱 배포본의 `NOTICE`는 계획 5가 이 내용을 포함해 만든다.
+
+## 이 저장소에서 만든 그림
+
+`assets/pets/`, `assets/effects/`, `assets/icons/`의 그림과 `art/`의 소스는 이 저장소에서 만들었고, 저장소 라이선스(MIT, 루트 `LICENSE`, Copyright (c) 2026 전준연)를 따른다. 아래의 각색 부분은 원저작자의 MIT 고지를 함께 지닌다.
+
+## pixelfx
+
+그림은 [pixelfx](https://github.com/patch-gg/pixelfx)(커밋 `5294518ce7c72e48b6100a744596e0acf57f2826`)로 구웠고, `art/fx/`의 소스는 pixelfx 코어(`src/core/`)와 도우미(`src/fx/critters/_lib.js`, `src/fx/lightning/_lib.js`, `src/fx/status/_lib.js`)를 쓰며 다음 이펙트를 각색했다. 각 소스 파일 머리 주석에 출처가 있다.
+
+- `src/fx/critters/slime.js` → 슬라임 몸·얼굴(`art/fx/pets/slime/*.js`)
+- `src/fx/spawn/poof.js` → `poof`
+- `src/fx/ui/exclamation.js` → `exclaim`, `slime/waiting`의 느낌표
+- `src/fx/pickups/collect-burst.js` → `sparkle`(`slime/done`의 반짝임은 같은 박자로 `src/core/sim.js`의 `sparkle`·`flare`를 쓴다)
+- `src/fx/status/stunned.js` → `dizzy`, `slime/error`의 별 고리
+- `src/fx/status/rage.js` → `vein`, `slime/glare`의 화난 표시
+- `src/fx/explosions/cartoon-pow.js` → `fight-cloud`
+- `src/fx/lightning/_lib.js` → `lightning`(`slime/shocked`는 몸만 `critters/slime.js` 각색이다)
+
+```
+MIT License
+
+Copyright (c) 2026 Patch
+Copyright (c) 2026 Hugo Duprez
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
+## Sprite Fusion (Hugo Duprez)
+
+슬라임 웅덩이는 Sprite Fusion의 poison puddle(https://www.spritefusion.com/pixel-art-vfx/poison)을, 번개의 모양과 칠하는 법(`lightning`, pixelfx `src/fx/lightning/_lib.js`를 거쳐)은 Sprite Fusion의 lightning(https://www.spritefusion.com/pixel-art-vfx/lightning)을, 반짝임·불꽃 입자(pixelfx `src/core/sim.js`의 `sparkle`, `flare`)는 Sprite Fusion의 오픈소스 픽셀아트 VFX(https://www.spritefusion.com/pixel-art-vfx)를 각색한 것이다. Copyright (c) 2026 Hugo Duprez, MIT License(전문은 위 pixelfx 절과 같다).
+
+## Galmuri 글꼴
+
+계획 4가 `assets/fonts/`에 Galmuri 글꼴을 넣는다. SIL Open Font License 1.1을 따르며, 저작권 줄과 라이선스 전문은 그때 넣는 `assets/fonts/OFL.txt`를 따른다. 글꼴이 들어오면 이 절에 그 파일의 저작권 줄을 옮겨 적는다.
