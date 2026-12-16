@@ -1,5 +1,6 @@
 //! 앱 설정(`config.toml`). 엔진은 `conflict_warnings`, `build_patterns`, `ignore`만 쓰고,
 //! 나머지는 화면(계획 4)이 쓴다. 모르는 키는 읽을 때 무시하고, 저장할 때 지우지 않는다.
+//! `pet_size`·`text_size`의 모르는 값은 오류로 보지 않고 보통(`medium`)으로 읽는다.
 
 use std::io;
 use std::path::Path;
@@ -21,6 +22,68 @@ pub struct AppConfig {
     pub ignore: Option<Vec<String>>,
     pub update_check: bool,
     pub onboarded: bool,
+    /// 펫 크기(작게·보통·크게 = 픽셀 배율 1·2·3).
+    pub pet_size: SizeStep,
+    /// 이름표와 호버 말풍선의 글자 크기(작게·보통·크게 = 글꼴 배율 1·2·3).
+    pub text_size: SizeStep,
+}
+
+/// 메뉴의 크기 단계. 픽셀 그림이 흐려지지 않게 정수 배율만 쓴다.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum SizeStep {
+    Small,
+    #[default]
+    Medium,
+    Large,
+}
+
+impl SizeStep {
+    pub const ALL: [SizeStep; 3] = [SizeStep::Small, SizeStep::Medium, SizeStep::Large];
+
+    /// `config.toml`과 메뉴 id에 쓰는 이름.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            SizeStep::Small => "small",
+            SizeStep::Medium => "medium",
+            SizeStep::Large => "large",
+        }
+    }
+
+    /// [`SizeStep::as_str`]의 반대. 모르는 이름은 None.
+    pub fn parse(s: &str) -> Option<SizeStep> {
+        SizeStep::ALL.into_iter().find(|k| k.as_str() == s)
+    }
+
+    /// 픽셀 배율(1·2·3).
+    pub fn scale(self) -> u32 {
+        match self {
+            SizeStep::Small => 1,
+            SizeStep::Medium => 2,
+            SizeStep::Large => 3,
+        }
+    }
+}
+
+impl Serialize for SizeStep {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        s.serialize_str(self.as_str())
+    }
+}
+
+impl<'de> Deserialize<'de> for SizeStep {
+    /// 모르는 이름이나 문자열이 아닌 값은 보통이다(설정 파일 오류로 보지 않는다).
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(untagged)]
+        enum Raw {
+            Name(String),
+            Other(serde::de::IgnoredAny),
+        }
+        Ok(match Raw::deserialize(d)? {
+            Raw::Name(s) => SizeStep::parse(&s).unwrap_or_default(),
+            Raw::Other(_) => SizeStep::default(),
+        })
+    }
 }
 
 impl Default for AppConfig {
@@ -34,6 +97,8 @@ impl Default for AppConfig {
             ignore: None,
             update_check: true,
             onboarded: false,
+            pet_size: SizeStep::Medium,
+            text_size: SizeStep::Medium,
         }
     }
 }
@@ -114,6 +179,8 @@ pub fn save_config(path: &Path, cfg: &AppConfig) -> io::Result<()> {
     set_list(&mut doc, "ignore", cfg.ignore.as_deref());
     doc["update_check"] = value(cfg.update_check);
     doc["onboarded"] = value(cfg.onboarded);
+    doc["pet_size"] = value(cfg.pet_size.as_str());
+    doc["text_size"] = value(cfg.text_size.as_str());
 
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;

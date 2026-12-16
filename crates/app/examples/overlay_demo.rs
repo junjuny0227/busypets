@@ -9,6 +9,9 @@
 //! ```
 //!
 //! `--scene`이면 엔진 대신 상태 표본(여러 상태, mini, 기다림, 1단계 충돌 한 쌍)을 바로 그린다(hook 없이 화면 확인).
+//!
+//! 크기 확인(2026-12-16 사용자 결정): `--pet-size small|medium|large`, `--text-size small|medium|large`(기본 medium),
+//! `--no-tags`(이름표 끄기), `--bubble <id>`(그 claude 세션의 말풍선을 커서와 관계없이 2초마다 다시 띄운다).
 
 #[cfg(target_os = "macos")]
 mod app {
@@ -28,7 +31,7 @@ mod app {
     use pet_core::session::{PetState, SessionInfo};
     use pet_core::view::{SessionView, Snapshot};
     use pet_core::warning::ConflictView;
-    use pet_engine::{Engine, EngineConfig, EngineHandle, load_config, now_ms};
+    use pet_engine::{Engine, EngineConfig, EngineHandle, SizeStep, load_config, now_ms};
     use winit::application::ApplicationHandler;
     use winit::event::{StartCause, WindowEvent};
     use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy};
@@ -54,7 +57,45 @@ mod app {
         /// 앞 앱 바뀜 → 완료 확인(앱과 같다).
         app_switch: Option<AppSwitchWatch>,
         timer: Option<WakeTimer>,
+        opts: Opts,
+        /// `--bubble`의 말풍선을 다시 띄울 시각.
+        next_pin: Option<u64>,
     }
+
+    /// 크기 확인 옵션.
+    #[derive(Default)]
+    struct Opts {
+        pet_size: SizeStep,
+        text_size: SizeStep,
+        no_tags: bool,
+        bubble: Option<String>,
+    }
+
+    impl Opts {
+        fn parse() -> Opts {
+            let args: Vec<String> = std::env::args().collect();
+            let value = |flag: &str| {
+                args.iter()
+                    .position(|a| a == flag)
+                    .and_then(|i| args.get(i + 1))
+                    .cloned()
+            };
+            let size = |flag: &str| {
+                value(flag).map_or(SizeStep::Medium, |v| {
+                    SizeStep::parse(&v).unwrap_or_else(|| panic!("{flag}: small|medium|large"))
+                })
+            };
+            Opts {
+                pet_size: size("--pet-size"),
+                text_size: size("--text-size"),
+                no_tags: args.iter().any(|a| a == "--no-tags"),
+                bubble: value("--bubble"),
+            }
+        }
+    }
+
+    /// 말풍선을 다시 띄우는 간격(펫 클릭 `NothingKnown` 고정 시간 3초보다 짧게).
+    const PIN_EVERY_MS: u64 = 2_000;
 
     impl App {
         fn init(&mut self, el: &ActiveEventLoop) {
@@ -62,7 +103,12 @@ mod app {
             let assets = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../assets");
             let view =
                 match OverlayView::new(mtm, self.proxy.clone(), &assets, "slime", Lang::system()) {
-                    Ok(v) => v,
+                    Ok(mut v) => {
+                        let o = &self.opts;
+                        v.set_sizes(o.pet_size.scale(), o.text_size.scale(), now_ms());
+                        v.set_name_tags(!o.no_tags);
+                        v
+                    }
                     Err(e) => {
                         eprintln!("overlay_demo: {e}");
                         el.exit();
@@ -74,6 +120,10 @@ mod app {
                 "ready band origin={:?} size={:?} scale={}",
                 band.origin_pt, band.size_pt, band.scale_factor
             );
+            if self.opts.bubble.is_some() {
+                // enter(약 1.6초)가 끝난 뒤 띄운다.
+                self.next_pin = Some(now_ms() + 2_500);
+            }
             self.view = Some(view);
             if self.scene {
                 let _ = self.proxy.send_event(UserEvent::Snapshot(scene()));
@@ -139,7 +189,17 @@ mod app {
                 return;
             };
             let now = now_ms();
+            if let (Some(t), Some(id)) = (self.next_pin, &self.opts.bubble)
+                && now >= t
+            {
+                view.pin_bubble(&key(id), now);
+                self.next_pin = Some(now + PIN_EVERY_MS);
+            }
             let at = view.tick(now).and_then(|w| w.at());
+            let at = match (at, self.next_pin) {
+                (Some(a), Some(p)) => Some(a.min(p)),
+                (a, p) => a.or(p),
+            };
             // winit의 `WaitUntil` 타이머 대신 `WakeTimer`로 깨운다(앱과 같다).
             el.set_control_flow(ControlFlow::Wait);
             match &mut self.timer {
@@ -268,6 +328,8 @@ mod app {
             engine: None,
             app_switch: None,
             timer: MainThreadMarker::new().and_then(WakeTimer::new),
+            opts: Opts::parse(),
+            next_pin: None,
         };
         event_loop.run_app(&mut app).expect("run");
         drop(app.view.take());

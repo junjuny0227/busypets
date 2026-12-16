@@ -1,7 +1,7 @@
 //! 이름표(알약)와 펫 호버 정보 말풍선 이미지.
 //!
 //! 둘 다 띠 전체 캔버스가 아니라 작은 premultiplied [`Rgba`] 이미지로 만들고, 글자가 바뀔 때만 다시 만든다
-//! (macOS에서는 이미지마다 CALayer 하나, Task 7). 1배율 픽셀 크기로 만들고 표시할 때 배율 2로 키운다.
+//! (macOS에서는 이미지마다 CALayer 하나, Task 7). 1배율 픽셀 크기로 만들고 표시할 때 글자 배율(1·2·3)로 키운다.
 //! 모양은 픽셀 단위로 안에/밖에만 정하므로(안티앨리어싱 없음) 키워도 가장자리가 흐려지지 않는다.
 
 use crate::sheet::Rgba;
@@ -39,8 +39,19 @@ pub fn tag_size(text: &TextRenderer, label: &str) -> (u32, u32) {
     let (tw, th) = text.measure(label);
     (
         TAG_PAD_X + TAG_DOT + TAG_GAP + tw + TAG_PAD_X,
-        th + 2 * TAG_PAD_Y,
+        tag_height(th),
     )
+}
+
+/// 줄 높이 `line_h`(px)인 글꼴의 이름표 높이(px). 띠 높이 계산이 이미지 없이 쓴다.
+pub fn tag_height(line_h: u32) -> u32 {
+    line_h + 2 * TAG_PAD_Y
+}
+
+/// 줄 높이 `line_h`(px)인 글꼴로 `lines`줄을 넣은 말풍선 이미지 높이(꼬리 포함, px). [`render_bubble`]과 같다.
+pub fn bubble_height(line_h: u32, lines: u32) -> u32 {
+    let n = lines.max(1);
+    n * line_h + (n - 1) * BUBBLE_LINE_GAP + 2 * (1 + BUBBLE_PAD) + BUBBLE_TAIL_H
 }
 
 /// 이름표: 어두운 반투명 알약 배경, 왼쪽에 에이전트 색(`dot_color`, `0xRRGGBB`) 점, 그 오른쪽에 흰 글자.
@@ -89,7 +100,7 @@ pub fn render_bubble(text: &TextRenderer, lines: &[String]) -> (Rgba, i32) {
     let inset = 1 + BUBBLE_PAD;
     // 꼬리가 둥근 모서리에 걸리지 않을 최소 폭.
     let box_w = (widest + 2 * inset).max(2 * BUBBLE_TAIL_MARGIN as u32 + 1);
-    let box_h = n * lh + (n - 1) * BUBBLE_LINE_GAP + 2 * inset;
+    let box_h = bubble_height(lh, n) - BUBBLE_TAIL_H;
     let mut img = blank(box_w, box_h + BUBBLE_TAIL_H);
 
     let fill = opaque(BUBBLE_FILL);

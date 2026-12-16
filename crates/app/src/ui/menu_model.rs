@@ -6,9 +6,9 @@ use pet_core::event::{AgentId, SessionKey};
 use pet_core::session::PetState;
 use pet_core::view::{SessionView, Snapshot, TAG_SEPARATOR};
 use pet_core::warning::ConflictView;
-use pet_engine::AppConfig;
+use pet_engine::{AppConfig, SizeStep};
 
-use crate::l10n::{Lang, Msg, fill, pet_label, state_msg, tr};
+use crate::l10n::{Lang, Msg, fill, pet_label, size_label, state_msg, tr};
 
 /// v1의 펫 종류.
 pub const PET_TYPES: [&str; 1] = ["slime"];
@@ -57,6 +57,10 @@ pub struct AgentRow {
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum MenuId {
     PetType(String),
+    /// 펫 크기(작게·보통·크게).
+    PetSize(SizeStep),
+    /// 이름표와 말풍선의 글자 크기.
+    TextSize(SizeStep),
     /// 연결 안 된 에이전트는 연결, 연결된 에이전트는 연결 해제(조립 쪽이 `installed`로 정한다).
     ConnectAgent(AgentId),
     DisconnectAll,
@@ -75,6 +79,8 @@ impl MenuId {
     pub fn key(&self) -> String {
         match self {
             MenuId::PetType(p) => format!("pet:{p}"),
+            MenuId::PetSize(k) => format!("pet-size:{}", k.as_str()),
+            MenuId::TextSize(k) => format!("text-size:{}", k.as_str()),
             MenuId::ConnectAgent(a) => format!("connect:{a}"),
             MenuId::DisconnectAll => "disconnect-all".into(),
             MenuId::HidePets => "hide-pets".into(),
@@ -92,6 +98,12 @@ impl MenuId {
     pub fn from_key(key: &str) -> Option<MenuId> {
         if let Some(p) = key.strip_prefix("pet:") {
             return Some(MenuId::PetType(p.to_string()));
+        }
+        if let Some(k) = key.strip_prefix("pet-size:") {
+            return SizeStep::parse(k).map(MenuId::PetSize);
+        }
+        if let Some(k) = key.strip_prefix("text-size:") {
+            return SizeStep::parse(k).map(MenuId::TextSize);
         }
         if let Some(a) = key.strip_prefix("connect:") {
             return a.parse().ok().map(MenuId::ConnectAgent);
@@ -292,6 +304,22 @@ pub fn build_menu(
             })
             .collect(),
     });
+
+    // 펫 크기, 글자 크기(이름표와 말풍선)
+    let sizes = |label: Msg, current: SizeStep, id: fn(SizeStep) -> MenuId| MenuItem::Submenu {
+        label: t(label).to_string(),
+        items: SizeStep::ALL
+            .iter()
+            .map(|&k| MenuItem::Toggle {
+                id: id(k),
+                label: size_label(k, lang).to_string(),
+                checked: current == k,
+                enabled: true,
+            })
+            .collect(),
+    };
+    items.push(sizes(Msg::PetSize, cfg.pet_size, MenuId::PetSize));
+    items.push(sizes(Msg::TextSize, cfg.text_size, MenuId::TextSize));
 
     // 4. 에이전트 연결
     items.push(MenuItem::Submenu {

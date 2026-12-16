@@ -17,5 +17,7 @@ pub use pack::{Anchor, BODY_SHADE, Effects, PetAnim, PetPack, PetSheet, load_eff
 pub use palette::PaletteMap;
 pub use sheet::{Rect, RenderError, Rgba, SheetMeta, load_meta};
 pub use stage::{AnimSet, Sprite, Stage};
-pub use tag::{place_bubble, render_bubble, render_tag, set_bubble_tail, tag_size};
+pub use tag::{
+    bubble_height, place_bubble, render_bubble, render_tag, set_bubble_tail, tag_height, tag_size,
+};
 pub use text::{GALMURI11_PX, TextRenderer};

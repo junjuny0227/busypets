@@ -118,7 +118,10 @@ pub fn estimate_tag_size(s: &str) -> (u32, u32) {
 pub struct Stage {
     band_w: f64,
     band_h: f64,
+    /// 펫 배율(시트 1픽셀 = `scale`pt).
     scale: u32,
+    /// 이름표 배율(이름표 이미지 1픽셀 = `text_scale`pt). 펫 배율과 따로다.
+    text_scale: u32,
     anims: AnimSet,
     pets: BTreeMap<SessionKey, Pet>,
     pairs: Vec<Pair>,
@@ -132,12 +135,14 @@ pub struct Stage {
 }
 
 impl Stage {
-    /// 띠 크기(pt)와 펫 배율, 시트 메타데이터(`AnimSet::new(pack, effects)`).
+    /// 띠 크기(pt)와 펫 배율, 시트 메타데이터(`AnimSet::new(pack, effects)`). 이름표 배율은 펫 배율과 같게
+    /// 시작한다([`Stage::set_scales`]로 바꾼다).
     pub fn new(band_w: u32, band_h: u32, scale: u32, anims: AnimSet) -> Stage {
         Stage {
             band_w: band_w as f64,
             band_h: band_h as f64,
             scale: scale.max(1),
+            text_scale: scale.max(1),
             anims,
             pets: BTreeMap::new(),
             pairs: Vec::new(),
@@ -168,6 +173,15 @@ impl Stage {
             pet.x = clamp_x(pet.x, w, half);
         }
         self.layout_tags();
+    }
+
+    /// 펫 배율과 이름표 배율(메뉴의 펫 크기·글자 크기)을 바꾼다. 띠 높이는 표시 계층이 [`Stage::resize`]로
+    /// 따로 준다. 펫은 새 폭으로 띠 안에 다시 놓는다.
+    pub fn set_scales(&mut self, pet: u32, text: u32) {
+        self.scale = pet.max(1);
+        self.text_scale = text.max(1);
+        let (w, h) = (self.band_w as u32, self.band_h as u32);
+        self.resize(w, h);
     }
 
     /// 엔진 snapshot을 반영한다. 보이지 않는 세션(`visible == false`)은 올리지 않는다.
@@ -640,7 +654,7 @@ impl Stage {
                 (p.x, &self.tag_cache[&p.tag_text])
             })
             .collect();
-        let placed = layout_tags(&items, self.band_w, base_bottom, self.s());
+        let placed = layout_tags(&items, self.band_w, base_bottom, self.text_scale as f64);
         let placed: HashMap<SessionKey, Option<PlacedTag>> =
             shown.into_iter().zip(placed).collect();
         for (key, pet) in &mut self.pets {

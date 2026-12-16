@@ -14,7 +14,7 @@ use pet_agents::all_connectors;
 use pet_core::session::PetState;
 use pet_core::view::Snapshot;
 use pet_engine::{
-    AppConfig, ConfigError, Engine, EngineConfig, ProcInfo, load_config, save_config,
+    AppConfig, ConfigError, Engine, EngineConfig, ProcInfo, SizeStep, load_config, save_config,
     try_load_config,
 };
 use pet_ipc::{FORWARDED_ENV, HookRequest};
@@ -838,6 +838,53 @@ fn unknown_agent_ignored() {
 }
 
 #[test]
+fn size_settings_fall_back_to_medium() {
+    let _g = serial();
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("config.toml");
+    // 없으면 보통.
+    let cfg = load_config(&path);
+    assert_eq!(
+        (cfg.pet_size, cfg.text_size),
+        (SizeStep::Medium, SizeStep::Medium)
+    );
+    for (text, pet, txt) in [
+        (
+            "pet_size = \"small\"\ntext_size = \"large\"\n",
+            SizeStep::Small,
+            SizeStep::Large,
+        ),
+        ("pet_size = \"large\"\n", SizeStep::Large, SizeStep::Medium),
+        // 모르는 값, 다른 형식은 보통이다. 다른 키는 그대로 읽는다(설정 파일 오류가 아니다).
+        (
+            "pet_size = \"huge\"\ntext_size = 3\nname_tags = false\n",
+            SizeStep::Medium,
+            SizeStep::Medium,
+        ),
+        (
+            "pet_size = [1]\ntext_size = \"LARGE\"\n",
+            SizeStep::Medium,
+            SizeStep::Medium,
+        ),
+    ] {
+        std::fs::write(&path, text).unwrap();
+        let cfg = try_load_config(&path).unwrap_or_else(|e| panic!("{text}: {e}"));
+        assert_eq!((cfg.pet_size, cfg.text_size), (pet, txt), "{text}");
+    }
+    let cfg = load_config(&path);
+    assert!(cfg.name_tags);
+    std::fs::write(&path, "pet_size = \"huge\"\nname_tags = false\n").unwrap();
+    assert!(!load_config(&path).name_tags);
+    // 배율은 1·2·3이고 이름은 small·medium·large다.
+    assert_eq!(SizeStep::ALL.map(SizeStep::scale), [1, 2, 3]);
+    assert_eq!(
+        SizeStep::ALL.map(SizeStep::as_str),
+        ["small", "medium", "large"]
+    );
+    assert_eq!(SizeStep::default(), SizeStep::Medium);
+}
+
+#[test]
 fn config_round_trip() {
     let _g = serial();
     let dir = tempfile::tempdir().unwrap();
@@ -859,10 +906,14 @@ fn config_round_trip() {
         ignore: Some(vec!["*.snap".into(), "web/**/gen/*".into()]),
         update_check: false,
         onboarded: true,
+        pet_size: SizeStep::Large,
+        text_size: SizeStep::Small,
     };
     save_config(&path, &cfg).unwrap();
     assert_eq!(load_config(&path), cfg);
     let text = std::fs::read_to_string(&path).unwrap();
+    assert!(text.contains("pet_size = \"large\""), "{text}");
+    assert!(text.contains("text_size = \"small\""), "{text}");
     assert!(text.contains("future_key = \"keep me\""), "{text}");
     assert!(text.contains("# user note"), "{text}");
 

@@ -3,14 +3,18 @@
 use busypets::l10n::{Lang, state_msg, tr};
 use busypets::platform::BandGeometry;
 use busypets::ui::overlay_view::{
-    BAND_HEIGHT_PT, HOVER_DELAY_MS, HoverChange, Pointer, ScreenInfo, SheetPlan, SheetSlot,
-    WAKE_SLACK_MS, Wake, bottom_band, pet_sheet_plan, state_label,
+    BUBBLE_MAX_LINES, BandMetrics, HOVER_DELAY_MS, HoverChange, Pointer, ScreenInfo, SheetPlan,
+    SheetSlot, WAKE_SLACK_MS, Wake, band_height_pt, band_metrics, bottom_band, bubble_lines,
+    bubble_place, pet_sheet_plan, state_label,
 };
 use pet_core::event::{AgentId, SessionKey};
 use pet_core::session::PetState;
+use pet_core::view::SessionView;
 use pet_render::{BodyMask, PetAnim, Placed, Rect, SheetMeta};
 
 const SF: f64 = 2.0;
+/// 띠 자리 시험용 띠 높이(pt). 실제 높이는 펫·글자 크기로 정한다([`band_height_pt`]).
+const BAND_PT: f64 = 200.0;
 
 fn key(id: &str) -> SessionKey {
     SessionKey {
@@ -84,7 +88,7 @@ fn band_uses_primary_screen_frame() {
         screen(0.0, 0.0, 1512.0, 982.0, 2.0),
         screen(1512.0, -200.0, 2560.0, 1440.0, 1.0),
     ];
-    let band = bottom_band(&screens, BAND_HEIGHT_PT).unwrap();
+    let band = bottom_band(&screens, BAND_PT).unwrap();
     assert_eq!(
         band,
         BandGeometry {
@@ -93,7 +97,7 @@ fn band_uses_primary_screen_frame() {
             scale_factor: 2.0,
         }
     );
-    assert_eq!(bottom_band(&[], BAND_HEIGHT_PT), None);
+    assert_eq!(bottom_band(&[], BAND_PT), None);
 }
 
 #[test]
@@ -102,10 +106,10 @@ fn band_follows_primary_change() {
         screen(0.0, 0.0, 1512.0, 982.0, 2.0),
         screen(1512.0, 0.0, 2560.0, 1440.0, 1.0),
     ];
-    let a = bottom_band(&before, BAND_HEIGHT_PT).unwrap();
+    let a = bottom_band(&before, BAND_PT).unwrap();
     // 해상도 변경
     let resized = [screen(0.0, 0.0, 1800.0, 1169.0, 2.0)];
-    let b = bottom_band(&resized, BAND_HEIGHT_PT).unwrap();
+    let b = bottom_band(&resized, BAND_PT).unwrap();
     assert_ne!(a, b);
     assert_eq!(b.size_pt, (1800.0, 200.0));
     // 주 모니터를 외장 화면으로 바꿈: 0번이 그 화면이 된다(AppKit은 주 모니터를 원점에 둔다).
@@ -113,7 +117,7 @@ fn band_follows_primary_change() {
         screen(0.0, 0.0, 2560.0, 1440.0, 1.0),
         screen(-1512.0, 0.0, 1512.0, 982.0, 2.0),
     ];
-    let c = bottom_band(&swapped, BAND_HEIGHT_PT).unwrap();
+    let c = bottom_band(&swapped, BAND_PT).unwrap();
     assert_eq!(c.size_pt, (2560.0, 200.0));
     assert_eq!(c.scale_factor, 1.0);
     assert_ne!(a, c);
@@ -366,4 +370,196 @@ fn one_shot_sheet_keeps_the_state_sheet() {
             release_extra: false
         }
     );
+}
+
+// ---- 펫·글자 크기 (2026-12-16 사용자 결정) ----
+
+fn assets() -> std::path::PathBuf {
+    std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets")
+}
+
+fn slime() -> (pet_render::PetPack, pet_render::Effects) {
+    (
+        pet_render::load_pack(&assets().join("pets/slime")).unwrap(),
+        pet_render::load_effects(&assets().join("effects")).unwrap(),
+    )
+}
+
+fn font() -> pet_render::TextRenderer {
+    let bytes = std::fs::read(assets().join("fonts/Galmuri11.bdf")).unwrap();
+    pet_render::TextRenderer::new(&bytes, pet_render::GALMURI11_PX).unwrap()
+}
+
+#[test]
+fn band_metrics_come_from_the_art() {
+    let (pack, effects) = slime();
+    // 발 아래 8px(idle 80 - pivot 72), 가장 높은 머리 glare 33px → 41. 가장 높은 이펙트 꼭대기는 머리 위
+    // sparkle(pivot y 58): 8 + 33 + 58 = 99. 줄 높이는 글꼴이 정한다.
+    assert_eq!(
+        band_metrics(&pack, &effects, 16),
+        BandMetrics {
+            art_top_px: 99,
+            head_px: 41,
+            line_px: 16,
+        }
+    );
+}
+
+#[test]
+fn band_height_grows_with_pet_and_text_size() {
+    let m = BandMetrics {
+        art_top_px: 99,
+        head_px: 41,
+        line_px: 16,
+    };
+    // 머리 위: 이름표 3줄(18px × 3 + 줄 사이 4pt × 2 + 머리 사이 4pt)과 세 줄 말풍선(64px + 2pt) 중 큰 쪽.
+    let want = [
+        ((1, 1), 107.0),
+        ((1, 2), 171.0),
+        ((2, 1), 198.0),
+        ((2, 2), 212.0),
+        ((2, 3), 276.0),
+        ((3, 1), 297.0),
+        ((3, 2), 297.0),
+        ((3, 3), 317.0),
+    ];
+    for ((pet, text), h) in want {
+        assert_eq!(band_height_pt(&m, pet, text), h, "pet {pet} text {text}");
+    }
+    // 크기를 키우면 띠는 줄지 않는다.
+    for pet in 1..=3 {
+        for text in 1..=3 {
+            let h = band_height_pt(&m, pet, text);
+            if pet < 3 {
+                assert!(band_height_pt(&m, pet + 1, text) >= h);
+            }
+            if text < 3 {
+                assert!(band_height_pt(&m, pet, text + 1) >= h);
+            }
+        }
+    }
+}
+
+fn bubble_view(repo: Option<&str>, branch: Option<&str>, tag: &str) -> SessionView {
+    SessionView {
+        info: serde_json::from_value(serde_json::json!({
+            "key": key("s1"),
+            "cwd": "/Users/dev/api-server",
+            "state": PetState::Building,
+            "color": 0,
+            "subagents": 0,
+            "last_command": "cargo test",
+            "last_tool": "Bash",
+            "waiting_since_ms": null,
+            "visible": true,
+            "last_event_ms": 0,
+        }))
+        .unwrap(),
+        tag: tag.to_string(),
+        repo: repo.map(str::to_string),
+        branch: branch.map(str::to_string),
+    }
+}
+
+#[test]
+fn bubble_shows_only_what_the_tag_does_not() {
+    let v = bubble_view(
+        Some("api-server"),
+        Some("feat-login"),
+        "api-server › feat-login",
+    );
+    // 이름표가 켜져 있으면: 상태 · 마지막 도구, 에이전트 · 브랜치.
+    assert_eq!(
+        bubble_lines(&v, Lang::Ko, true),
+        ["Building · Bash: cargo test", "claude · feat-login"]
+    );
+    // 이름표가 꺼져 있으면 이름(이름표 글자)이 첫 줄이다.
+    assert_eq!(
+        bubble_lines(&v, Lang::En, false),
+        [
+            "api-server › feat-login",
+            "Building · Bash: cargo test",
+            "claude · feat-login"
+        ]
+    );
+    // detached HEAD(레포는 있고 브랜치가 없다)는 `(detached)`, git이 아닌 폴더는 브랜치 자리를 뺀다.
+    let detached = bubble_view(Some("api-server"), None, "api-server");
+    assert_eq!(
+        bubble_lines(&detached, Lang::Ko, true)[1],
+        "claude · (detached)"
+    );
+    let plain = bubble_view(None, None, "notes");
+    assert_eq!(bubble_lines(&plain, Lang::Ko, true)[1], "claude");
+    assert_eq!(bubble_lines(&plain, Lang::Ko, false)[0], "notes");
+    // 줄 수는 최대 BUBBLE_MAX_LINES다(띠 높이가 이것을 넣는다).
+    assert_eq!(
+        bubble_lines(&v, Lang::Ko, false).len() as u32,
+        BUBBLE_MAX_LINES
+    );
+}
+
+#[test]
+fn tags_and_bubble_fit_the_band_at_every_size() {
+    use pet_render::{AnimSet, Stage, render_bubble, tag_size};
+    let (pack, effects) = slime();
+    let text = std::rc::Rc::new(font());
+    let m = band_metrics(&pack, &effects, text.line_height());
+    let long = "a-very-long-repository-name › feature/some-long-branch";
+    for pet in 1..=3u32 {
+        for size in 1..=3u32 {
+            let h = band_height_pt(&m, pet, size);
+            let band_w = 600u32;
+            let mut stage = Stage::new(band_w, h as u32, pet, AnimSet::new(&pack, &effects));
+            stage.set_scales(pet, size);
+            let measure = text.clone();
+            stage.set_tag_measure(move |s| tag_size(&measure, s));
+            // 이름이 긴 펫 7마리를 좁은 띠에 몰아 이름표가 여러 줄로 쌓이게 한다.
+            let sessions: Vec<SessionView> = (0..7)
+                .map(|i| {
+                    let mut v = bubble_view(Some("repo"), Some("b"), &format!("{long} {i}"));
+                    v.info.key = key(&format!("s{i}"));
+                    v
+                })
+                .collect();
+            let snap = pet_core::view::Snapshot {
+                sessions,
+                conflicts: Vec::new(),
+            };
+            stage.update(&snap, 0);
+            stage.step(2_000);
+            let sprites = stage.sprites();
+            let tag_h = (text.line_height() + 2) * size;
+            let mut rows: Vec<i64> = Vec::new();
+            for sp in &sprites {
+                // 펫 발은 띠 안, 프레임 꼭대기도 띠 안.
+                assert!(
+                    sp.y <= h && sp.y - 72.0 * pet as f64 >= 0.0,
+                    "pet {pet} text {size}"
+                );
+                if let Some((_, _, bottom)) = &sp.tag {
+                    assert!(
+                        bottom - tag_h as f64 >= 0.0,
+                        "pet {pet} text {size}: 이름표가 띠 위로 넘침 ({bottom})"
+                    );
+                    rows.push(bottom.round() as i64);
+                }
+            }
+            rows.sort();
+            rows.dedup();
+            assert_eq!(rows.len(), 3, "pet {pet} text {size}: 이름표 3줄");
+            // 세 줄 말풍선은 가장 높은 머리(glare) 위에서도 글자 배율 그대로 띠 안에 들어간다.
+            let lines: Vec<String> = ["상태 · 도구", "claude · main", long]
+                .iter()
+                .map(|s| s.to_string())
+                .collect();
+            let (img, _) = render_bubble(&text, &lines);
+            let head_y = h - m.head_px as f64 * pet as f64;
+            let place = bubble_place(band_w as f64, 300.0, head_y, (img.w, img.h), size, SF);
+            assert_eq!(place.scale, size, "pet {pet} text {size}: 말풍선 배율");
+            assert!(
+                place.origin_pt.1 >= 0.0,
+                "pet {pet} text {size}: 말풍선이 띠 위로 넘침"
+            );
+        }
+    }
 }

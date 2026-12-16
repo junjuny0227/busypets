@@ -3,7 +3,8 @@
 use std::path::Path;
 
 use pet_render::tag::{
-    TAG_DOT, TAG_GAP, TAG_PAD_X, place_bubble, render_bubble, render_tag, tag_size,
+    TAG_DOT, TAG_GAP, TAG_PAD_X, bubble_height, place_bubble, render_bubble, render_tag,
+    tag_height, tag_size,
 };
 use pet_render::text::{GALMURI11_PX, TextRenderer};
 
@@ -227,4 +228,21 @@ fn parsed_font_is_small() {
     let t = renderer();
     let bytes = t.heap_bytes();
     assert!(bytes > 0 && bytes < 4 * 1024 * 1024, "{bytes} bytes");
+}
+
+#[test]
+fn image_heights_follow_the_line_height() {
+    // 띠 높이 계산(앱)은 이미지를 만들지 않고 높이만 잰다. 만든 이미지와 같아야 한다.
+    let t = renderer();
+    let lh = t.line_height();
+    assert_eq!(tag_height(lh), render_tag(&t, "api-server", 0xff0000).h);
+    for n in 1..=3usize {
+        let lines: Vec<String> = (0..n).map(|i| format!("line {i}")).collect();
+        let (img, _) = render_bubble(&t, &lines);
+        assert_eq!(bubble_height(lh, n as u32), img.h, "{n} lines");
+    }
+    assert_eq!(
+        (tag_height(16), bubble_height(16, 2), bubble_height(16, 3)),
+        (18, 47, 64)
+    );
 }

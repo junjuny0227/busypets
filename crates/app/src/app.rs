@@ -188,6 +188,8 @@ mod macos {
         /// 오버레이에 마지막으로 준 값(같은 값을 다시 주면 다시 그린다).
         shown_hidden: Option<bool>,
         shown_tags: Option<bool>,
+        /// 오버레이에 마지막으로 준 (펫 배율, 글자 배율).
+        shown_sizes: Option<(u32, u32)>,
         hotkey: Option<HideHotkey>,
         /// 앞 앱 바뀜 → 완료 확인(스펙 6.3 "완료 확인" ③).
         app_switch: Option<AppSwitchWatch>,
@@ -304,6 +306,7 @@ mod macos {
             view: None,
             shown_hidden: None,
             shown_tags: None,
+            shown_sizes: None,
             hotkey: None,
             app_switch: None,
             hotkey_ok: true,
@@ -397,6 +400,7 @@ mod macos {
                     self.view = Some(view);
                     self.shown_hidden = None;
                     self.shown_tags = None;
+                    self.shown_sizes = None;
                     self.apply_view(now_ms());
                 }
                 Err(e) => eprintln!(
@@ -516,7 +520,7 @@ mod macos {
             self.menubar_title = title;
         }
 
-        /// 숨김(⌥⌘P·방해 금지)과 이름표를 오버레이에 준다. 바뀐 때만 준다.
+        /// 숨김(⌥⌘P·방해 금지), 이름표, 펫·글자 크기를 오버레이에 준다. 바뀐 때만 준다.
         fn apply_view(&mut self, now: u64) {
             let Some(view) = &mut self.view else {
                 return;
@@ -529,6 +533,11 @@ mod macos {
             if self.shown_tags != Some(self.cfg.name_tags) {
                 view.set_name_tags(self.cfg.name_tags);
                 self.shown_tags = Some(self.cfg.name_tags);
+            }
+            let sizes = (self.cfg.pet_size.scale(), self.cfg.text_size.scale());
+            if self.shown_sizes != Some(sizes) {
+                view.set_sizes(sizes.0, sizes.1, now);
+                self.shown_sizes = Some(sizes);
             }
         }
 
@@ -610,6 +619,18 @@ mod macos {
                 MenuId::PetType(pet) => {
                     if pet != self.cfg.pet {
                         self.cfg.pet = pet;
+                        self.save_config();
+                    }
+                }
+                MenuId::PetSize(size) => {
+                    if size != self.cfg.pet_size {
+                        self.cfg.pet_size = size;
+                        self.save_config();
+                    }
+                }
+                MenuId::TextSize(size) => {
+                    if size != self.cfg.text_size {
+                        self.cfg.text_size = size;
                         self.save_config();
                     }
                 }

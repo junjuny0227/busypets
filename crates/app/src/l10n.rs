@@ -3,6 +3,7 @@
 
 use pet_core::event::AgentId;
 use pet_core::session::PetState;
+use pet_engine::SizeStep;
 
 /// 앱 문구 언어.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -66,6 +67,11 @@ pub enum Msg {
     StateConflictLevel,
     PetType,
     PetSlime,
+    PetSize,
+    TextSize,
+    SizeSmall,
+    SizeMedium,
+    SizeLarge,
     ConnectAgents,
     CapFull,
     CapPostEditWarning,
@@ -109,7 +115,7 @@ pub enum Msg {
 
 impl Msg {
     /// 모든 문구(테스트가 두 언어를 함께 확인한다).
-    pub const ALL: [Msg; 56] = [
+    pub const ALL: [Msg; 61] = [
         Msg::ConfigError,
         Msg::WarnedAgo,
         Msg::WarnedJustNow,
@@ -127,6 +133,11 @@ impl Msg {
         Msg::StateConflictLevel,
         Msg::PetType,
         Msg::PetSlime,
+        Msg::PetSize,
+        Msg::TextSize,
+        Msg::SizeSmall,
+        Msg::SizeMedium,
+        Msg::SizeLarge,
         Msg::ConnectAgents,
         Msg::CapFull,
         Msg::CapPostEditWarning,
@@ -192,6 +203,11 @@ pub fn tr(msg: Msg, lang: Lang) -> &'static str {
         Msg::StateConflictLevel => ("충돌 ({level}단계)", "Conflict (level {level})"),
         Msg::PetType => ("펫 종류", "Pet type"),
         Msg::PetSlime => ("슬라임", "Slime"),
+        Msg::PetSize => ("펫 크기", "Pet size"),
+        Msg::TextSize => ("글자 크기", "Text size"),
+        Msg::SizeSmall => ("작게", "Small"),
+        Msg::SizeMedium => ("보통", "Medium"),
+        Msg::SizeLarge => ("크게", "Large"),
         Msg::ConnectAgents => ("에이전트 연결", "Connect agents"),
         Msg::CapFull => ("전체", "Full"),
         Msg::CapPostEditWarning => ("전체(경고는 수정 직후)", "Full (warnings after edits)"),
@@ -332,6 +348,18 @@ pub fn agent_note(agent: AgentId, lang: Lang) -> Option<&'static str> {
         AgentId::Antigravity => Some(tr(Msg::NoteAntigravity, lang)),
         AgentId::Claude | AgentId::Copilot => None,
     }
+}
+
+/// 크기 단계 이름(펫 크기·글자 크기 메뉴).
+pub fn size_label(step: SizeStep, lang: Lang) -> &'static str {
+    tr(
+        match step {
+            SizeStep::Small => Msg::SizeSmall,
+            SizeStep::Medium => Msg::SizeMedium,
+            SizeStep::Large => Msg::SizeLarge,
+        },
+        lang,
+    )
 }
 
 /// 펫 종류 이름. 모르는 펫은 설정 값 그대로.

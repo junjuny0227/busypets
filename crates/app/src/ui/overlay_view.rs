@@ -10,17 +10,16 @@ use std::collections::HashMap;
 
 use pet_core::event::SessionKey;
 use pet_core::session::PetState;
-use pet_core::view::{SessionView, TAG_SEPARATOR};
+use pet_core::view::SessionView;
+use pet_render::stage::{TAG_HEAD_GAP_PT, TAG_MAX_ROWS, TAG_ROW_GAP_PT};
 use pet_render::{
-    PetAnim, Placed, Rect, SheetMeta, frame_origin, hit_test, place_bubble, snap_to_pixel,
+    Anchor, Effects, PetAnim, PetPack, Placed, Rect, SheetMeta, bubble_height, frame_origin,
+    hit_test, place_bubble, snap_to_pixel, tag_height,
 };
 
 use crate::focus::{FocusOutcome, FocusTarget};
 use crate::l10n::{Lang, Msg, fill, state_msg, tr};
 use crate::platform::BandGeometry;
-
-/// 띠 높이(pt).
-pub const BAND_HEIGHT_PT: f64 = 200.0;
 /// 같은 펫 몸 위에 이만큼 머무르면 말풍선을 띄운다.
 pub const HOVER_DELAY_MS: u64 = 400;
 /// 띠 자리(해상도, 모니터 연결·해제, 주 모니터 변경)를 다시 계산하는 간격.
@@ -52,6 +51,67 @@ pub fn bottom_band(screens: &[ScreenInfo], height_pt: f64) -> Option<BandGeometr
         size_pt: (w, height_pt.min(h)),
         scale_factor: s.scale_factor,
     })
+}
+
+// ---- 띠 높이 (펫 크기·글자 크기, 2026-12-16 사용자 결정) ----
+
+/// 말풍선 최대 줄 수(이름표를 끄면 이름 줄이 더해진다, [`bubble_lines`]).
+pub const BUBBLE_MAX_LINES: u32 = 3;
+
+/// 띠 높이를 정하는 그림·글꼴 치수(1배율 px). [`band_metrics`]가 펫 팩, 이펙트, 글꼴에서 읽는다.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BandMetrics {
+    /// 띠 아래 끝에서 가장 높은 그림(펫 프레임, 이펙트) 꼭대기까지.
+    pub art_top_px: u32,
+    /// 띠 아래 끝에서 가장 높은 머리(펫 시트의 `anchors.head`, mini 제외)까지. 이름표와 말풍선은 이 위에 놓인다.
+    pub head_px: u32,
+    /// 글꼴 한 줄 높이.
+    pub line_px: u32,
+}
+
+/// 펫 팩과 이펙트에서 [`BandMetrics`]를 읽는다. 펫 발(idle pivot)은 idle 프레임 아래 끝이 띠 아래 끝에 닿는
+/// 자리다(`Stage`와 같다). 머리 이펙트는 가장 높은 머리 위에 얹는 것으로 셈한다.
+pub fn band_metrics(pack: &PetPack, effects: &Effects, line_px: u32) -> BandMetrics {
+    let idle = &pack.resolve(PetAnim::Idle).0.meta;
+    let feet = idle.frame_h as i32 - idle.pivot.1;
+    let pets = pack
+        .sheets
+        .iter()
+        .filter(|(a, _)| **a != PetAnim::Mini)
+        .map(|(_, s)| &s.meta);
+    let head = pets
+        .clone()
+        .map(|m| m.anchors.get("head").map_or(m.frame_h as i32 / 2, |h| -h.1))
+        .max()
+        .unwrap_or(0);
+    let frame_top = pets.map(|m| m.pivot.1).max().unwrap_or(0);
+    let effect_top = effects
+        .map
+        .values()
+        .map(|(m, _, anchor)| match anchor {
+            Anchor::Head => head + m.pivot.1,
+            Anchor::Feet | Anchor::Between => m.pivot.1,
+        })
+        .max()
+        .unwrap_or(0);
+    let px = |v: i32| v.max(0) as u32;
+    BandMetrics {
+        art_top_px: px(feet + frame_top.max(effect_top)),
+        head_px: px(feet + head),
+        line_px,
+    }
+}
+
+/// 띠 높이(pt). 펫 배율 `pet_scale`의 그림 전체와, 가장 높은 머리 위에 글자 배율 `text_scale`의 이름표
+/// [`TAG_MAX_ROWS`]줄이나 [`BUBBLE_MAX_LINES`]줄 말풍선 중 큰 쪽이 들어가는 높이다. 띠 높이는 여기서만 정한다.
+pub fn band_height_pt(m: &BandMetrics, pet_scale: u32, text_scale: u32) -> f64 {
+    let (p, t) = (pet_scale.max(1) as f64, text_scale.max(1) as f64);
+    let rows = TAG_MAX_ROWS as f64;
+    let tags =
+        TAG_HEAD_GAP_PT + rows * tag_height(m.line_px) as f64 * t + (rows - 1.0) * TAG_ROW_GAP_PT;
+    let bubble = BUBBLE_GAP_PT + bubble_height(m.line_px, BUBBLE_MAX_LINES) as f64 * t;
+    let above_head = m.head_px as f64 * p + tags.max(bubble);
+    (m.art_top_px as f64 * p).max(above_head).ceil()
 }
 
 // ---- 클릭 통과와 hover 말풍선 ----
@@ -342,18 +402,19 @@ pub struct BubblePlace {
 }
 
 /// 펫(가운데 x `pet_x`, 머리 y `head_y`) 위에 `img_w`×`img_h`(이미지 픽셀) 말풍선을 놓는다. 꼬리 끝이 머리 위
-/// [`BUBBLE_GAP_PT`]에 오고, 띠 밖으로 나가지 않게 x를 옮긴다(`place_bubble`). 배율은 펫 배율부터 내려가며 머리 위
-/// 공간에 들어가는 가장 큰 정수다(띠가 200pt라 여러 줄 말풍선은 보통 1). 그래도 넘치면 위쪽을 띠 위 끝에 붙인다.
+/// [`BUBBLE_GAP_PT`]에 오고, 띠 밖으로 나가지 않게 x를 옮긴다(`place_bubble`). 배율은 글자 배율이다. 띠 높이
+/// ([`band_height_pt`])가 [`BUBBLE_MAX_LINES`]줄을 넣으므로 줄지 않지만, 머리 위 공간이 모자라면 들어가는 가장
+/// 큰 정수로 내리고 그래도 넘치면 위쪽을 띠 위 끝에 붙인다.
 pub fn bubble_place(
     band_w: f64,
     pet_x: f64,
     head_y: f64,
     (img_w, img_h): (u32, u32),
-    pet_scale: u32,
+    text_scale: u32,
     scale_factor: f64,
 ) -> BubblePlace {
     let room = head_y - BUBBLE_GAP_PT;
-    let scale = (1..=pet_scale.max(1))
+    let scale = (1..=text_scale.max(1))
         .rev()
         .find(|k| (img_h * k) as f64 <= room)
         .unwrap_or(1);
@@ -371,14 +432,10 @@ pub fn bubble_place(
     }
 }
 
-/// hover 말풍선의 글 두 줄: `레포 › 브랜치`(레포가 없으면 이름표)와 `상태 · 마지막 도구`(명령이 있으면 붙인다).
-/// 두 줄이면 띠(200pt) 안 머리 위에 펫과 같은 배율 2로 들어간다(네 줄이면 배율 1이라 이름표보다 작다).
-pub fn bubble_lines(view: &SessionView, lang: Lang) -> Vec<String> {
-    let place = match (&view.repo, &view.branch) {
-        (Some(r), Some(b)) => format!("{r}{TAG_SEPARATOR}{b}"),
-        (Some(r), None) => r.clone(),
-        (None, _) => view.tag.clone(),
-    };
+/// hover 말풍선의 글: 이름표에 없는 것만 넣는다(2026-12-16 사용자 결정). `상태 · 마지막 도구`(명령이 있으면
+/// 붙인다)와 `<에이전트 id> · <브랜치>`(git이 아니면 에이전트 id만, detached HEAD는 `(detached)`). 이름표를 껐으면
+/// (`name_tags` false) 이름(이름표 글자)을 첫 줄에 더한다. 줄 수는 최대 [`BUBBLE_MAX_LINES`]다.
+pub fn bubble_lines(view: &SessionView, lang: Lang, name_tags: bool) -> Vec<String> {
     let mut status = state_label(view.info.state, lang);
     let tool = match (&view.info.last_tool, &view.info.last_command) {
         (Some(t), Some(c)) => Some(format!("{t}: {c}")),
@@ -390,9 +447,16 @@ pub fn bubble_lines(view: &SessionView, lang: Lang) -> Vec<String> {
         status.push_str(" · ");
         status.push_str(&t);
     }
-    [place, status]
-        .iter()
-        .map(|l| truncate(l, BUBBLE_LINE_CHARS))
+    let agent = view.info.key.agent.to_string();
+    let place = match (&view.repo, &view.branch) {
+        (Some(_), Some(b)) => format!("{agent} · {b}"),
+        (Some(_), None) => format!("{agent} · (detached)"),
+        (None, _) => agent,
+    };
+    let name = (!name_tags).then(|| view.tag.clone());
+    name.into_iter()
+        .chain([status, place])
+        .map(|l| truncate(&l, BUBBLE_LINE_CHARS))
         .collect()
 }
 
@@ -545,9 +609,10 @@ mod view {
     use winit::event_loop::EventLoopProxy;
 
     use super::{
-        BAND_CHECK_MS, BAND_HEIGHT_PT, HoverChange, ImageId, LayerId, POLL_FAR_MS, POLL_NEAR_MS,
-        Pointer, Quad, ScreenInfo, SheetId, SheetSlot, Wake, bottom_band, bubble_lines,
-        bubble_place, on_focus_done, on_pet_click, pet_sheet_plan, sheet_rect,
+        BAND_CHECK_MS, BandMetrics, HoverChange, ImageId, LayerId, POLL_FAR_MS, POLL_NEAR_MS,
+        Pointer, Quad, ScreenInfo, SheetId, SheetSlot, Wake, band_height_pt, band_metrics,
+        bottom_band, bubble_lines, bubble_place, on_focus_done, on_pet_click, pet_sheet_plan,
+        sheet_rect,
     };
     use crate::brand::APP_NAME;
     use crate::focus::{FocusOutcome, FocusWorker};
@@ -632,6 +697,14 @@ mod view {
         text: Rc<TextRenderer>,
         pointer: Pointer,
         band: BandGeometry,
+        /// 띠 높이를 정하는 그림·글꼴 치수([`band_height_pt`]).
+        metrics: BandMetrics,
+        /// 펫 배율(메뉴 펫 크기). 처음은 펫 팩의 배율이다.
+        pet_scale: u32,
+        /// 이름표·말풍선 배율(메뉴 글자 크기).
+        text_scale: u32,
+        /// 이름표가 켜져 있는지(꺼져 있으면 말풍선에 이름 줄을 더한다).
+        name_tags: bool,
         slots: HashMap<SessionKey, PetSlot>,
         /// 올리다 실패한 (시트, 색). 같은 것을 매 프레임 다시 시도하지 않는다.
         failed: HashMap<SessionKey, (PetAnim, u8)>,
@@ -672,15 +745,18 @@ mod view {
             let text = Rc::new(TextRenderer::new(&font, GALMURI11_PX).map_err(|e| e.to_string())?);
             drop(font);
 
+            let metrics = band_metrics(&pack, &effects, text.line_height());
+            let (pet_scale, text_scale) = (pack.scale, pack.scale);
             let window = OverlayWindow::new(mtm, proxy);
-            let band = window.place_bottom_band(BAND_HEIGHT_PT).unwrap_or_else(|| {
+            let height = band_height_pt(&metrics, pet_scale, text_scale);
+            let band = window.place_bottom_band(height).unwrap_or_else(|| {
                 eprintln!("{APP_NAME}: no screen yet; the overlay waits for one");
                 UNPLACED
             });
             let mut stage = Stage::new(
                 band.size_pt.0 as u32,
                 band.size_pt.1 as u32,
-                pack.scale,
+                pet_scale,
                 AnimSet::new(&pack, &effects),
             );
             let measure = text.clone();
@@ -699,6 +775,10 @@ mod view {
                 text,
                 pointer: Pointer::new(),
                 band,
+                metrics,
+                pet_scale,
+                text_scale,
+                name_tags: true,
                 slots: HashMap::new(),
                 failed: HashMap::new(),
                 sprites: Vec::new(),
@@ -740,13 +820,7 @@ mod view {
             }
             self.stage.update(snap, now_ms);
             self.next_draw = Some(now_ms);
-            if let Some(b) = &self.bubble
-                && let Some(v) = self.views.get(&b.key)
-                && bubble_lines(v, self.lang) != b.lines
-            {
-                let key = b.key.clone();
-                self.show_bubble(&key);
-            }
+            self.refresh_bubble();
         }
 
         /// 펫 숨기기·방해 금지.
@@ -755,10 +829,42 @@ mod view {
             self.next_draw = Some(0);
         }
 
-        /// 이름표 켜기/끄기.
+        /// 이름표 켜기/끄기. 말풍선이 떠 있으면 이름 줄을 더하거나 빼서 다시 만든다.
         pub fn set_name_tags(&mut self, on: bool) {
+            self.name_tags = on;
             self.stage.set_name_tags(on);
             self.next_draw = Some(0);
+            self.refresh_bubble();
+        }
+
+        /// 펫 배율과 글자 배율(메뉴 펫 크기·글자 크기, 1·2·3). 띠 높이를 다시 정해 창을 옮기고 바로 다시 그린다.
+        /// 이름표·말풍선 이미지는 1배율이라 다시 만들지 않는다(표시 크기만 바뀐다).
+        pub fn set_sizes(&mut self, pet_scale: u32, text_scale: u32, now_ms: u64) {
+            let (pet_scale, text_scale) = (pet_scale.max(1), text_scale.max(1));
+            if (pet_scale, text_scale) == (self.pet_scale, self.text_scale) {
+                return;
+            }
+            self.pet_scale = pet_scale;
+            self.text_scale = text_scale;
+            self.stage.set_scales(pet_scale, text_scale);
+            // 화면이 없으면 다음 띠 확인이 새 높이로 놓는다.
+            if let Some(placed) = self.window.place_bottom_band(self.band_height()) {
+                self.band = placed;
+                self.stage
+                    .resize(self.band.size_pt.0 as u32, self.band.size_pt.1 as u32);
+            }
+            self.next_draw = Some(now_ms);
+            self.next_band = now_ms + BAND_CHECK_MS;
+            if !self.sprites.is_empty() {
+                // 띠와 펫 크기가 바뀌었으니 클릭 통과·hover를 새 자리로 바로 다시 판정한다.
+                self.redraw(now_ms);
+                self.poll_cursor(now_ms);
+            }
+        }
+
+        /// 지금 펫·글자 크기의 띠 높이(pt).
+        fn band_height(&self) -> f64 {
+            band_height_pt(&self.metrics, self.pet_scale, self.text_scale)
         }
 
         /// 할 때가 된 일(띠 확인, 그리기, 커서 폴링)을 하고 다음 기한을 돌려준다. 띠 확인과 띠 밖 커서 폴링은
@@ -815,7 +921,7 @@ mod view {
         /// 않는다(Task 7a). 결과가 `NothingKnown`이면 다음 `tick`에서 그 펫 말풍선을 3초 띄운다.
         /// 패널은 key가 되지 않고 앱을 활성화하지 않는다: 앞으로 오는 것은 에이전트의 앱뿐이다.
         pub fn on_click(&mut self, x_pt: f64, y_pt: f64) -> Option<SessionKey> {
-            let placed = placed(&self.sprites, &self.slots, &self.pack);
+            let placed = placed(&self.sprites, &self.slots, &self.pack, self.pet_scale);
             let (key, request) = on_pet_click(
                 &mut self.pointer,
                 &placed,
@@ -830,6 +936,17 @@ mod view {
             key
         }
 
+        /// 그 펫 말풍선을 커서와 관계없이 잠시(펫 클릭의 `NothingKnown`과 같은 시간) 띄운다. 화면 확인용
+        /// (`overlay_demo --bubble`)이다. 그 펫이 그려져 있지 않으면 아무것도 하지 않는다.
+        pub fn pin_bubble(&mut self, key: &SessionKey, now_ms: u64) {
+            if !self.slots.contains_key(key) {
+                return;
+            }
+            if let HoverChange::Show(k) = self.pointer.pin_bubble(key, now_ms) {
+                self.show_bubble(&k);
+            }
+        }
+
         /// 누른 펫에 확인 안 된 완료가 있으면 그 세션 키([`click_ack`]). 앱이 엔진 `acknowledge`로 보낸다.
         pub fn click_ack(&self, clicked: Option<&SessionKey>) -> Option<SessionKey> {
             super::click_ack(clicked, &self.views)
@@ -838,7 +955,7 @@ mod view {
         /// 커서 위치(띠 기준 pt, 띠 밖이면 None)로 클릭 통과와 hover 말풍선을 정한다.
         pub fn on_cursor(&mut self, cursor: Option<(f64, f64)>, now_ms: u64) {
             let out = {
-                let placed = placed(&self.sprites, &self.slots, &self.pack);
+                let placed = placed(&self.sprites, &self.slots, &self.pack, self.pet_scale);
                 self.pointer
                     .on_cursor(&placed, cursor, self.band.scale_factor, now_ms)
             };
@@ -897,12 +1014,13 @@ mod view {
                     }
                 })
                 .collect();
-            let Some(band) = bottom_band(&screens, BAND_HEIGHT_PT) else {
+            let height = self.band_height();
+            let Some(band) = bottom_band(&screens, height) else {
                 return;
             };
             if band != self.band {
                 // 그사이 화면이 없어졌으면 다음 확인에서 다시 본다.
-                let Some(placed) = self.window.place_bottom_band(BAND_HEIGHT_PT) else {
+                let Some(placed) = self.window.place_bottom_band(height) else {
                     return;
                 };
                 self.band = placed;
@@ -1103,7 +1221,8 @@ mod view {
 
         /// 모든 레이어를 지금 스프라이트 자리에 놓는다(한 CATransaction, 물리 픽셀에 맞춤).
         fn present(&mut self) {
-            let s = self.pack.scale;
+            let s = self.pet_scale;
+            let ts = self.text_scale;
             let sf = self.band.scale_factor;
             let mut quads = Vec::new();
             let mut bubble_at = None;
@@ -1170,7 +1289,7 @@ mod view {
                     && text == tagged
                 {
                     let (tw, th) = slot.tag_size;
-                    let (w, h) = ((tw * s) as f64, (th * s) as f64);
+                    let (w, h) = ((tw * ts) as f64, (th * ts) as f64);
                     quads.push(Quad {
                         layer: LayerId::Image(ImageId::Tag(sp.key.clone())),
                         sheet: SheetId::Image(ImageId::Tag(sp.key.clone())),
@@ -1202,7 +1321,7 @@ mod view {
             let mut bubble_rect = None;
             if let (Some(b), Some((px, head_y))) = (&mut self.bubble, bubble_at) {
                 let place =
-                    bubble_place(self.band.size_pt.0, px, head_y, (b.img.w, b.img.h), s, sf);
+                    bubble_place(self.band.size_pt.0, px, head_y, (b.img.w, b.img.h), ts, sf);
                 if place.tail_px != b.tail {
                     set_bubble_tail(&mut b.img, place.tail_px);
                     b.tail = place.tail_px;
@@ -1237,7 +1356,7 @@ mod view {
                 self.pointer.close_bubble();
                 return;
             };
-            let lines = bubble_lines(view, self.lang);
+            let lines = bubble_lines(view, self.lang, self.name_tags);
             let (img, tail) = render_bubble(&self.text, &lines);
             if let Err(e) = self.presenter.set_image(ImageId::Bubble, &img) {
                 eprintln!("{APP_NAME}: bubble: {e}");
@@ -1251,6 +1370,17 @@ mod view {
                 tail,
             });
             self.present();
+        }
+
+        /// 떠 있는 말풍선의 글이 바뀌었으면 다시 만든다.
+        fn refresh_bubble(&mut self) {
+            if let Some(b) = &self.bubble
+                && let Some(v) = self.views.get(&b.key)
+                && bubble_lines(v, self.lang, self.name_tags) != b.lines
+            {
+                let key = b.key.clone();
+                self.show_bubble(&key);
+            }
         }
 
         fn hide_bubble(&mut self) {
@@ -1285,6 +1415,7 @@ mod view {
         sprites: &'a [Sprite],
         slots: &'a HashMap<SessionKey, PetSlot>,
         pack: &PetPack,
+        scale: u32,
     ) -> Vec<Placed<'a>> {
         sprites
             .iter()
@@ -1298,7 +1429,7 @@ mod view {
                     x_pt: sp.x,
                     y_pt: sp.y,
                     flip: sp.flip,
-                    scale: pack.scale,
+                    scale,
                 })
             })
             .collect()

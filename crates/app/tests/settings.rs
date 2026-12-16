@@ -8,7 +8,7 @@ use busypets::app::{
 };
 use busypets::l10n::Lang;
 use busypets::settings_watch::reload_if_changed;
-use pet_engine::AppConfig;
+use pet_engine::{AppConfig, SizeStep};
 
 /// 수정 시각을 분명히 다르게 남긴다(파일 시스템 시각 단위와 관계없이).
 fn write_at(path: &Path, text: &str, secs_after_epoch: u64) {
@@ -38,6 +38,36 @@ fn reload_detects_change() {
             name_tags: false,
             ..AppConfig::default()
         }
+    );
+}
+
+#[test]
+fn hand_edited_sizes_are_picked_up() {
+    // 손으로 고친 펫·글자 크기도 다른 키처럼 다시 읽는다. 모르는 값은 오류가 아니라 보통이다.
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("config.toml");
+    write_at(
+        &path,
+        "pet_size = \"large\"\ntext_size = \"small\"\n",
+        1_000,
+    );
+    let mut last = None;
+    let cfg = reload_if_changed(&path, &mut last).unwrap().unwrap();
+    assert_eq!(
+        (cfg.pet_size, cfg.text_size),
+        (SizeStep::Large, SizeStep::Small)
+    );
+    write_at(
+        &path,
+        "pet_size = \"giant\"\ntext_size = \"large\"\n",
+        2_000,
+    );
+    let cfg = reload_if_changed(&path, &mut last)
+        .expect("수정 시각이 바뀌면 다시 읽는다")
+        .expect("모르는 크기 값은 설정 파일 오류가 아니다");
+    assert_eq!(
+        (cfg.pet_size, cfg.text_size),
+        (SizeStep::Medium, SizeStep::Large)
     );
 }
 

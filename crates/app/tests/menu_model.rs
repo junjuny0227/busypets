@@ -12,7 +12,7 @@ use pet_core::event::{AgentId, SessionKey};
 use pet_core::session::{PetState, SessionInfo};
 use pet_core::view::{SessionView, Snapshot};
 use pet_core::warning::ConflictView;
-use pet_engine::AppConfig;
+use pet_engine::{AppConfig, SizeStep};
 
 const NOW: u64 = 1_000_000_000;
 
@@ -181,6 +181,8 @@ fn menu_order_matches_spec() {
             "session",
             "-",
             "submenu:펫 종류",
+            "submenu:펫 크기",
+            "submenu:글자 크기",
             "submenu:에이전트 연결",
             "-",
             "HidePets",
@@ -732,6 +734,10 @@ fn collect_toggles(items: &[MenuItem], out: &mut Vec<(MenuId, bool)>) {
 fn menu_ids_round_trip_through_keys() {
     let ids = [
         MenuId::PetType("slime".into()),
+        MenuId::PetSize(SizeStep::Small),
+        MenuId::PetSize(SizeStep::Large),
+        MenuId::TextSize(SizeStep::Medium),
+        MenuId::TextSize(SizeStep::Large),
         MenuId::ConnectAgent(AgentId::Antigravity),
         MenuId::DisconnectAll,
         MenuId::HidePets,
@@ -747,6 +753,7 @@ fn menu_ids_round_trip_through_keys() {
         assert_eq!(MenuId::from_key(&id.key()), Some(id.clone()), "{id:?}");
     }
     assert_eq!(MenuId::from_key("nope"), None);
+    assert_eq!(MenuId::from_key("pet-size:huge"), None);
 }
 
 #[test]
@@ -836,5 +843,139 @@ fn collect_text(items: &[MenuItem], out: &mut Vec<String>) {
             }
             MenuItem::Separator => {}
         }
+    }
+}
+
+/// 하위 메뉴 안 체크 행의 (문구, 체크).
+fn checks(items: &[MenuItem]) -> Vec<(String, bool)> {
+    items
+        .iter()
+        .map(|i| match i {
+            MenuItem::Toggle {
+                label,
+                checked,
+                enabled: true,
+                ..
+            } => (label.clone(), *checked),
+            other => panic!("체크 행이 아님: {other:?}"),
+        })
+        .collect()
+}
+
+#[test]
+fn size_submenus_check_the_current_choice() {
+    let cfg = AppConfig {
+        pet_size: SizeStep::Large,
+        text_size: SizeStep::Small,
+        ..AppConfig::default()
+    };
+    let model = build_menu(
+        &Snapshot::default(),
+        &cfg,
+        &ui(),
+        &agents(),
+        None,
+        NOW,
+        Lang::Ko,
+    );
+    assert_eq!(
+        checks(submenu(&model, "펫 크기")),
+        [
+            ("작게".to_string(), false),
+            ("보통".to_string(), false),
+            ("크게".to_string(), true)
+        ]
+    );
+    assert_eq!(
+        checks(submenu(&model, "글자 크기")),
+        [
+            ("작게".to_string(), true),
+            ("보통".to_string(), false),
+            ("크게".to_string(), false)
+        ]
+    );
+    let ids: Vec<MenuId> = submenu(&model, "펫 크기")
+        .iter()
+        .chain(submenu(&model, "글자 크기"))
+        .map(|i| match i {
+            MenuItem::Toggle { id, .. } => id.clone(),
+            _ => unreachable!(),
+        })
+        .collect();
+    assert_eq!(
+        ids,
+        [
+            MenuId::PetSize(SizeStep::Small),
+            MenuId::PetSize(SizeStep::Medium),
+            MenuId::PetSize(SizeStep::Large),
+            MenuId::TextSize(SizeStep::Small),
+            MenuId::TextSize(SizeStep::Medium),
+            MenuId::TextSize(SizeStep::Large),
+        ]
+    );
+    let en = build_menu(
+        &Snapshot::default(),
+        &AppConfig::default(),
+        &ui(),
+        &agents(),
+        None,
+        NOW,
+        Lang::En,
+    );
+    assert_eq!(
+        checks(submenu(&en, "Pet size")),
+        [
+            ("Small".to_string(), false),
+            ("Medium".to_string(), true),
+            ("Large".to_string(), false)
+        ]
+    );
+    assert_eq!(
+        checks(submenu(&en, "Text size"))[1],
+        ("Medium".to_string(), true)
+    );
+}
+
+#[test]
+fn size_change_patches_checks_in_place_even_when_open() {
+    // 크기를 바꾸면 행 수가 같아 체크만 제자리에서 고친다(열린 메뉴도 다시 만들지 않는다).
+    let before = build_menu(
+        &Snapshot::default(),
+        &AppConfig::default(),
+        &ui(),
+        &agents(),
+        None,
+        NOW,
+        Lang::Ko,
+    );
+    let cfg = AppConfig {
+        pet_size: SizeStep::Small,
+        text_size: SizeStep::Large,
+        ..AppConfig::default()
+    };
+    let after = build_menu(
+        &Snapshot::default(),
+        &cfg,
+        &ui(),
+        &agents(),
+        None,
+        NOW,
+        Lang::Ko,
+    );
+    let at = |label: &str| {
+        before
+            .items
+            .iter()
+            .position(|i| matches!(i, MenuItem::Submenu { label: l, .. } if l == label))
+            .unwrap()
+    };
+    let (p, t) = (at("펫 크기"), at("글자 크기"));
+    let want = vec![vec![p, 0], vec![p, 1], vec![t, 1], vec![t, 2]];
+    for open in [false, true] {
+        assert_eq!(
+            plan(&before, &after, open),
+            MenuPlan::Patch(want.clone()),
+            "open={open}"
+        );
     }
 }

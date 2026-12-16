@@ -488,6 +488,53 @@ fn name_tags_can_be_turned_off() {
 }
 
 #[test]
+fn pet_and_text_scales_are_separate() {
+    // 펫 배율은 발 자리와 펫 폭, 글자 배율은 이름표 줄 높이를 정한다(2026-12-16 사용자 결정).
+    let band_h = 300.0;
+    for (pet, text) in [(1u32, 3u32), (3, 1), (2, 2)] {
+        let mut st = Stage::new(1512, band_h as u32, 2, anims());
+        st.set_tag_measure(galmuri_like);
+        st.set_scales(pet, text);
+        let views: Vec<SessionView> = (0..12)
+            .map(|i| {
+                tagged(
+                    &format!("s{i:02}"),
+                    PetState::Idle,
+                    &format!("repo-{i:02} › feat-login"),
+                )
+            })
+            .collect();
+        st.update(&snap(views, vec![]), 0);
+        run(&mut st, 0, SETTLE_MS, |_, _| {});
+        let sp = st.sprites();
+        // idle 발 아래 8px.
+        assert!(
+            (sp[0].y - (band_h - 8.0 * pet as f64)).abs() < 1e-6,
+            "pet {pet}"
+        );
+        let mut rows: Vec<f64> = sp
+            .iter()
+            .filter_map(|s| s.tag.as_ref())
+            .map(|t| t.2)
+            .collect();
+        rows.sort_by(f64::total_cmp);
+        rows.dedup();
+        // 가장 낮은 줄은 머리(31px) 위 4pt, 줄 사이는 이름표 높이(16px × 글자 배율) + 4pt.
+        let base = band_h - (8.0 + 31.0) * pet as f64 - 4.0;
+        assert!(
+            (rows[rows.len() - 1] - base).abs() < 1e-6,
+            "pet {pet} text {text}: {rows:?}"
+        );
+        assert!(rows.len() >= 2, "{rows:?}");
+        let step = rows[rows.len() - 1] - rows[rows.len() - 2];
+        assert!(
+            (step - (16.0 * text as f64 + 4.0)).abs() < 1e-6,
+            "pet {pet} text {text}: {rows:?}"
+        );
+    }
+}
+
+#[test]
 fn walk_speed_matches_stride() {
     let mut st = stage(2000);
     st.update(&snap(vec![view("a", PetState::Idle)], vec![]), 0);
