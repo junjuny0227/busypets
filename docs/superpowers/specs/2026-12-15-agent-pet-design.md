@@ -4,6 +4,7 @@
 - 상태: 사용자 검토 전 초안. 계획 1(실현 가능성 실험) 결과를 반영했다(2026-12-15). 계획 2–5를 맞춘 뒤 최종 검토(2026-12-15)로 고친 곳도 있다. 바뀐 절 목록은 둘 다 `docs/spikes/01-feasibility.md` 끝의 "스펙 변경" 표에 있다.
 - 2026-12-16 변경: Gemini CLI가 종료되고 Antigravity CLI(`agy`)로 바뀌어, v1 연결부의 Gemini CLI를 Antigravity CLI로 바꿨다(사용자 승인). 고친 절: 2 목표 6, 3, 6.1, 6.2, 6.3, 6.7, 6.8, 8-6, 8-7. 근거는 2026-12-16 실측(agy 1.5.31, `agy -p`, 워크스페이스 `.agents/hooks.json`)과 공식 문서 https://antigravity.google/docs/hooks.md?tab=cli 다. 계획 1의 Gemini 관련 문장(문서 기준)은 당시 기록으로 둔다. 같은 날 리뷰 수정으로 6.3(Antigravity Stop이 남은 서브에이전트 수를 지움), 6.8(수준 "전체(경고는 수정 직후)", IDE·앱 세션, 문서 값 fixture)을 더 고쳤다. 같은 날 사용자 범위 실측(Codex·Copilot·Antigravity, 사용자 동의, 계획 2 Task 10·12 Step 0, Task 11 Step 5)으로 6.3(대화형 Codex의 에이전트 pid, Antigravity Esc 취소), 6.8(Antigravity 표 행과 설치 시점의 세 에이전트), 8-6(Codex·Antigravity 판별)을 더 고쳤다.
 - 2026-12-16 변경(2): 펫을 누르면 그 에이전트가 도는 창을 앞으로 가져오는 기능을 v1에 넣었다(사용자 결정, 전준연). 세션 정보 말풍선은 클릭이 아니라 펫 몸 위에 커서를 올렸을 때 뜬다. 고친 절: 2 목표 7과 비목표, 6.6(클릭·호버 동작, 6.6.1 클릭으로 창 가져오기). 터미널마다 창을 찾는 방법은 아직 재지 않았다(미확인). 계획 4 Task 7a Step 0에서 잰다.
+- 2026-12-16 변경(3): 계획 4 Task 7a Step 0 실측(실행자가 CLI·AppleScript로, cmux·iTerm2·Terminal.app·Orca)과 구현으로 6.6.1을 고쳤다: cmux는 CLI 대신 AppleScript, 식별 키 목록(`ORCA_TERMINAL_HANDLE`, `__CFBundleIdentifier` 추가)과 비밀값 제외, 터미널 판단 차례, 앱 활성화 방식, 대화형 Codex의 tty 규칙. 남은 미확인은 VS Code·Cursor와 Orca 밖에서 부르는 `orca terminal switch`다. 근거는 계획 4 "확인 기록"과 "변경 기록" 2026-12-16 Task 7a 행.
 - 이름: `busypets`(2026-12-15 사용자 결정). 처음 쓰던 임시 이름 `agent-pet`은 같은 이름의 오픈소스(MoraLin/agent-pet, ntd4996/agentpet)와 겹쳐 바꿨다. 사용자는 이름의 중심을 충돌 감지가 아니라 에이전트 상태 표시(바쁨, 기다림, 끝남)에 두기로 했다. 이 문서 파일 이름은 기존 참조를 지키려고 그대로 둔다
 
 ## 1. 의도와 이유
@@ -235,22 +236,26 @@ busypets serve        # UI 없이 엔진만 띄우고 snapshot을 JSON 줄로 �
 
 #### 6.6.1 클릭으로 창 가져오기
 
-2026-12-16 사용자 결정(전준연)으로 v1에 넣었다. 아래에서 "미확인"으로 적은 것은 아직 재지 않은 것이고, 계획 4 Task 7a Step 0에서 잰다.
+2026-12-16 사용자 결정(전준연)으로 v1에 넣었다. 값과 방법은 계획 4 Task 7a Step 0 실측(2026-12-16, cmux 0.65.2, iTerm2 3.7.9, Terminal.app 488.9, Orca 1.4.309)으로 정했다. 아래에서 "미확인"으로 남긴 것은 아직 재지 않은 것이다.
 
-- **식별값 모으기**: hook은 에이전트가 돌던 터미널의 환경 변수를 물려받는다. `pet-ipc`의 `FORWARDED_ENV`에 터미널 식별 키를 더한다: `TERM_PROGRAM`, `TERM_PROGRAM_VERSION`, `ITERM_SESSION_ID`, `TERM_SESSION_ID`, `CMUX_WORKSPACE_ID`, `CMUX_SURFACE_ID`, Orca 터미널 id 변수(이름 미확인). VS Code 계열은 `TERM_PROGRAM=vscode`만 쓰고 `VSCODE_*`는 넣지 않는다. 엔진은 세션마다 처음 본 식별값, 에이전트 pid의 tty, 에이전트 pid에서 부모를 따라 올라가 처음 만나는 GUI 앱의 pid와 번들 ID를 한 번 정해 둔다. GUI 앱 판정(`NSRunningApplication`)은 앱이 함수로 넘겨 주고, `serve`처럼 화면이 없으면 비워 둔다. `pet-core`는 넘겨받은 값을 저장만 하고 프로세스나 파일을 보지 않는다. 이 조회는 hook에 답한 뒤 이벤트 작업 스레드에서 세션당 한 번 한다(hook 응답을 늦추지 않는다).
+- **식별값 모으기**: hook은 에이전트가 돌던 터미널의 환경 변수를 물려받는다. `pet-ipc`의 `TERMINAL_ENV`가 터미널 식별 키 목록이고(`FORWARDED_ENV`는 헤드리스 판별 키와 이 목록을 합친 것), 다음 8개다: `TERM_PROGRAM`, `TERM_PROGRAM_VERSION`, `ITERM_SESSION_ID`, `TERM_SESSION_ID`, `CMUX_WORKSPACE_ID`, `CMUX_SURFACE_ID`, `ORCA_TERMINAL_HANDLE`, `__CFBundleIdentifier`. `__CFBundleIdentifier`는 실측에서 매번 그 터미널 앱의 번들 ID였다. VS Code 계열은 `TERM_PROGRAM=vscode`만 쓰고 `VSCODE_*`는 넣지 않는다. **비밀값은 넘기지 않는다**: cmux `CMUX_SOCKET_CAPABILITY`, Orca `ORCA_AGENT_HOOK_TOKEN`·`ORCA_AGENT_LAUNCH_TOKEN` 등 토큰류는 목록에 없다. 엔진은 세션마다 처음 본 식별값, 에이전트 pid의 tty, 에이전트 pid에서 부모를 따라 올라가(최대 32단계) 처음 만나는 GUI 앱의 pid와 번들 ID를 정해 둔다. GUI 앱 판정(`NSRunningApplication`, regular 정책만)은 앱이 함수로 넘겨 주고, `serve`처럼 화면이 없으면 비워 둔다. `pet-core`는 넘겨받은 값을 저장만 하고 프로세스나 파일을 보지 않는다. 이 조회는 hook에 답한 뒤 이벤트 작업 스레드에서 한다(hook 응답을 늦추지 않는다).
+  - 부모 사슬: cmux·Terminal.app은 직계 부모, iTerm2는 `iTermServer` 데몬을 한 번 거쳐 GUI 앱에 닿는다. Orca는 셸의 사슬이 `orca-terminal-host` 데몬(ppid 1)에서 끝나 GUI 앱에 닿지 않는다.
+- **터미널 판단**: 프로세스 사슬의 GUI 앱 → `__CFBundleIdentifier` → `TERM_PROGRAM` 차례로 터미널을 정하고(`TERM_PROGRAM=ghostty`는 CMUX 키가 있을 때만 cmux), **그 터미널의 키만 믿는다**. 다른 터미널의 키가 새어 들어올 수 있기 때문이다(Orca에서 띄운 Terminal.app 셸에 `ORCA_*`가 Orca 값 그대로 남았다). GUI 앱과 환경 변수가 서로 다른 터미널을 가리키면 환경 변수 식별값은 버린다. 값은 형식 검사(영숫자와 `-_:`, tty, 번들 ID)를 통과해야 쓴다.
 - **창 찾는 방법**(앞에서부터, 식별값이 있는 첫 방법을 쓰고 실패하면 다음으로 간다):
-  1. cmux: `cmux select-workspace --workspace <CMUX_WORKSPACE_ID>` 뒤 `cmux focus-panel --panel <CMUX_SURFACE_ID>`, 그리고 cmux 앱을 앞으로. 인자 이름 미확인.
-  2. iTerm2: AppleScript로 `ITERM_SESSION_ID`의 `:` 뒤 값(`w0t0p0:<UUID>`의 UUID)과 `unique id`가 같은 세션을 찾아 그 탭과 창을 고르고 앱을 활성화한다. 값이 없으면 세션의 `tty`로 찾는다.
-  3. Terminal.app(`TERM_PROGRAM=Apple_Terminal`): AppleScript로 `tty`가 에이전트 tty(`/dev/ttys…`)와 같은 탭을 `selected`로, 그 창을 `index 1`로 두고 활성화한다.
-  4. Orca: `orca terminal switch`에 Step 0에서 잰 id를 준다. 변수 이름과 인자 미확인.
-  5. VS Code·Cursor(`TERM_PROGRAM=vscode`, 둘은 조상 앱의 번들 ID로 가른다): 편집기 CLI로 세션의 worktree 루트를 열어 그 폴더의 창을 앞으로 가져온다(`code`·`cursor`, 열린 창을 찾는 인자 미확인). 창 단위까지만 가고, 터미널 패널은 고르지 못한다. 새 창이 열리는 경우가 있으면 이 방법을 쓰지 않는다.
-  6. 그 밖: 조상 GUI 앱을 활성화한다(`NSRunningApplication`).
+  1. cmux: AppleScript `focus (first terminal whose id is "<CMUX_SURFACE_ID>")` 뒤 앱 활성화. AppleScript의 tab id가 `CMUX_WORKSPACE_ID`, terminal id가 `CMUX_SURFACE_ID`이고 두 값이 다 있어야 한다. cmux CLI(`select-workspace` 등)는 cmux 밖에서 시작한 프로세스를 거부하므로 쓰지 않는다.
+  2. iTerm2(AppleScript 앱 이름 `"iTerm"`): `ITERM_SESSION_ID`(`w0t0p0:<UUID>`)의 `:` 뒤 UUID와 `unique id`가 같은(값이 없으면 `tty`가 같은) 세션을 모든 창·탭에서 찾아 그 탭과 창을 고르고 `activate`.
+  3. Terminal.app(`TERM_PROGRAM=Apple_Terminal`): `TERM_SESSION_ID`는 AppleScript로 읽을 수 없어 tty로 찾는다. `activate` → `tty`가 에이전트 tty(`/dev/ttys…`)인 탭을 `selected` → 그 창 `index` 1. 활성화 전에 `index`를 바꾸면 듣지 않는다.
+  4. Orca: `ORCA_TERMINAL_HANDLE`(`term_<UUID>`)로 앱 번들 안의 `orca terminal switch --terminal <handle>`을 부른 뒤 번들 ID로 앱을 활성화한다. Orca 밖 프로세스에서 CLI가 허용되는지, `switch`가 실제로 그 탭을 앞에 띄우는지는 미확인(실패하면 앱 활성화로 간다).
+  5. VS Code·Cursor(`TERM_PROGRAM=vscode`, 둘은 번들 ID로 가른다): 번들 안 `code`·`cursor` CLI로 세션의 worktree 루트(없으면 cwd)를 열어 그 폴더의 창을 앞으로 가져온다(`-r`는 열려 있지 않은 폴더면 앞 창의 폴더를 바꾸므로 쓰지 않는다). 창 단위까지만 가고, 터미널 패널은 고르지 못한다. 이미 열린 폴더에서 새 창이 열리는지는 미확인이고, 열리면 이 방법을 쓰지 않는다.
+  6. 그 밖: 조상 GUI 앱(없으면 검사를 통과한 `__CFBundleIdentifier`의 실행 중 앱)을 활성화한다.
   - 아무것도 모르면 아무것도 하지 않고 말풍선만 잠깐(약 3초) 보여 준다.
+  - 앱 활성화: 선택·포커스 명령만으로는 앱이 앞으로 오지 않아(실측) 방법마다 활성화를 붙인다. AppleScript 방법은 같은 스크립트의 `activate`, 그 밖은 메인 스레드에서 `NSRunningApplication activateWithOptions`를 부른다. accessory 앱의 활성화가 협조적 활성화(macOS 14부터)에 막히는지는 busypets.app에서 미확인이다(계획 4 Task 7a Step 4).
+  - AppleScript 소스는 고정하고 값은 `osascript`의 `on run argv` 인자로만 넘긴다. CLI는 셸 없이 절대 경로와 argv로 부른다.
 - **알려진 한계**:
-  - AppleScript는 대상 앱마다 macOS 자동화(Automation) 권한이 한 번 필요하다. 첫 클릭에 시스템 창이 뜨고, 거부하면 앱 활성화로 내려간다. `Info.plist`에 `NSAppleEventsUsageDescription`을 넣는다.
-  - 비활성 앱(accessory, 창이 key가 되지 않음)이 다른 앱을 활성화할 수 있는지는 미확인이다(macOS 14부터 협조적 활성화). 계획 4 Task 7a Step 0에서 `NSRunningApplication.activate`, AppleScript `activate`, `NSWorkspace` 열기를 비교한다.
-  - 대화형 Codex의 hook은 공유 `codex app-server` 데몬이 띄우므로(§6.3) 환경 변수는 그 데몬을 처음 띄운 터미널의 값이다. Codex는 클릭할 때 cwd가 세션 cwd와 같은 `codex` 프로세스(TUI)를 찾아 그 tty와 조상 앱으로 고르고, 환경 변수 식별값은 그 조상 앱과 같은 터미널일 때만 힌트로 쓴다. TUI가 여럿이거나 없으면 앱 활성화로 내려간다.
-  - VS Code·Cursor의 터미널 패널은 고르지 못한다(창까지만).
+  - AppleScript는 대상 앱마다 macOS 자동화(Automation) 권한이 한 번 필요하다. 첫 클릭에 시스템 창이 뜨고, 거부(-1743)하면 다음 방법으로 내려간다. `Info.plist`에 `NSAppleEventsUsageDescription`을 넣는다. 실측에서는 osascript를 띄운 쪽이 이미 허용을 가져 창이 뜨지 않았고, busypets.app 기준 창은 미확인이다.
+  - 대화형 Codex의 hook은 공유 `codex app-server` 데몬이 띄우므로(§6.3) 환경 변수와 tty는 그 데몬을 처음 띄운 탭의 값이다. Codex는 클릭할 때 cwd가 세션 cwd와 같은 `codex` 프로세스(TUI)를 찾아 그 pid, tty, 조상 앱으로 바꾼다. 데몬 환경 변수의 탭 식별값은 **TUI의 tty가 엔진이 기록한(데몬의) tty와 같을 때만** 남기고, 다르면 `TERM_PROGRAM`·`__CFBundleIdentifier`만 남긴다(같은 앱의 다른 탭일 수 있기 때문. 그러면 iTerm2·Terminal.app은 TUI tty로 찾고, cmux·Orca는 앱 활성화). TUI가 여럿이거나 없으면 앱 활성화로 내려간다.
+  - VS Code·Cursor의 터미널 패널은 고르지 못한다(창까지만). 두 편집기의 실제 환경 변수와 부모 사슬은 미확인이다(VS Code는 앱 소스만 읽었고 Cursor는 실측 맥에 없었다).
+- 변경(2026-12-16, 계획 4 Task 7a Step 0): 처음 정한 cmux CLI(`select-workspace`/`focus-panel`)를 AppleScript로 바꿨고, Orca 변수 이름(`ORCA_TERMINAL_HANDLE`), `__CFBundleIdentifier`, 터미널 판단 차례, 활성화 방식을 정했다. Codex 규칙은 "조상 앱이 같은 터미널일 때만 남긴다"에서 "TUI tty가 기록된 tty와 같을 때만 남긴다"로 고쳤다(같은 앱의 다른 탭을 앞으로 가져오는 문제, 리뷰).
 
 ### 6.7 공통 코드와 플랫폼 코드 분리
 ```
