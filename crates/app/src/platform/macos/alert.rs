@@ -44,7 +44,11 @@ fn new_alert(
     alert
 }
 
-/// 알림창을 모달로 띄우고 누른 버튼 번호(0부터)를 돌려준다.
+/// 버튼을 누르지 않고 닫힌 알림창(중단 등)의 결과. 어느 버튼과도 같지 않다.
+pub const NO_BUTTON: usize = usize::MAX;
+
+/// 알림창을 모달로 띄우고 누른 버튼 번호(0부터)를 돌려준다. 버튼이 아닌 응답이면 [`NO_BUTTON`]이다
+/// (첫 버튼으로 치면 "연결" 같은 동작이 사용자 선택 없이 실행된다).
 fn run(mtm: MainThreadMarker, alert: &NSAlert) -> usize {
     let me = NSRunningApplication::currentApplication();
     let before = NSWorkspace::sharedWorkspace()
@@ -57,7 +61,7 @@ fn run(mtm: MainThreadMarker, alert: &NSAlert) -> usize {
         // 우리가 앞 앱일 때 넘겨주므로 협조적 활성화(macOS 14+)에서도 듣는다.
         prev.activateWithOptions(NSApplicationActivationOptions::empty());
     }
-    usize::try_from(response - NSAlertFirstButtonReturn).unwrap_or(0)
+    usize::try_from(response - NSAlertFirstButtonReturn).unwrap_or(NO_BUTTON)
 }
 
 /// 버튼이 여럿인 알림창. 누른 버튼 번호(0부터, `buttons` 순서)를 돌려준다.
@@ -121,6 +125,18 @@ pub fn ask_with_options(
         view.addSubview(b);
     }
     alert.setAccessoryView(Some(&view));
+    // 이 알림창의 첫 버튼은 사용자 설정 파일을 바꾸는 동작(에이전트 연결)이다. 알림창은 앱을 활성화해
+    // 키 입력을 가져오므로, 다른 창에 치던 Return이 그대로 첫 버튼을 누를 수 있다(2026-12-16 실제로 일어남).
+    // 그래서 Return으로는 누르지 않게 하고(클릭해야 한다), 마지막 버튼("나중에")에 Esc를 준다.
+    let buttons_now = alert.buttons();
+    if let Some(first) = buttons_now.firstObject() {
+        first.setKeyEquivalent(&NSString::from_str(""));
+    }
+    if buttons_now.count() > 1
+        && let Some(last) = buttons_now.lastObject()
+    {
+        last.setKeyEquivalent(&NSString::from_str("\u{1b}"));
+    }
     alert.layout();
 
     let button = run(mtm, &alert);
