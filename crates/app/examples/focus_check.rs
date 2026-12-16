@@ -137,13 +137,15 @@ mod app {
 
         fn user_event(&mut self, el: &ActiveEventLoop, event: UserEvent) {
             match event {
-                UserEvent::Overlay(OverlayEvent::Click { x_pt, y_pt }) => {
+                // 누르는 순간(포커스는 mouseDown에서 갈린다). 끌기·떼기는 이 예제에서 쓰지 않는다.
+                UserEvent::Overlay(OverlayEvent::Press { x_pt, y_pt }) => {
                     match rect_at(x_pt, y_pt) {
                         Some(i) => println!("clicked {}", i + 1),
                         None => println!("click outside ({x_pt:.1}, {y_pt:.1})"),
                     }
                     let _ = std::io::stdout().flush();
                 }
+                UserEvent::Overlay(OverlayEvent::Drag { .. } | OverlayEvent::Release { .. }) => {}
                 UserEvent::Menu(e) => {
                     if self.ui.as_ref().is_some_and(|ui| e.id == *ui.quit.id()) {
                         println!("quit");

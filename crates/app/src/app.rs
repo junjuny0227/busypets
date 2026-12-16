@@ -892,13 +892,13 @@ mod macos {
                     self.snap = snap;
                     self.refresh_menu(now_ms());
                 }
-                UserEvent::Overlay(OverlayEvent::Click { x_pt, y_pt }) => {
+                UserEvent::Overlay(event) => {
                     if let Some(view) = &mut self.view {
-                        // 창 가져오기는 작업 스레드가 한다(기다리지 않는다).
-                        let clicked = view.on_click(x_pt, y_pt);
-                        // 완료 확인 ①: 누른 펫의 확인 안 된 완료를 내린다.
+                        // 창 가져오기는 끌지 않은 클릭에서만, 작업 스레드가 한다(기다리지 않는다).
+                        let change = view.on_mouse(event, now_ms());
+                        // 완료 확인 ①: 누른 펫의 확인 안 된 완료를 내린다(끌기는 확인하지 않는다).
                         if let (Some(key), Some(h)) =
-                            (view.click_ack(clicked.as_ref()), &self.engine)
+                            (view.click_ack(change.clicked()), &self.engine)
                         {
                             h.engine().acknowledge(&key);
                         }

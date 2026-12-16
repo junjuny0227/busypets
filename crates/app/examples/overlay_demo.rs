@@ -1,5 +1,6 @@
 //! 오버레이 화면 확인용 예제(계획 4 Task 7 Step 5). 엔진을 띄우고 `OverlayView`로 hook 세션의 펫을 그린다.
-//! 메뉴는 없다. 펫(몸이나 말풍선)을 누르면 stdout에 `clicked <agent>:<id>`를 찍는다. Ctrl+C로 끝낸다.
+//! 메뉴는 없다. 펫(몸이나 말풍선)을 누르면 stdout에 `clicked <agent>:<id>`를 찍는다. 펫을 누른 채 끌면
+//! `drag <agent>:<id>`, 놓으면 `drop <agent>:<id> at (x, y)`를 찍는다(끌기는 창 가져오기를 하지 않는다). Ctrl+C로 끝낸다.
 //!
 //! ```sh
 //! BUSYPETS_DATA_DIR=$PWD/target/demo cargo run -p busypets --example overlay_demo
@@ -12,6 +13,7 @@
 //!
 //! 크기 확인(2026-12-16 사용자 결정): `--pet-size small|medium|large`, `--text-size small|medium|large`(기본 medium),
 //! `--no-tags`(이름표 끄기), `--bubble <id>`(그 claude 세션의 말풍선을 커서와 관계없이 2초마다 다시 띄운다).
+//! `--pet <id>`: 펫 종류(slime, cat, dog, hello-kitty, kuromi. 기본 slime).
 
 #[cfg(target_os = "macos")]
 mod app {
@@ -25,7 +27,7 @@ mod app {
     use busypets::platform::macos::focus::procs::gui_app;
     use busypets::platform::macos::overlay::WakeTimer;
     use busypets::platform::macos::sessions::with_session_watch;
-    use busypets::ui::overlay_view::OverlayView;
+    use busypets::ui::overlay_view::{OverlayView, PressChange};
     use objc2::MainThreadMarker;
     use pet_core::event::{AgentId, SessionKey};
     use pet_core::session::{PetState, SessionInfo};
@@ -69,6 +71,8 @@ mod app {
         text_size: SizeStep,
         no_tags: bool,
         bubble: Option<String>,
+        /// `--pet <id>`: 펫 종류(기본 slime, `assets/pets/<id>/`).
+        pet: String,
     }
 
     impl Opts {
@@ -90,6 +94,7 @@ mod app {
                 text_size: size("--text-size"),
                 no_tags: args.iter().any(|a| a == "--no-tags"),
                 bubble: value("--bubble"),
+                pet: value("--pet").unwrap_or_else(|| "slime".to_string()),
             }
         }
     }
@@ -101,20 +106,25 @@ mod app {
         fn init(&mut self, el: &ActiveEventLoop) {
             let mtm = MainThreadMarker::new().expect("메인 스레드");
             let assets = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../assets");
-            let view =
-                match OverlayView::new(mtm, self.proxy.clone(), &assets, "slime", Lang::system()) {
-                    Ok(mut v) => {
-                        let o = &self.opts;
-                        v.set_sizes(o.pet_size.scale(), o.text_size.scale(), now_ms());
-                        v.set_name_tags(!o.no_tags);
-                        v
-                    }
-                    Err(e) => {
-                        eprintln!("overlay_demo: {e}");
-                        el.exit();
-                        return;
-                    }
-                };
+            let view = match OverlayView::new(
+                mtm,
+                self.proxy.clone(),
+                &assets,
+                &self.opts.pet,
+                Lang::system(),
+            ) {
+                Ok(mut v) => {
+                    let o = &self.opts;
+                    v.set_sizes(o.pet_size.scale(), o.text_size.scale(), now_ms());
+                    v.set_name_tags(!o.no_tags);
+                    v
+                }
+                Err(e) => {
+                    eprintln!("overlay_demo: {e}");
+                    el.exit();
+                    return;
+                }
+            };
             let band = view.band();
             println!(
                 "ready band origin={:?} size={:?} scale={}",
@@ -230,14 +240,24 @@ mod app {
             };
             match event {
                 UserEvent::Snapshot(snap) => view.update(&snap, now_ms()),
-                UserEvent::Overlay(OverlayEvent::Click { x_pt, y_pt }) => {
-                    let clicked = view.on_click(x_pt, y_pt);
-                    match &clicked {
-                        Some(k) => println!("clicked {}:{}", k.agent.as_str(), k.id),
-                        None => println!("click on nothing ({x_pt:.1}, {y_pt:.1})"),
+                UserEvent::Overlay(event) => {
+                    let change = view.on_mouse(event, now_ms());
+                    let name = |k: &SessionKey| format!("{}:{}", k.agent.as_str(), k.id);
+                    match &change {
+                        PressChange::Click(Some(k)) => println!("clicked {}", name(k)),
+                        PressChange::Click(None) => {
+                            if let OverlayEvent::Release { x_pt, y_pt } = event {
+                                println!("click on nothing ({x_pt:.1}, {y_pt:.1})");
+                            }
+                        }
+                        PressChange::DragStart { key, .. } => println!("drag {}", name(key)),
+                        PressChange::Drop { key, at } => {
+                            println!("drop {} at ({:.1}, {:.1})", name(key), at.0, at.1)
+                        }
+                        PressChange::DragMove { .. } | PressChange::None => {}
                     }
-                    // 완료 확인 ①(앱과 같다).
-                    if let (Some(k), Some(h)) = (view.click_ack(clicked.as_ref()), &self.engine) {
+                    // 완료 확인 ①(앱과 같다). 끌기는 확인하지 않는다.
+                    if let (Some(k), Some(h)) = (view.click_ack(change.clicked()), &self.engine) {
                         println!("ack {}:{}", k.agent.as_str(), k.id);
                         h.engine().acknowledge(&k);
                     }

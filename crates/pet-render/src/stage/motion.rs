@@ -27,6 +27,29 @@ pub fn walk_speed(walk: &SheetMeta, scale: u32) -> f64 {
     stride / cycle_ms
 }
 
+/// 놓은 펫이 떨어지는 중력(1배율 픽셀/초²). 배율을 곱해 쓰므로 펫 크기와 관계없이 같은 시간에 떨어진다
+/// (띠 높이도 배율에 비례). 보통 크기 띠 꼭대기에서 약 0.4초.
+pub const GRAVITY_PX_S2: f64 = 1_500.0;
+
+/// 배율 `scale`의 중력(pt/ms²).
+pub fn gravity_pt_ms2(scale: u32) -> f64 {
+    GRAVITY_PX_S2 * scale.max(1) as f64 / 1_000_000.0
+}
+
+/// `from_y`에서 멈춰 있다가 놓인 펫의 `elapsed_ms` 뒤 y(아래로 커진다). `ground_y`를 넘지 않는다.
+pub fn fall_y(from_y: f64, ground_y: f64, elapsed_ms: u64, gravity: f64) -> f64 {
+    let t = elapsed_ms as f64;
+    (from_y + 0.5 * gravity * t * t).min(ground_y.max(from_y))
+}
+
+/// `height`(pt)를 떨어지는 데 걸리는 시간(ms, 올림). 이 시간이 지나면 [`fall_y`]가 바닥이다.
+pub fn fall_ms(height: f64, gravity: f64) -> u64 {
+    if height <= 0.0 || gravity <= 0.0 {
+        return 0;
+    }
+    (2.0 * height / gravity).sqrt().ceil() as u64
+}
+
 /// 세션 키로 시드한 결정적 난수(splitmix64). 같은 세션은 실행마다 같은 순서로 움직인다.
 #[derive(Clone, Debug)]
 pub struct Rng(u64);
