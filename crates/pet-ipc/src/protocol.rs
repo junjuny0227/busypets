@@ -23,7 +23,8 @@ const HEADLESS_ENV: &[&str] = &[
 
 /// 펫 클릭으로 에이전트 창을 찾는 데 쓰는 터미널 식별 환경 변수(계획 4 Task 7a, 스펙 6.6.1).
 /// `VSCODE_*`는 넣지 않는다(`TERM_PROGRAM=vscode`로 충분하다).
-/// Orca 터미널 id 변수 이름은 아직 재지 않았다. 재면 이 목록에만 더한다(`FORWARDED_ENV`는 이것을 이어 붙인다).
+/// `ORCA_TERMINAL_HANDLE`은 Orca 터미널 id(`term_<uuid>`), `__CFBundleIdentifier`는 셸을 띄운 터미널 앱의 번들 ID다
+/// (계획 4 Task 7a Step 0 실측). `CMUX_SOCKET_CAPABILITY`, `ORCA_*TOKEN` 같은 비밀 값은 넣지 않는다.
 pub const TERMINAL_ENV: &[&str] = &[
     "TERM_PROGRAM",
     "TERM_PROGRAM_VERSION",
@@ -31,6 +32,8 @@ pub const TERMINAL_ENV: &[&str] = &[
     "TERM_SESSION_ID",
     "CMUX_WORKSPACE_ID",
     "CMUX_SURFACE_ID",
+    "ORCA_TERMINAL_HANDLE",
+    "__CFBundleIdentifier",
 ];
 
 const FORWARDED_LEN: usize = HEADLESS_ENV.len() + TERMINAL_ENV.len();
@@ -143,6 +146,8 @@ mod tests {
             "TERM_SESSION_ID",
             "CMUX_WORKSPACE_ID",
             "CMUX_SURFACE_ID",
+            "ORCA_TERMINAL_HANDLE",
+            "__CFBundleIdentifier",
         ] {
             assert!(TERMINAL_ENV.contains(&key), "{key} not in TERMINAL_ENV");
             assert!(FORWARDED_ENV.contains(&key), "{key} not forwarded");
@@ -152,5 +157,10 @@ mod tests {
         }
         assert!(FORWARDED_ENV.contains(&"CLAUDE_PID"));
         assert!(!FORWARDED_ENV.iter().any(|k| k.starts_with("VSCODE_")));
+        assert!(
+            !FORWARDED_ENV
+                .iter()
+                .any(|k| k.contains("TOKEN") || k.contains("CAPABILITY"))
+        );
     }
 }

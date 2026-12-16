@@ -6,11 +6,14 @@
 //!
 //! 좌표는 모두 띠 왼쪽 위가 원점이고 y가 아래로 커지는 pt다(`pet-render`와 같다).
 
+use std::collections::HashMap;
+
 use pet_core::event::SessionKey;
 use pet_core::session::PetState;
 use pet_core::view::{SessionView, TAG_SEPARATOR};
 use pet_render::{Placed, Rect, SheetMeta, frame_origin, hit_test, place_bubble, snap_to_pixel};
 
+use crate::focus::FocusTarget;
 use crate::platform::BandGeometry;
 
 /// 띠 높이(pt).
@@ -26,6 +29,8 @@ pub const POLL_FAR_MS: u64 = 250;
 pub const BUBBLE_GAP_PT: f64 = 2.0;
 /// 말풍선 한 줄 최대 글자 수(넘으면 `…`로 자른다).
 pub const BUBBLE_LINE_CHARS: usize = 40;
+/// 펫을 눌렀는데 가져올 창을 모르면(`FocusOutcome::NothingKnown`) 그 펫 말풍선을 이만큼 띄운다(Task 7a).
+pub const NOTHING_KNOWN_BUBBLE_MS: u64 = 3_000;
 
 /// 화면 하나. `frame_pt`는 (x, y, 폭, 높이), AppKit 전역 좌표(주 모니터 왼쪽 아래 원점)이고 `visibleFrame`이 아니다.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -77,6 +82,8 @@ pub struct Pointer {
     /// 커서가 머무는 펫 몸과 머물기 시작한 시각.
     hover: Option<(SessionKey, u64)>,
     bubble: Option<Bubble>,
+    /// 클릭 결과로 띄운 말풍선을 이 시각까지 커서와 관계없이 둔다.
+    pinned_until: Option<u64>,
     accepts: bool,
 }
 
@@ -104,8 +111,11 @@ impl Pointer {
             Some(k) => self.hover = Some((k.clone(), now_ms)),
             None => self.hover = None,
         }
+        if self.pinned_until.is_some_and(|t| now_ms >= t) {
+            self.pinned_until = None;
+        }
         let hover = match &self.bubble {
-            Some(_) if on_bubble => HoverChange::None,
+            Some(_) if on_bubble || self.pinned_until.is_some() => HoverChange::None,
             Some(b) if body.as_ref() == Some(&b.key) => HoverChange::None,
             Some(_) => {
                 self.bubble = None;
@@ -161,12 +171,25 @@ impl Pointer {
     /// 말풍선을 닫는다(펫이 사라졌거나 숨겼을 때).
     pub fn close_bubble(&mut self) {
         self.bubble = None;
+        self.pinned_until = None;
     }
 
-    /// 말풍선을 띄울 시각(몸 위에서 기다리는 중일 때만).
+    /// 그 펫 말풍선을 커서와 관계없이 [`NOTHING_KNOWN_BUBBLE_MS`] 띄운다(펫을 눌렀는데 가져올 창을 모를 때).
+    /// 그 뒤로는 hover 규칙대로 닫힌다.
+    pub fn pin_bubble(&mut self, key: &SessionKey, now_ms: u64) -> HoverChange {
+        self.bubble = Some(Bubble {
+            key: key.clone(),
+            rect: None,
+        });
+        self.pinned_until = Some(now_ms + NOTHING_KNOWN_BUBBLE_MS);
+        HoverChange::Show(key.clone())
+    }
+
+    /// 다음에 말풍선을 바꿀 시각: 몸 위에서 기다리는 중이면 띄울 시각, 고정한 말풍선이면 풀 시각.
     pub fn hover_deadline(&self) -> Option<u64> {
         match (&self.bubble, &self.hover) {
             (None, Some((_, since))) => Some(since + HOVER_DELAY_MS),
+            (Some(_), _) => self.pinned_until,
             _ => None,
         }
     }
@@ -177,6 +200,17 @@ impl Pointer {
             .and_then(|b| b.rect)
             .is_some_and(|(bx, by, w, h)| x >= bx && x < bx + w && y >= by && y < by + h)
     }
+}
+
+/// 펫 클릭이 내는 창 가져오기 요청(Task 7a). 클릭은 말풍선을 열지 않는다. 충돌 상태 펫도 같다.
+/// 빈 곳 클릭이나 snapshot에 없는 펫이면 None.
+pub fn focus_request(
+    clicked: Option<&SessionKey>,
+    views: &HashMap<SessionKey, SessionView>,
+) -> Option<(SessionKey, FocusTarget)> {
+    let key = clicked?;
+    let view = views.get(key)?;
+    Some((key.clone(), FocusTarget::from_view(view)))
 }
 
 // ---- 레이어 ----
@@ -364,8 +398,12 @@ mod view {
 
     use super::{
         BAND_CHECK_MS, BAND_HEIGHT_PT, HoverChange, ImageId, LayerId, POLL_FAR_MS, POLL_NEAR_MS,
-        Pointer, Quad, ScreenInfo, SheetId, bottom_band, bubble_lines, bubble_place, sheet_rect,
+        Pointer, Quad, ScreenInfo, SheetId, bottom_band, bubble_lines, bubble_place, focus_request,
+        sheet_rect,
     };
+    use crate::focus::{FocusOutcome, FocusWorker};
+    use crate::platform::macos::focus::activate::{self, ActivationInbox};
+    use crate::platform::macos::focus::run_chain;
     use crate::platform::macos::layers::LayerPresenter;
     use crate::platform::macos::overlay::OverlayWindow;
     use crate::platform::{BandGeometry, OverlayEvent};
@@ -408,6 +446,10 @@ mod view {
         sprites: Vec<Sprite>,
         views: HashMap<SessionKey, SessionView>,
         bubble: Option<BubbleImage>,
+        /// 펫 클릭 → 창 가져오기 작업 스레드(Task 7a).
+        focus: FocusWorker,
+        /// 작업 스레드가 맡긴 앱 활성화(메인 스레드에서 한다).
+        activations: ActivationInbox,
         any_waiting: bool,
         accepts: bool,
         next_draw: Option<u64>,
@@ -451,6 +493,8 @@ mod view {
                 )
             });
             let presenter = LayerPresenter::new(window.root_layer());
+            let (activator, activations) = activate::channel();
+            let focus = FocusWorker::spawn(move |t| run_chain(t, &activator));
             Ok(OverlayView {
                 mtm,
                 window,
@@ -466,6 +510,8 @@ mod view {
                 sprites: Vec::new(),
                 views: HashMap::new(),
                 bubble: None,
+                focus,
+                activations,
                 any_waiting: false,
                 accepts: false,
                 next_draw: None,
@@ -523,6 +569,24 @@ mod view {
         /// 할 때가 된 일(띠 확인, 그리기, 커서 폴링)을 하고 다음에 깨울 시각을 돌려준다.
         /// 펫이 없거나 숨김이면 None이다: 프레임 타이머와 커서 폴링이 멈추고 다음 `update`가 다시 깨운다.
         pub fn tick(&mut self, now_ms: u64) -> Option<u64> {
+            self.activations.serve(self.mtm);
+            while let Some((key, out)) = self.focus.try_done() {
+                eprintln!(
+                    "busypets: focus {}:{} -> {}",
+                    key.agent.as_str(),
+                    key.id,
+                    match out {
+                        FocusOutcome::Focused(name) => name,
+                        FocusOutcome::NothingKnown => "nothing known",
+                    }
+                );
+                if out == FocusOutcome::NothingKnown && self.slots.contains_key(&key) {
+                    // 앞 앱은 클릭 전 그대로다. 오류 창 대신 그 펫 말풍선을 잠시 띄운다.
+                    if let HoverChange::Show(k) = self.pointer.pin_bubble(&key, now_ms) {
+                        self.show_bubble(&k);
+                    }
+                }
+            }
             if !self.idle() && now_ms >= self.next_band {
                 self.check_band(now_ms);
                 self.next_band = now_ms + BAND_CHECK_MS;
@@ -549,11 +613,18 @@ mod view {
             .min()
         }
 
-        /// 클릭한 펫(말풍선 위 클릭은 그 말풍선의 펫). 클릭으로 무엇을 할지는 부르는 쪽이 정한다(Task 7a).
+        /// 클릭한 펫(말풍선 위 클릭은 그 말풍선의 펫). 그 세션의 창 가져오기를 작업 스레드에 맡기고 기다리지
+        /// 않는다(Task 7a). 결과가 `NothingKnown`이면 다음 `tick`에서 그 펫 말풍선을 3초 띄운다.
+        /// 패널은 key가 되지 않고 앱을 활성화하지 않는다: 앞으로 오는 것은 에이전트의 앱뿐이다.
         pub fn on_click(&self, x_pt: f64, y_pt: f64) -> Option<SessionKey> {
             let placed = placed(&self.sprites, &self.slots, &self.pack);
-            self.pointer
-                .on_click(&placed, x_pt, y_pt, self.band.scale_factor)
+            let key = self
+                .pointer
+                .on_click(&placed, x_pt, y_pt, self.band.scale_factor);
+            if let Some((k, target)) = focus_request(key.as_ref(), &self.views) {
+                self.focus.request(k, target);
+            }
+            key
         }
 
         /// 커서 위치(띠 기준 pt, 띠 밖이면 None)로 클릭 통과와 hover 말풍선을 정한다.

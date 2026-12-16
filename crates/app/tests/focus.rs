@@ -1,0 +1,615 @@
+//! 펫 클릭으로 에이전트 창 가져오기(계획 4 Task 7a). 가짜 방법과 가짜 프로세스 목록으로, 창 없이 본다.
+
+use std::cell::RefCell;
+use std::collections::{BTreeMap, HashMap};
+use std::path::PathBuf;
+use std::sync::mpsc;
+use std::time::Duration;
+
+use busypets::focus::codex::{ProcScan, TuiProc, codex_target};
+use busypets::focus::ids::{TermIds, dev_tty, iterm_uuid, term_ids, valid_id};
+use busypets::focus::{
+    FocusError, FocusOutcome, FocusTarget, FocusWorker, Focuser, Method, focus_chain,
+};
+use busypets::ui::overlay_view::{HoverChange, NOTHING_KNOWN_BUBBLE_MS, Pointer, focus_request};
+use pet_core::event::{AgentId, SessionKey};
+use pet_core::session::{GuiApp, PetState, SessionInfo, WindowHint};
+use pet_core::view::SessionView;
+use pet_render::{BodyMask, Placed, Rect, SheetMeta};
+
+const ITERM_BUNDLE: &str = "com.googlecode.iterm2";
+const TERMINAL_BUNDLE: &str = "com.apple.Terminal";
+const UUID: &str = "A462EB9B-60C9-4514-B1EF-41AE5DCA6DC3";
+
+fn hint(env: &[(&str, &str)]) -> WindowHint {
+    WindowHint {
+        env: env
+            .iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect::<BTreeMap<_, _>>(),
+        ..WindowHint::default()
+    }
+}
+
+fn app(pid: u32, bundle: &str) -> GuiApp {
+    GuiApp {
+        pid,
+        bundle_id: bundle.to_string(),
+    }
+}
+
+fn target(agent: AgentId, hint: WindowHint) -> FocusTarget {
+    FocusTarget {
+        agent,
+        cwd: PathBuf::from("/Users/dev/work/a"),
+        worktree_root: None,
+        hint,
+    }
+}
+
+fn applicable(t: &FocusTarget) -> Vec<Method> {
+    Method::ALL.into_iter().filter(|m| m.applies(t)).collect()
+}
+
+/// 부른 차례를 적고, 정해 둔 결과를 돌려주는 가짜 방법.
+struct Fake<'a> {
+    method: Method,
+    fail: bool,
+    calls: &'a RefCell<Vec<Method>>,
+}
+
+impl Focuser for Fake<'_> {
+    fn method(&self) -> Method {
+        self.method
+    }
+
+    fn applies(&self, _t: &FocusTarget) -> bool {
+        true
+    }
+
+    fn focus(&self, _t: &FocusTarget) -> Result<(), FocusError> {
+        self.calls.borrow_mut().push(self.method);
+        if self.fail {
+            Err(FocusError::Failed("automation denied (-1743)".into()))
+        } else {
+            Ok(())
+        }
+    }
+}
+
+#[test]
+fn iterm_session_id_uuid_after_colon() {
+    assert_eq!(iterm_uuid(&format!("w0t1p0:{UUID}")), Some(UUID));
+    assert_eq!(iterm_uuid(UUID), None);
+    assert_eq!(iterm_uuid("w0t1p0:"), None);
+    assert_eq!(iterm_uuid(""), None);
+}
+
+#[test]
+fn terminal_tty_gets_dev_prefix() {
+    assert_eq!(dev_tty("ttys003").as_deref(), Some("/dev/ttys003"));
+    // 이미 /dev가 붙었거나 형식이 다르면 쓰지 않는다.
+    assert_eq!(dev_tty("/dev/ttys003"), None);
+    assert_eq!(dev_tty("ttys003\" & quit"), None);
+    assert_eq!(dev_tty(""), None);
+}
+
+#[test]
+fn focus_ids_are_validated() {
+    assert!(valid_id(UUID));
+    assert!(valid_id("w1t0p0:A462EB9B-60C9-4514-B1EF-41AE5DCA6DC3"));
+    assert!(valid_id("term_d5463d9d-6a0d-4ffb-b7a8-e4aa9821e4ee"));
+    for bad in [
+        "",
+        "abc\"def",
+        "abc\ndef",
+        "$(touch /tmp/x)",
+        "a b",
+        "a\\b",
+        "a'b",
+        "a;b",
+    ] {
+        assert!(!valid_id(bad), "{bad:?}");
+    }
+
+    // 버린 값은 없는 것으로 본다: iTerm2는 UUID 없이(tty로 찾을 수 있을 때만) 남는다.
+    for bad in [
+        "w0t0p0:ABC\"; do shell script \"touch /tmp/x",
+        "w0t0p0:ABC\ntell application \"Finder\" to quit",
+        "w0t0p0:$(touch /tmp/x)",
+    ] {
+        let h = hint(&[
+            ("TERM_PROGRAM", "iTerm.app"),
+            ("__CFBundleIdentifier", ITERM_BUNDLE),
+            ("ITERM_SESSION_ID", bad),
+        ]);
+        assert_eq!(term_ids(&h), vec![TermIds::Iterm { uuid: None }], "{bad:?}");
+        let t = target(AgentId::Claude, h);
+        assert!(!Method::Iterm.applies(&t), "{bad:?}");
+    }
+
+    // cmux·Orca id도 같다.
+    let h = hint(&[
+        ("__CFBundleIdentifier", "com.cmuxterm.app"),
+        ("CMUX_WORKSPACE_ID", "3A7CAB12-0D80-470E-9435-B06132D60BD5"),
+        ("CMUX_SURFACE_ID", "159780A8\" & quit"),
+    ]);
+    assert!(term_ids(&h).is_empty());
+    let h = hint(&[
+        ("__CFBundleIdentifier", "com.stablyai.orca"),
+        ("ORCA_TERMINAL_HANDLE", "term_$(id)"),
+    ]);
+    assert!(term_ids(&h).is_empty());
+    // 번들 ID와 tty도 형식을 본다.
+    let mut h = hint(&[("__CFBundleIdentifier", "com.apple.Terminal\" & quit")]);
+    h.tty = Some("ttys003".into());
+    assert!(applicable(&target(AgentId::Claude, h)).is_empty());
+    let mut h = hint(&[("TERM_PROGRAM", "Apple_Terminal")]);
+    h.tty = Some("ttys003; rm".into());
+    assert!(!Method::TerminalApp.applies(&target(AgentId::Claude, h)));
+}
+
+#[test]
+fn leaked_keys_from_other_terminal_are_ignored() {
+    // Orca에서 띄운 Terminal.app 셸에는 ORCA_* 값이 그대로 샌다(Step 0). 터미널은 번들 ID로 정한다.
+    let mut h = hint(&[
+        ("TERM_PROGRAM", "Apple_Terminal"),
+        ("__CFBundleIdentifier", TERMINAL_BUNDLE),
+        (
+            "ORCA_TERMINAL_HANDLE",
+            "term_d5463d9d-6a0d-4ffb-b7a8-e4aa9821e4ee",
+        ),
+        (
+            "ITERM_SESSION_ID",
+            "w0t0p0:8BFA1ECE-0000-4000-8000-000000000000",
+        ),
+    ]);
+    h.tty = Some("ttys019".into());
+    assert_eq!(term_ids(&h), vec![TermIds::TerminalApp]);
+    let t = target(AgentId::Claude, h);
+    assert_eq!(applicable(&t), vec![Method::TerminalApp, Method::Activate]);
+
+    // 프로세스 사슬의 GUI 앱과 환경 변수의 터미널이 다르면 환경 변수 식별값은 믿지 않는다.
+    let mut h = hint(&[
+        ("TERM_PROGRAM", "iTerm.app"),
+        ("__CFBundleIdentifier", ITERM_BUNDLE),
+        ("ITERM_SESSION_ID", &format!("w0t0p0:{UUID}")),
+    ]);
+    h.tty = Some("ttys019".into());
+    h.gui_app = Some(app(42, TERMINAL_BUNDLE));
+    assert_eq!(term_ids(&h), vec![TermIds::TerminalApp]);
+}
+
+#[test]
+fn missing_keys_skip_terminal_focusers() {
+    let h = WindowHint {
+        gui_app: Some(app(42, ITERM_BUNDLE)),
+        ..WindowHint::default()
+    };
+    let t = target(AgentId::Claude, h);
+    // iTerm2 앱인 줄은 알지만 UUID도 tty도 없다.
+    assert_eq!(applicable(&t), vec![Method::Activate]);
+
+    let h = WindowHint {
+        gui_app: Some(app(42, "com.example.Other")),
+        tty: Some("ttys003".into()),
+        ..WindowHint::default()
+    };
+    assert_eq!(
+        applicable(&target(AgentId::Claude, h)),
+        vec![Method::Activate]
+    );
+}
+
+#[test]
+fn cmux_needs_both_ids() {
+    let ws = ("CMUX_WORKSPACE_ID", "3A7CAB12-0D80-470E-9435-B06132D60BD5");
+    let sf = ("CMUX_SURFACE_ID", "159780A8-1111-4222-8333-444444444444");
+    let bundle = ("__CFBundleIdentifier", "com.cmuxterm.app");
+    let ghostty = ("TERM_PROGRAM", "ghostty");
+    for env in [vec![bundle, ghostty, ws], vec![bundle, ghostty, sf]] {
+        let t = target(AgentId::Claude, hint(&env));
+        assert!(!Method::Cmux.applies(&t), "{env:?}");
+        // 앱 활성화(번들 ID)는 남는다.
+        assert_eq!(applicable(&t), vec![Method::Activate]);
+    }
+    let t = target(AgentId::Claude, hint(&[bundle, ghostty, ws, sf]));
+    assert!(Method::Cmux.applies(&t));
+    assert_eq!(
+        term_ids(&t.hint),
+        vec![TermIds::Cmux {
+            workspace: ws.1.into(),
+            surface: sf.1.into()
+        }]
+    );
+    // 번들 ID가 없어도 ghostty + cmux 키면 cmux다.
+    let t = target(AgentId::Claude, hint(&[ghostty, ws, sf]));
+    assert!(Method::Cmux.applies(&t));
+}
+
+#[test]
+fn chain_order_is_cmux_iterm_terminal_orca_editor_activate() {
+    let calls = RefCell::new(Vec::new());
+    let mk = |method| Fake {
+        method,
+        fail: false,
+        calls: &calls,
+    };
+    let fakes: Vec<Fake> = [
+        Method::Activate,
+        Method::Editor,
+        Method::Orca,
+        Method::TerminalApp,
+        Method::Iterm,
+        Method::Cmux,
+    ]
+    .into_iter()
+    .map(mk)
+    .collect();
+    let refs: Vec<&dyn Focuser> = fakes.iter().map(|f| f as &dyn Focuser).collect();
+    let t = target(AgentId::Claude, WindowHint::default());
+    assert_eq!(focus_chain(&refs, &t), FocusOutcome::Focused("cmux"));
+    assert_eq!(*calls.borrow(), vec![Method::Cmux]);
+
+    // 모두 실패하면 정해진 차례 그대로 부르고, 결과는 NothingKnown이다.
+    calls.borrow_mut().clear();
+    let fakes: Vec<Fake> = Method::ALL
+        .into_iter()
+        .rev()
+        .map(|method| Fake {
+            method,
+            fail: true,
+            calls: &calls,
+        })
+        .collect();
+    let refs: Vec<&dyn Focuser> = fakes.iter().map(|f| f as &dyn Focuser).collect();
+    assert_eq!(focus_chain(&refs, &t), FocusOutcome::NothingKnown);
+    assert_eq!(*calls.borrow(), Method::ALL.to_vec());
+    assert_eq!(
+        Method::ALL.map(|m| m.name()),
+        ["cmux", "iterm2", "terminal", "orca", "editor", "activate"]
+    );
+}
+
+#[test]
+fn failed_focuser_falls_through_to_next() {
+    let calls = RefCell::new(Vec::new());
+    let iterm = Fake {
+        method: Method::Iterm,
+        fail: true,
+        calls: &calls,
+    };
+    let activate = Fake {
+        method: Method::Activate,
+        fail: false,
+        calls: &calls,
+    };
+    let t = target(AgentId::Claude, WindowHint::default());
+    let out = focus_chain(&[&activate, &iterm], &t);
+    assert_eq!(out, FocusOutcome::Focused("activate"));
+    assert_eq!(*calls.borrow(), vec![Method::Iterm, Method::Activate]);
+}
+
+/// `Method::applies`를 그대로 쓰는 가짜(부르면 성공).
+struct ByRule<'a> {
+    method: Method,
+    calls: &'a RefCell<Vec<Method>>,
+}
+
+impl Focuser for ByRule<'_> {
+    fn method(&self) -> Method {
+        self.method
+    }
+
+    fn focus(&self, _t: &FocusTarget) -> Result<(), FocusError> {
+        self.calls.borrow_mut().push(self.method);
+        Ok(())
+    }
+}
+
+fn key(id: &str) -> SessionKey {
+    SessionKey {
+        agent: AgentId::Claude,
+        id: id.to_string(),
+    }
+}
+
+#[test]
+fn nothing_known_shows_bubble() {
+    let calls = RefCell::new(Vec::new());
+    let all: Vec<ByRule> = Method::ALL
+        .into_iter()
+        .map(|method| ByRule {
+            method,
+            calls: &calls,
+        })
+        .collect();
+    let refs: Vec<&dyn Focuser> = all.iter().map(|f| f as &dyn Focuser).collect();
+    // 식별값도 gui_app도 없다(터미널 밖에서 보낸 hook).
+    let t = target(AgentId::Claude, WindowHint::default());
+    assert_eq!(focus_chain(&refs, &t), FocusOutcome::NothingKnown);
+    assert!(calls.borrow().is_empty());
+
+    // OverlayView는 결과를 받으면 그 펫 말풍선을 3초 띄운다(커서가 펫 밖이어도).
+    let k = key("a");
+    let mut p = Pointer::new();
+    let t0 = 10_000;
+    assert_eq!(p.pin_bubble(&k, t0), HoverChange::Show(k.clone()));
+    assert_eq!(p.bubble().map(|b| &b.key), Some(&k));
+    assert_eq!(
+        p.hover_deadline(),
+        Some(t0 + NOTHING_KNOWN_BUBBLE_MS),
+        "닫을 시각에 깨운다"
+    );
+    let out = p.on_cursor(&[], None, 2.0, t0 + NOTHING_KNOWN_BUBBLE_MS - 1);
+    assert_eq!(out.hover, HoverChange::None);
+    let out = p.on_cursor(&[], None, 2.0, t0 + NOTHING_KNOWN_BUBBLE_MS);
+    assert_eq!(out.hover, HoverChange::Hide);
+    assert!(p.bubble().is_none());
+    assert_eq!(NOTHING_KNOWN_BUBBLE_MS, 3_000);
+}
+
+fn meta() -> SheetMeta {
+    SheetMeta {
+        size: (8, 8),
+        frames: vec![Rect {
+            x: 0,
+            y: 0,
+            w: 8,
+            h: 8,
+        }],
+        frame_w: 8,
+        frame_h: 8,
+        pivot: (4, 8),
+        fps: 12,
+        looped: true,
+        ..SheetMeta::default()
+    }
+}
+
+fn full_mask() -> BodyMask {
+    let mut m = BodyMask::new(8, 8);
+    for i in 0..64usize {
+        m.bits[i / 64] |= 1 << (i % 64);
+    }
+    m
+}
+
+fn view(k: &SessionKey, state: PetState, window: Option<WindowHint>) -> SessionView {
+    SessionView {
+        info: SessionInfo {
+            key: k.clone(),
+            cwd: PathBuf::from("/Users/dev/work/a"),
+            state,
+            color: 0,
+            subagents: 0,
+            last_command: None,
+            last_tool: None,
+            waiting_since_ms: None,
+            visible: true,
+            last_event_ms: 0,
+            window,
+        },
+        tag: "a".into(),
+        repo: None,
+        branch: None,
+    }
+}
+
+#[test]
+fn click_on_pet_requests_focus_not_bubble() {
+    let (m, mask) = (meta(), full_mask());
+    let a = key("a");
+    let b = key("b");
+    let placed = [
+        Placed {
+            key: a.clone(),
+            mask: &mask,
+            meta: &m,
+            frame: 0,
+            x_pt: 100.0,
+            y_pt: 180.0,
+            flip: false,
+            scale: 2,
+        },
+        Placed {
+            key: b.clone(),
+            mask: &mask,
+            meta: &m,
+            frame: 0,
+            x_pt: 300.0,
+            y_pt: 180.0,
+            flip: false,
+            scale: 2,
+        },
+    ];
+    let mut h = hint(&[("TERM_PROGRAM", "Apple_Terminal")]);
+    h.tty = Some("ttys003".into());
+    let views: HashMap<SessionKey, SessionView> = [
+        (a.clone(), view(&a, PetState::Idle, Some(h.clone()))),
+        (b.clone(), view(&b, PetState::Conflict { level: 2 }, None)),
+    ]
+    .into_iter()
+    .collect();
+
+    let p = Pointer::new();
+    for (k, x) in [(&a, 100.0), (&b, 300.0)] {
+        let clicked = p.on_click(&placed, x, 172.0, 2.0);
+        assert_eq!(clicked.as_ref(), Some(k));
+        let (rk, t) = focus_request(clicked.as_ref(), &views).expect("요청 하나");
+        assert_eq!(&rk, k);
+        assert_eq!(t.agent, AgentId::Claude);
+        assert_eq!(t.cwd, PathBuf::from("/Users/dev/work/a"));
+        // 클릭은 말풍선을 열지 않는다.
+        assert!(p.bubble().is_none());
+    }
+    let (_, t) = focus_request(Some(&a), &views).unwrap();
+    assert_eq!(t.hint, h);
+    // 충돌 펫은 식별값이 없어도 요청을 낸다(결과가 NothingKnown이면 말풍선).
+    let (_, t) = focus_request(Some(&b), &views).unwrap();
+    assert_eq!(t.hint, WindowHint::default());
+    // 빈 곳 클릭이나 snapshot에 없는 펫은 요청이 없다.
+    assert!(focus_request(None, &views).is_none());
+    assert!(focus_request(Some(&key("gone")), &views).is_none());
+}
+
+struct FakeProcs(Vec<TuiProc>);
+
+impl ProcScan for FakeProcs {
+    fn codex_tuis(&self) -> Vec<TuiProc> {
+        self.0.clone()
+    }
+}
+
+fn tui(pid: u32, cwd: &str, tty: &str, gui: Option<GuiApp>) -> TuiProc {
+    TuiProc {
+        pid,
+        cwd: PathBuf::from(cwd),
+        tty: Some(tty.to_string()),
+        gui_app: gui,
+    }
+}
+
+/// 데몬(`codex app-server`)을 처음 띄운 iTerm2 탭의 값.
+fn daemon_hint() -> WindowHint {
+    let mut h = hint(&[
+        ("TERM_PROGRAM", "iTerm.app"),
+        ("__CFBundleIdentifier", ITERM_BUNDLE),
+        ("ITERM_SESSION_ID", &format!("w0t0p0:{UUID}")),
+    ]);
+    h.agent_pid = Some(900);
+    h.tty = Some("ttys001".into());
+    h.gui_app = Some(app(10, ITERM_BUNDLE));
+    h
+}
+
+#[test]
+fn codex_prefers_tui_and_drops_mismatched_env() {
+    let t = target(AgentId::Codex, daemon_hint());
+    // cwd가 다른 TUI 둘. 세션 cwd의 TUI는 Terminal.app 안에 있다.
+    let procs = FakeProcs(vec![
+        tui(
+            501,
+            "/Users/dev/work/other",
+            "ttys007",
+            Some(app(10, ITERM_BUNDLE)),
+        ),
+        tui(
+            502,
+            "/Users/dev/work/a",
+            "ttys009",
+            Some(app(20, TERMINAL_BUNDLE)),
+        ),
+    ]);
+    let out = codex_target(&t, &procs);
+    assert_eq!(out.hint.tty.as_deref(), Some("ttys009"));
+    assert_eq!(out.hint.agent_pid, Some(502));
+    assert_eq!(out.hint.gui_app, Some(app(20, TERMINAL_BUNDLE)));
+    assert!(out.hint.env.is_empty(), "{:?}", out.hint.env);
+    assert_eq!(term_ids(&out.hint), vec![TermIds::TerminalApp]);
+    assert_eq!(
+        applicable(&out),
+        vec![Method::TerminalApp, Method::Activate]
+    );
+
+    // TUI가 같은 터미널(iTerm2)이면 환경 변수 식별값을 남긴다.
+    let procs = FakeProcs(vec![tui(
+        503,
+        "/Users/dev/work/a",
+        "ttys001",
+        Some(app(10, ITERM_BUNDLE)),
+    )]);
+    let out = codex_target(&t, &procs);
+    assert_eq!(out.hint.env, daemon_hint().env);
+    assert_eq!(
+        term_ids(&out.hint),
+        vec![TermIds::Iterm {
+            uuid: Some(UUID.into())
+        }]
+    );
+
+    // Codex가 아니면 그대로다.
+    let t = target(AgentId::Claude, daemon_hint());
+    assert_eq!(codex_target(&t, &procs), t);
+}
+
+#[test]
+fn codex_ambiguous_tui_activates_app_only() {
+    let t = target(AgentId::Codex, daemon_hint());
+    for procs in [
+        FakeProcs(vec![
+            tui(
+                501,
+                "/Users/dev/work/a",
+                "ttys007",
+                Some(app(10, ITERM_BUNDLE)),
+            ),
+            tui(
+                502,
+                "/Users/dev/work/a",
+                "ttys009",
+                Some(app(10, ITERM_BUNDLE)),
+            ),
+        ]),
+        FakeProcs(Vec::new()),
+    ] {
+        let out = codex_target(&t, &procs);
+        assert!(out.hint.env.is_empty());
+        assert_eq!(out.hint.tty, None);
+        assert_eq!(out.hint.gui_app, Some(app(10, ITERM_BUNDLE)));
+        assert_eq!(applicable(&out), vec![Method::Activate]);
+    }
+}
+
+#[test]
+fn focus_worker_keeps_last_request() {
+    // 첫 요청이 도는 동안 온 클릭은 마지막 것 하나만 남는다.
+    let (started_tx, started_rx) = mpsc::channel::<String>();
+    let (go_tx, go_rx) = mpsc::channel::<()>();
+    let worker = FocusWorker::spawn(move |t: &FocusTarget| {
+        started_tx
+            .send(t.cwd.display().to_string())
+            .expect("test alive");
+        go_rx.recv().expect("test alive");
+        FocusOutcome::NothingKnown
+    });
+    let req = |id: &str| {
+        let mut t = target(AgentId::Claude, WindowHint::default());
+        t.cwd = PathBuf::from(id);
+        (key(id), t)
+    };
+    let (k, t) = req("1");
+    worker.request(k, t);
+    assert_eq!(
+        started_rx.recv_timeout(Duration::from_secs(5)).unwrap(),
+        "1"
+    );
+    for id in ["2", "3", "4"] {
+        let (k, t) = req(id);
+        worker.request(k, t);
+    }
+    go_tx.send(()).unwrap();
+    assert_eq!(
+        started_rx.recv_timeout(Duration::from_secs(5)).unwrap(),
+        "4"
+    );
+    go_tx.send(()).unwrap();
+    let mut done = Vec::new();
+    for _ in 0..500 {
+        while let Some(d) = worker.try_done() {
+            done.push(d);
+        }
+        if done.len() == 2 {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(
+        done,
+        vec![
+            (key("1"), FocusOutcome::NothingKnown),
+            (key("4"), FocusOutcome::NothingKnown)
+        ]
+    );
+    assert!(started_rx.try_recv().is_err());
+}
