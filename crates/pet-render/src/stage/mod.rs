@@ -28,6 +28,13 @@ pub use motion::{SCENE_GAP_PX, WANDER_PT, scene_gap_px, walk_speed};
 use layout::{PlacedTag, TagMetrics, clamp_x, home_slots, layout_tags};
 use motion::{ARRIVE_EPS, IDLE_EVENT_MAX_MS, IDLE_EVENT_MIN_MS, Rng, allowed_target};
 
+/// 확인 전 완료(done 한 번 뒤)에 idle 위로 얹는 이펙트(스펙 6.3 "완료 확인").
+pub const HELD_DONE_FX: &str = "sparkle";
+/// 확인 전 완료의 반짝임 fps. `CALM_FPS`보다 낮아 Idle보다 자주 깨우지 않는다.
+pub const HELD_DONE_FPS: u32 = 6;
+/// 확인 전 완료에 되풀이하는 반짝임 프레임(첫 번쩍임 뒤 흩어진 별들, 2초 한 바퀴). 시트가 짧으면 있는 만큼.
+pub const HELD_DONE_FRAMES: std::ops::Range<usize> = 6..18;
+
 /// Conducting에서 그리는 mini 최대 수.
 pub const MAX_MINIS: u8 = 4;
 /// 첫 mini의 지휘자 pivot에서의 거리(1배율 픽셀). conducting 팔·지휘봉이 +38까지 나간다(계획 3).
@@ -278,6 +285,7 @@ impl Stage {
 
     /// 다음에 그려야 하는 시각. 펫이 없거나 숨김이면 None.
     /// 이동 중이거나 12fps보다 빠른 시트·이펙트가 보이면 다음 30fps 경계, 아니면 다음 12fps 경계다.
+    /// 확인 전 완료의 반짝임은 [`HELD_DONE_FPS`]로 돌므로 시트 fps와 상관없이 빠르게 깨우지 않는다.
     pub fn next_wake_ms(&self) -> Option<u64> {
         if self.hidden || self.pets.is_empty() {
             return None;
@@ -288,12 +296,16 @@ impl Stage {
             .iter()
             .any(|(key, pet)| pet.walk_ms.is_some() || (targets[key] - pet.x).abs() > ARRIVE_EPS);
         let fast = moving
-            || self.sprites().iter().any(|s| {
+            || self.pets.iter().any(|(key, pet)| {
+                let s = self.sprite(key, pet);
+                let held = self.held_done(key, pet);
                 self.anims.sheet(s.anim).fps > CALM_FPS
                     || s.overlays.iter().any(|o| {
-                        self.anims
-                            .effect(&o.0)
-                            .is_some_and(|(m, _)| m.fps > CALM_FPS)
+                        !(held && o.0 == HELD_DONE_FX)
+                            && self
+                                .anims
+                                .effect(&o.0)
+                                .is_some_and(|(m, _)| m.fps > CALM_FPS)
                     })
             });
         let fps = if fast { MOTION_FPS } else { CALM_FPS };
@@ -636,6 +648,17 @@ impl Stage {
         }
     }
 
+    /// 확인 전 완료를 들고 있는지: 상태가 Done이고 done 한 번 재생이 끝나 멈춰 있다.
+    fn held_done(&self, key: &SessionKey, pet: &Pet) -> bool {
+        pet.state == PetState::Done
+            && !pet.pending_done
+            && pet.oneshot.is_none()
+            && pet.enter_ms.is_none()
+            && pet.exit_ms.is_none()
+            && pet.walk_ms.is_none()
+            && self.pair_of(key).is_none()
+    }
+
     /// 보이는 애니메이션과 그 시작 시각.
     fn shown(&self, key: &SessionKey, pet: &Pet) -> (PetAnim, u64) {
         if let Some(t) = pet.exit_ms {
@@ -709,6 +732,17 @@ impl Stage {
                 }
             }
             _ => {}
+        }
+        if self.held_done(key, pet)
+            && let Some((fx, _)) = self.anims.effect(HELD_DONE_FX)
+        {
+            // 반짝임 시트를 한 번 재생하지 않고 흩어진 별 구간을 낮은 fps로 되풀이한다.
+            let n = fx.frames.len();
+            let lo = HELD_DONE_FRAMES.start.min(n.saturating_sub(1));
+            let hi = HELD_DONE_FRAMES.end.clamp(lo + 1, n.max(1));
+            let step = now.saturating_sub(start) * HELD_DONE_FPS as u64 / 1000;
+            let frame = lo + (step % (hi - lo) as u64) as usize;
+            overlays.push((HELD_DONE_FX.to_string(), frame, head_at.0, head_at.1));
         }
 
         let (minis, mini_frame, mini_xs) = match (anim, pet.state) {

@@ -59,6 +59,8 @@ pub enum Msg {
     StateConducting,
     StateWaiting,
     StateDone,
+    /// 완료 세부: 사용자가 아직 확인하지 않았다.
+    DoneUnacked,
     StateError,
     StateConflict,
     StateConflictLevel,
@@ -107,7 +109,7 @@ pub enum Msg {
 
 impl Msg {
     /// 모든 문구(테스트가 두 언어를 함께 확인한다).
-    pub const ALL: [Msg; 55] = [
+    pub const ALL: [Msg; 56] = [
         Msg::ConfigError,
         Msg::WarnedAgo,
         Msg::WarnedJustNow,
@@ -119,6 +121,7 @@ impl Msg {
         Msg::StateConducting,
         Msg::StateWaiting,
         Msg::StateDone,
+        Msg::DoneUnacked,
         Msg::StateError,
         Msg::StateConflict,
         Msg::StateConflictLevel,
@@ -183,6 +186,7 @@ pub fn tr(msg: Msg, lang: Lang) -> &'static str {
         Msg::StateConducting => ("Conducting", "Conducting"),
         Msg::StateWaiting => ("승인 대기", "Waiting for approval"),
         Msg::StateDone => ("완료", "Done"),
+        Msg::DoneUnacked => ("확인 전", "not seen yet"),
         Msg::StateError => ("에러", "Error"),
         Msg::StateConflict => ("충돌", "Conflict"),
         Msg::StateConflictLevel => ("충돌 ({level}단계)", "Conflict (level {level})"),

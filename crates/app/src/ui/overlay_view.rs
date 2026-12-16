@@ -247,6 +247,21 @@ pub fn focus_request(
     Some((key.clone(), FocusTarget::from_view(view)))
 }
 
+/// 펫 클릭이 확인할 완료(스펙 6.3 "완료 확인" ①): 누른 펫에 확인 안 된 완료가 있으면 그 세션 키.
+/// 더 높은 상태(승인 대기 등)에 가려 있어도 확인한다. 앱이 엔진 `acknowledge`로 보낸다.
+pub fn click_ack(
+    clicked: Option<&SessionKey>,
+    views: &HashMap<SessionKey, SessionView>,
+) -> Option<SessionKey> {
+    let key = clicked?;
+    views
+        .get(key)?
+        .info
+        .done_since_ms
+        .is_some()
+        .then(|| key.clone())
+}
+
 // ---- 레이어 ----
 
 /// 작은 이미지(이름표, 말풍선).
@@ -815,6 +830,11 @@ mod view {
             key
         }
 
+        /// 누른 펫에 확인 안 된 완료가 있으면 그 세션 키([`click_ack`]). 앱이 엔진 `acknowledge`로 보낸다.
+        pub fn click_ack(&self, clicked: Option<&SessionKey>) -> Option<SessionKey> {
+            super::click_ack(clicked, &self.views)
+        }
+
         /// 커서 위치(띠 기준 pt, 띠 밖이면 None)로 클릭 통과와 hover 말풍선을 정한다.
         pub fn on_cursor(&mut self, cursor: Option<(f64, f64)>, now_ms: u64) {
             let out = {
@@ -1140,7 +1160,9 @@ mod view {
                             origin_pt: origin,
                             size_pt: size,
                             flip: false,
-                            z: 2.0,
+                            // 머리 이펙트(반짝임, 느낌표 등)는 이름표 바로 위 자리와 겹친다.
+                            // 이름표 뒤에 가리지 않게 이름표(3.0)보다 앞에 둔다(2026-12-16 화면 확인).
+                            z: 3.5,
                         });
                     }
                 }

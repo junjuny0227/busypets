@@ -18,6 +18,7 @@ mod app {
 
     use busypets::l10n::Lang;
     use busypets::platform::OverlayEvent;
+    use busypets::platform::macos::app_switch::{AppSwitchWatch, ack_on_app_switch};
     use busypets::platform::macos::focus::procs::gui_app;
     use busypets::platform::macos::overlay::WakeTimer;
     use busypets::ui::overlay_view::OverlayView;
@@ -49,6 +50,8 @@ mod app {
         view: Option<OverlayView>,
         scene: bool,
         engine: Option<EngineHandle>,
+        /// 앞 앱 바뀜 → 완료 확인(앱과 같다).
+        app_switch: Option<AppSwitchWatch>,
         timer: Option<WakeTimer>,
     }
 
@@ -100,6 +103,9 @@ mod app {
                 }
             };
             println!("listening on {}", handle.socket_path().display());
+            if let Some(mtm) = MainThreadMarker::new() {
+                self.app_switch = Some(ack_on_app_switch(mtm, handle.engine()));
+            }
             // snapshot은 채널로 받아 이벤트 루프에 넘긴다(메인 스레드가 엔진 잠금을 잡지 않는다).
             let snapshots = handle.engine().subscribe();
             let proxy = self.proxy.clone();
@@ -150,9 +156,15 @@ mod app {
             match event {
                 UserEvent::Snapshot(snap) => view.update(&snap, now_ms()),
                 UserEvent::Overlay(OverlayEvent::Click { x_pt, y_pt }) => {
-                    match view.on_click(x_pt, y_pt) {
+                    let clicked = view.on_click(x_pt, y_pt);
+                    match &clicked {
                         Some(k) => println!("clicked {}:{}", k.agent.as_str(), k.id),
                         None => println!("click on nothing ({x_pt:.1}, {y_pt:.1})"),
+                    }
+                    // 완료 확인 ①(앱과 같다).
+                    if let (Some(k), Some(h)) = (view.click_ack(clicked.as_ref()), &self.engine) {
+                        println!("ack {}:{}", k.agent.as_str(), k.id);
+                        h.engine().acknowledge(&k);
                     }
                     let _ = std::io::stdout().flush();
                 }
@@ -239,10 +251,12 @@ mod app {
             view: None,
             scene,
             engine: None,
+            app_switch: None,
             timer: MainThreadMarker::new().and_then(WakeTimer::new),
         };
         event_loop.run_app(&mut app).expect("run");
         drop(app.view.take());
+        drop(app.app_switch.take());
         if let Some(h) = app.engine.take() {
             h.shutdown();
         }

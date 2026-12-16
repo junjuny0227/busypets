@@ -442,11 +442,10 @@ fn session_detail(s: &SessionView, now_ms: u64, lang: Lang) -> String {
             let secs = now_ms.saturating_sub(since) / 1000;
             format!("{}:{:02}", secs / 60, secs % 60)
         }),
-        PetState::Idle
-        | PetState::Juggling
-        | PetState::Done
-        | PetState::Error
-        | PetState::Conflict { .. } => None,
+        PetState::Done => info
+            .done_since_ms
+            .map(|_| tr(Msg::DoneUnacked, lang).to_string()),
+        PetState::Idle | PetState::Juggling | PetState::Error | PetState::Conflict { .. } => None,
     };
     let label = tr(state_msg(info.state), lang);
     match extra.filter(|e| !e.is_empty()) {

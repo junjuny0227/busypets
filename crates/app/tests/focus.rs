@@ -12,8 +12,8 @@ use busypets::focus::{
     FocusError, FocusOutcome, FocusTarget, FocusWorker, Focuser, Method, focus_chain,
 };
 use busypets::ui::overlay_view::{
-    HOVER_DELAY_MS, HoverChange, NOTHING_KNOWN_BUBBLE_MS, Pointer, focus_request, on_focus_done,
-    on_pet_click,
+    HOVER_DELAY_MS, HoverChange, NOTHING_KNOWN_BUBBLE_MS, Pointer, click_ack, focus_request,
+    on_focus_done, on_pet_click,
 };
 use pet_core::event::{AgentId, SessionKey};
 use pet_core::session::{GuiApp, PetState, SessionInfo, WindowHint};
@@ -407,6 +407,7 @@ fn view(k: &SessionKey, state: PetState, window: Option<WindowHint>) -> SessionV
             visible: true,
             last_event_ms: 0,
             window,
+            done_since_ms: None,
         },
         tag: "a".into(),
         repo: None,
@@ -700,4 +701,22 @@ fn focus_worker_keeps_last_request() {
         ]
     );
     assert!(started_rx.try_recv().is_err());
+}
+
+/// 펫 클릭은 그 세션의 확인 안 된 완료를 확인한다(스펙 6.3 "완료 확인" ①). 완료가 아니면 보내지 않는다.
+#[test]
+fn click_acks_done() {
+    let (a, b) = (key("a"), key("b"));
+    let mut done = view(&a, PetState::Done, None);
+    done.info.done_since_ms = Some(1_000);
+    // 승인 대기에 가려도 확인 전 완료가 있으면 확인한다.
+    let mut hidden = view(&b, PetState::Waiting, None);
+    hidden.info.done_since_ms = Some(1_000);
+    let views = HashMap::from([(a.clone(), done), (b.clone(), hidden)]);
+    assert_eq!(click_ack(Some(&a), &views), Some(a.clone()));
+    assert_eq!(click_ack(Some(&b), &views), Some(b.clone()));
+    let views = HashMap::from([(a.clone(), view(&a, PetState::Idle, None))]);
+    assert_eq!(click_ack(Some(&a), &views), None);
+    assert_eq!(click_ack(None, &views), None);
+    assert_eq!(click_ack(Some(&key("gone")), &views), None);
 }

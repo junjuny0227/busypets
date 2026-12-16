@@ -4,8 +4,9 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use pet_agents::all_connectors;
-use pet_core::session::{GuiApp, WindowHint};
-use pet_engine::{AppConfig, Engine, EngineConfig, ProcInfo};
+use pet_core::event::{AgentId, SessionKey};
+use pet_core::session::{GuiApp, PetState, SessionInfo, WindowHint};
+use pet_engine::{ActiveApp, AppConfig, Engine, EngineConfig, ProcInfo, app_ack_target};
 use pet_ipc::HookRequest;
 use serde_json::Value;
 
@@ -175,4 +176,130 @@ fn window_hint_without_gui_fn_has_no_app() {
         hint.env.get("TERM_PROGRAM").map(String::as_str),
         Some("Apple_Terminal")
     );
+}
+
+// ---- 완료 확인(스펙 6.3 "완료 확인") ----
+
+fn info(id: &str, done: bool, gui: Option<(u32, &str)>, env_bundle: Option<&str>) -> SessionInfo {
+    SessionInfo {
+        key: SessionKey {
+            agent: AgentId::Claude,
+            id: id.into(),
+        },
+        cwd: PathBuf::from(CWD),
+        state: if done { PetState::Done } else { PetState::Idle },
+        color: 0,
+        subagents: 0,
+        last_command: None,
+        last_tool: None,
+        waiting_since_ms: None,
+        visible: true,
+        last_event_ms: T0,
+        window: Some(WindowHint {
+            env: env_bundle
+                .map(|b| BTreeMap::from([("__CFBundleIdentifier".to_string(), b.to_string())]))
+                .unwrap_or_default(),
+            agent_pid: None,
+            tty: None,
+            gui_app: gui.map(|(pid, b)| GuiApp {
+                pid,
+                bundle_id: b.into(),
+            }),
+        }),
+        done_since_ms: done.then_some(T0),
+    }
+}
+
+fn active(pid: u32, bundle: Option<&str>) -> ActiveApp {
+    ActiveApp {
+        pid,
+        bundle_id: bundle.map(str::to_string),
+    }
+}
+
+#[test]
+fn app_activation_acks_only_single_done_session() {
+    let term = Some((TERMINAL, "com.apple.Terminal"));
+    let iterm = Some((300, "com.googlecode.iterm2"));
+    let terminal = active(TERMINAL, Some("com.apple.Terminal"));
+
+    // 그 앱에 확인 안 된 완료가 하나: 그 세션. 완료가 아닌 세션은 세지 않는다.
+    let one = [info("a", true, term, None), info("b", false, term, None)];
+    assert_eq!(
+        app_ack_target(&one, &terminal).map(|k| k.id),
+        Some("a".to_string())
+    );
+    // 같은 앱에 둘: 어느 탭을 봤는지 모른다.
+    let two = [info("a", true, term, None), info("b", true, term, None)];
+    assert_eq!(app_ack_target(&two, &terminal), None);
+    // 다른 앱의 완료는 세지 않는다.
+    let other = [info("a", true, term, None), info("b", true, iterm, None)];
+    assert_eq!(
+        app_ack_target(&other, &terminal).map(|k| k.id),
+        Some("a".to_string())
+    );
+    assert_eq!(
+        app_ack_target(&other, &active(999, Some("com.example.Editor"))),
+        None
+    );
+    // 모르는 앱(번들 ID 없음, pid도 다름).
+    assert_eq!(app_ack_target(&one, &active(999, None)), None);
+    // 번들 ID가 같은 다른 pid도 같은 앱이다. 부모 사슬이 GUI에 닿지 않는 세션(Orca)은 hook 환경의
+    // `__CFBundleIdentifier`로 본다.
+    assert_eq!(
+        app_ack_target(&one, &active(TERMINAL + 7, Some("com.apple.Terminal"))).map(|k| k.id),
+        Some("a".to_string())
+    );
+    let orca = [info("o", true, None, Some("com.stablyai.orca"))];
+    assert_eq!(
+        app_ack_target(&orca, &active(77, Some("com.stablyai.orca"))).map(|k| k.id),
+        Some("o".to_string())
+    );
+    // 창 식별값이 없는 세션은 세지 않는다.
+    let mut bare = info("x", true, None, None);
+    bare.window = None;
+    assert_eq!(app_ack_target(&[bare], &terminal), None);
+}
+
+fn state_of(e: &Engine, session: &str) -> PetState {
+    e.snapshot()
+        .sessions
+        .iter()
+        .find(|s| s.info.key.id == session)
+        .expect("session exists")
+        .info
+        .state
+}
+
+/// 엔진 입력: 펫 클릭 확인과 앱 활성화 확인이 이벤트 큐를 거쳐 Tracker에 닿는다.
+#[test]
+fn engine_acknowledges_click_and_app_activation() {
+    let e = engine().with_gui_app(|pid| {
+        (pid == TERMINAL).then(|| GuiApp {
+            pid,
+            bundle_id: "com.apple.Terminal".into(),
+        })
+    });
+    for s in ["s1", "s2"] {
+        e.handle(claude("SessionStart.json", s, &[]), T0);
+        e.handle(claude("Stop.json", s, &[]), T0 + 1);
+        assert_eq!(state_of(&e, s), PetState::Done);
+    }
+    let terminal = active(TERMINAL, Some("com.apple.Terminal"));
+    // 둘이면 앱 활성화로는 확인하지 않는다.
+    e.acknowledge_app(terminal.clone());
+    e.flush();
+    assert_eq!(state_of(&e, "s1"), PetState::Done);
+    assert_eq!(state_of(&e, "s2"), PetState::Done);
+    // 클릭으로 하나를 확인하면 남은 하나는 앱 활성화로 확인된다.
+    let s1 = SessionKey {
+        agent: AgentId::Claude,
+        id: "s1".into(),
+    };
+    e.acknowledge(&s1);
+    e.flush();
+    assert_eq!(state_of(&e, "s1"), PetState::Idle);
+    e.acknowledge_app(terminal);
+    e.flush();
+    assert_eq!(state_of(&e, "s2"), PetState::Idle);
 }

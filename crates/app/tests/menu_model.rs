@@ -37,6 +37,7 @@ fn session(agent: AgentId, id: &str, tag: &str, branch: &str, state: PetState) -
             visible: true,
             last_event_ms: NOW,
             window: None,
+            done_since_ms: None,
         },
         tag: tag.to_string(),
         repo: Some("api-server".to_string()),
@@ -335,6 +336,18 @@ fn waiting_detail_shows_elapsed() {
             ),
         ]
     );
+}
+
+/// 확인 전 완료는 세부에 "확인 전"을 붙인다(스펙 6.3 "완료 확인").
+#[test]
+fn done_detail_says_unacknowledged() {
+    let mut s = session(AgentId::Claude, "d", "api-server", "main", PetState::Done);
+    s.info.done_since_ms = Some(NOW - 5_000);
+    let snap = Snapshot {
+        sessions: vec![s],
+        conflicts: vec![],
+    };
+    assert_eq!(session_rows(&ko(&snap))[0].1, "완료 · 확인 전");
 }
 
 /// 보이는 세션 행의 (글, 세부).

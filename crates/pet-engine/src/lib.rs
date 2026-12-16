@@ -1,5 +1,6 @@
 //! pet-engine: 세션 상태, 수정 범위, 충돌, 경고를 묶고 소켓 서버와 주기 작업을 띄운다.
 
+pub mod ack;
 pub mod config;
 pub mod engine;
 pub mod touches;
@@ -15,6 +16,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use pet_agents::Connector;
 use pet_ipc::{HookReply, Server, ServerHandle, socket_path};
 
+pub use ack::{ActiveApp, app_ack_target};
 pub use config::{AppConfig, ConfigError, load_config, save_config, try_load_config};
 pub use engine::{Engine, EngineConfig, ProcInfo, default_proc_info};
 

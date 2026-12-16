@@ -38,6 +38,7 @@ use pet_git::{
 };
 use pet_ipc::{HookReply, HookRequest, TERMINAL_ENV};
 
+use crate::ack::{ActiveApp, app_ack_target};
 use crate::config::AppConfig;
 use crate::touches::{FileFunctions, FunctionCache, TouchStore, repo_info_from_files};
 
@@ -122,6 +123,10 @@ enum Job {
     },
     /// 이미 답한 수정 직전 요청의 상태 반영.
     PreEdit { ev: CommonEvent },
+    /// 완료 확인: 펫 클릭(세션 키, snapshot 키).
+    Ack(SessionKey),
+    /// 완료 확인: 앞 앱이 된 앱(그 앱에 확인 안 된 완료가 하나뿐일 때만).
+    AckApp(ActiveApp),
 }
 
 #[derive(Default)]
@@ -691,6 +696,15 @@ impl Engine {
                 now_ms,
             } => self.observe(self.connectors[conn].as_ref(), &req, ev, pid, now_ms),
             Job::PreEdit { ev } => self.apply_pre_edit(&ev),
+            Job::Ack(key) => {
+                lock(&self.state).tracker.acknowledge(&key);
+            }
+            Job::AckApp(app) => {
+                let mut st = lock(&self.state);
+                if let Some(key) = app_ack_target(&st.tracker.sessions(), &app) {
+                    st.tracker.acknowledge(&key);
+                }
+            }
         }));
         self.publish();
     }
@@ -898,6 +912,16 @@ impl Engine {
 
     pub fn snapshot(&self) -> Snapshot {
         lock(&self.state).snapshot()
+    }
+
+    /// 펫 클릭으로 그 세션의 완료를 확인한다(스펙 6.3 "완료 확인" ①). 앞선 이벤트 뒤에 줄 세운다.
+    pub fn acknowledge(&self, key: &SessionKey) {
+        self.enqueue(Job::Ack(key.clone()));
+    }
+
+    /// 앞 앱이 바뀌었다("완료 확인" ③). 그 앱에서 도는 확인 안 된 완료가 하나뿐이면 그 세션을 확인한다.
+    pub fn acknowledge_app(&self, app: ActiveApp) {
+        self.enqueue(Job::AckApp(app));
     }
 
     /// snapshot이 바뀔 때마다 받는다. 처음에 지금 snapshot을 한 번 보낸다.

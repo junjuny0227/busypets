@@ -52,6 +52,7 @@ fn tagged(id: &str, state: PetState, tag: &str) -> SessionView {
             visible: true,
             last_event_ms: 0,
             window: None,
+            done_since_ms: None,
         },
         tag: tag.to_string(),
         repo: None,

@@ -130,6 +130,7 @@ mod macos {
     use crate::paths;
     use crate::platform::OverlayEvent;
     use crate::platform::macos::alert;
+    use crate::platform::macos::app_switch::{AppSwitchWatch, ack_on_app_switch};
     use crate::platform::macos::focus::procs::gui_app;
     use crate::platform::macos::login::MainAppLogin;
     use crate::platform::macos::overlay::WakeTimer;
@@ -188,6 +189,8 @@ mod macos {
         shown_hidden: Option<bool>,
         shown_tags: Option<bool>,
         hotkey: Option<HideHotkey>,
+        /// 앞 앱 바뀜 → 완료 확인(스펙 6.3 "완료 확인" ③).
+        app_switch: Option<AppSwitchWatch>,
         hotkey_ok: bool,
         /// 펫 숨기기(⌥⌘P, 메뉴). 방해 금지와 따로다.
         hidden: bool,
@@ -300,6 +303,7 @@ mod macos {
             shown_hidden: None,
             shown_tags: None,
             hotkey: None,
+            app_switch: None,
             hotkey_ok: true,
             hidden: false,
             login: LoginState::Off,
@@ -340,6 +344,9 @@ mod macos {
                     Step::UpdateSchedule => self.schedule_updates(),
                     Step::EventLoop | Step::LoadConfig | Step::StartEngine => {}
                 }
+            }
+            if let (Some(mtm), Some(h)) = (MainThreadMarker::new(), &self.engine) {
+                self.app_switch = Some(ack_on_app_switch(mtm, h.engine()));
             }
             self.refresh_menu(now_ms());
         }
@@ -748,6 +755,7 @@ mod macos {
 
         fn shutdown(&mut self) {
             self.hotkey = None;
+            self.app_switch = None;
             self.view = None;
             self.menubar = None;
             // 소켓 서버와 엔진 스레드를 멈추고 소켓 파일을 지운다.
@@ -778,7 +786,13 @@ mod macos {
                 UserEvent::Overlay(OverlayEvent::Click { x_pt, y_pt }) => {
                     if let Some(view) = &mut self.view {
                         // 창 가져오기는 작업 스레드가 한다(기다리지 않는다).
-                        view.on_click(x_pt, y_pt);
+                        let clicked = view.on_click(x_pt, y_pt);
+                        // 완료 확인 ①: 누른 펫의 확인 안 된 완료를 내린다.
+                        if let (Some(key), Some(h)) =
+                            (view.click_ack(clicked.as_ref()), &self.engine)
+                        {
+                            h.engine().acknowledge(&key);
+                        }
                     }
                 }
                 UserEvent::Menu(id) => self.on_menu(el, id),

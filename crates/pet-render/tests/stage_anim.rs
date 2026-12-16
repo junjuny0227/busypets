@@ -6,7 +6,7 @@ use pet_core::event::{AgentId, SessionKey};
 use pet_core::session::{PetState, SessionInfo};
 use pet_core::view::{SessionView, Snapshot};
 use pet_core::warning::ConflictView;
-use pet_render::stage::{AnimSet, Sprite, Stage};
+use pet_render::stage::{AnimSet, HELD_DONE_FPS, Sprite, Stage};
 use pet_render::{PetAnim, load_effects, load_pack};
 
 const STEP_MS: u64 = 10;
@@ -47,6 +47,7 @@ fn view(id: &str, state: PetState) -> SessionView {
             visible: true,
             last_event_ms: 0,
             window: None,
+            done_since_ms: None,
         },
         tag: id.to_string(),
         repo: None,
@@ -223,11 +224,44 @@ fn done_plays_once_then_idle() {
     let s = st.sprites()[0].clone();
     assert_eq!(s.anim, PetAnim::Idle, "끝나면 idle");
     assert_eq!(s.frame, 0, "idle 프레임 0으로 이어진다");
-    // 상태가 Done으로 남아 있어도 다시 재생하지 않는다.
+    // 상태가 Done으로 남아 있어도 다시 재생하지 않는다. 확인 전이라 반짝임을 얹는다(스펙 6.3 "완료 확인").
     st.update(&snap(vec![view("a", PetState::Done)], vec![]), t0 + 2_000);
     run(&mut st, t0 + 1_040, t0 + 4_000, |st, _| {
-        assert_eq!(st.sprites()[0].anim, PetAnim::Idle);
+        let s = st.sprites()[0].clone();
+        assert_eq!(s.anim, PetAnim::Idle);
+        assert_eq!(effects(&s), ["sparkle"]);
     });
+    // 확인하면(Idle) 반짝임이 없다.
+    st.update(&snap(vec![view("a", PetState::Idle)], vec![]), t0 + 4_000);
+    st.step(t0 + 4_010);
+    assert!(effects(&st.sprites()[0]).is_empty());
+}
+
+/// 확인 전 완료(done 한 번 뒤): idle + 반짝임. 반짝임은 낮은 fps로 돌아 Idle보다 자주 깨우지 않는다.
+#[test]
+fn held_done_uses_low_wake_rate() {
+    let (mut st, now) = settled(PetState::Idle);
+    st.update(&snap(vec![view("a", PetState::Done)], vec![]), now);
+    let now = run(&mut st, now, now + 1_100, |_, _| {});
+    let s = st.sprites()[0].clone();
+    assert_eq!(s.anim, PetAnim::Idle);
+    assert_eq!(effects(&s), ["sparkle"]);
+    assert_eq!(
+        st.next_wake_ms(),
+        Some(boundary(now, 12)),
+        "Idle과 같은 12fps"
+    );
+    // 반짝임 프레임은 낮은 fps(HELD_DONE_FPS)로 바뀐다: 12fps로 깨워도 대부분 같은 프레임이다.
+    let mut frames = Vec::new();
+    run(&mut st, now, now + 4_000, |st, _| {
+        let f = st.sprites()[0].overlays[0].1;
+        if frames.last() != Some(&f) {
+            frames.push(f);
+        }
+    });
+    let per_s = frames.len() as f64 / 4.0;
+    assert!(per_s <= HELD_DONE_FPS as f64 + 1.0, "{per_s}/s {frames:?}");
+    assert!(frames.len() >= 4, "반짝임이 움직인다 {frames:?}");
 }
 
 #[test]
