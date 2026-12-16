@@ -84,11 +84,26 @@ pub enum Msg {
     Quit,
     NoteCodex,
     NoteAntigravity,
+    FirstRunTitle,
+    FirstRunBody,
+    FirstRunNoAgents,
+    MenubarOverflowHint,
+    ConnectButton,
+    LaterButton,
+    OkButton,
+    MoveTitle,
+    MoveBody,
+    ConnectedNoteTitle,
+    ReinstalledNoteTitle,
+    ConnectFailedTitle,
+    UpdateStepsTitle,
+    UpdateStepsBody,
+    ContinueButton,
 }
 
 impl Msg {
     /// 모든 문구(테스트가 두 언어를 함께 확인한다).
-    pub const ALL: [Msg; 37] = [
+    pub const ALL: [Msg; 52] = [
         Msg::ConfigError,
         Msg::WarnedAgo,
         Msg::WarnedJustNow,
@@ -126,6 +141,21 @@ impl Msg {
         Msg::Quit,
         Msg::NoteCodex,
         Msg::NoteAntigravity,
+        Msg::FirstRunTitle,
+        Msg::FirstRunBody,
+        Msg::FirstRunNoAgents,
+        Msg::MenubarOverflowHint,
+        Msg::ConnectButton,
+        Msg::LaterButton,
+        Msg::OkButton,
+        Msg::MoveTitle,
+        Msg::MoveBody,
+        Msg::ConnectedNoteTitle,
+        Msg::ReinstalledNoteTitle,
+        Msg::ConnectFailedTitle,
+        Msg::UpdateStepsTitle,
+        Msg::UpdateStepsBody,
+        Msg::ContinueButton,
     ];
 }
 
@@ -205,6 +235,63 @@ agy 세션은 다시 시작해야 busypets hook이 적용됩니다. Antigravity 
 restart running agy sessions to load the busypets hooks. The Antigravity app and IDE read the \
 same file. Hooks in a workspace's .agents/hooks.json run only in folders you trust.",
         ),
+        Msg::FirstRunTitle => (
+            "에이전트를 busypets에 연결할까요?",
+            "Connect your agents to busypets?",
+        ),
+        Msg::FirstRunBody => (
+            "체크한 에이전트의 설정 파일에 busypets hook을 더합니다. 원본은 같은 폴더에 \
+.busypets.bak으로 백업합니다. 나중에 메뉴바 아이콘의 메뉴에서 연결하거나 모두 해제할 수 있습니다.",
+            "busypets adds its hooks to the config files of the agents you check. The originals \
+are backed up next to them as .busypets.bak. You can connect or disconnect them later from the \
+menu bar icon's menu.",
+        ),
+        Msg::FirstRunNoAgents => (
+            "감지된 에이전트가 없습니다. 에이전트를 설치한 뒤 메뉴바 아이콘의 메뉴에서 연결할 수 있습니다.",
+            "No agents were found. After you install one, connect it from the menu bar icon's menu.",
+        ),
+        Msg::MenubarOverflowHint => (
+            "메뉴바 아이콘이 보이지 않으면 메뉴바 오른쪽의 ≪를 눌러 숨겨진 항목을 펼치세요.",
+            "If you can't see the menu bar icon, click ≪ on the right side of the menu bar to show \
+hidden items.",
+        ),
+        Msg::ConnectButton => ("연결", "Connect"),
+        Msg::LaterButton => ("나중에 메뉴에서", "Later from the menu"),
+        Msg::OkButton => ("확인", "OK"),
+        Msg::MoveTitle => (
+            "응용 프로그램 폴더로 옮겨 주세요",
+            "Move busypets to the Applications folder",
+        ),
+        Msg::MoveBody => (
+            "busypets는 응용 프로그램 폴더 밖(디스크 이미지, 다운로드 폴더 등)에서 열려 에이전트를 \
+연결하지 않았습니다. Finder에서 앱을 응용 프로그램 폴더로 끌어 옮긴 뒤 다시 열어 주세요. 그동안 펫과 \
+메뉴는 그대로 쓸 수 있습니다.",
+            "busypets was opened outside the Applications folder (from a disk image, the Downloads \
+folder, or similar), so it did not connect any agents. In Finder, drag the app into the \
+Applications folder, then open it again. Pets and the menu keep working in the meantime.",
+        ),
+        Msg::ConnectedNoteTitle => (
+            "{agent} 연결됨 — 할 일이 있습니다",
+            "{agent} connected — one more step",
+        ),
+        Msg::ReinstalledNoteTitle => (
+            "앱 위치가 바뀌어 {agent} 연결을 고쳤습니다",
+            "The app moved, so busypets updated the {agent} connection",
+        ),
+        Msg::ConnectFailedTitle => (
+            "{agent}을(를) 연결하지 못했습니다",
+            "Couldn't connect {agent}",
+        ),
+        Msg::UpdateStepsTitle => ("새 버전으로 바꾸는 방법", "How to install the new version"),
+        Msg::UpdateStepsBody => (
+            "1. busypets를 종료합니다.\n2. 내려받은 새 버전을 Finder로 응용 프로그램 폴더에 끌어 옮깁니다.\n\
+3. 에이전트를 쓰기 전에 앱을 한 번 엽니다. 열리지 않으면 시스템 설정 › 개인정보 보호 및 보안에서 \
+\"그래도 열기\"를 누릅니다.",
+            "1. Quit busypets.\n2. In Finder, drag the downloaded new version into the Applications \
+folder.\n3. Open the app once before you use your agents. If it's blocked, click \"Open Anyway\" \
+in System Settings › Privacy & Security.",
+        ),
+        Msg::ContinueButton => ("다운로드 페이지 열기", "Open download page"),
     };
     match lang {
         Lang::Ko => ko,
