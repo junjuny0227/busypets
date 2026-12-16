@@ -243,10 +243,10 @@ busypets serve        # UI 없이 엔진만 띄우고 snapshot을 JSON 줄로 �
 - **터미널 판단**: 프로세스 사슬의 GUI 앱 → `__CFBundleIdentifier` → `TERM_PROGRAM` 차례로 터미널을 정하고(`TERM_PROGRAM=ghostty`는 CMUX 키가 있을 때만 cmux), **그 터미널의 키만 믿는다**. 다른 터미널의 키가 새어 들어올 수 있기 때문이다(Orca에서 띄운 Terminal.app 셸에 `ORCA_*`가 Orca 값 그대로 남았다). GUI 앱과 환경 변수가 서로 다른 터미널을 가리키면 환경 변수 식별값은 버린다. 값은 형식 검사(영숫자와 `-_:`, tty, 번들 ID)를 통과해야 쓴다.
 - **창 찾는 방법**(앞에서부터, 식별값이 있는 첫 방법을 쓰고 실패하면 다음으로 간다):
   1. cmux: AppleScript `focus (first terminal whose id is "<CMUX_SURFACE_ID>")` 뒤 앱 활성화. AppleScript의 tab id가 `CMUX_WORKSPACE_ID`, terminal id가 `CMUX_SURFACE_ID`이고 두 값이 다 있어야 한다. cmux CLI(`select-workspace` 등)는 cmux 밖에서 시작한 프로세스를 거부하므로 쓰지 않는다.
-  2. iTerm2(AppleScript 앱 이름 `"iTerm"`): `ITERM_SESSION_ID`(`w0t0p0:<UUID>`)의 `:` 뒤 UUID와 `unique id`가 같은(값이 없으면 `tty`가 같은) 세션을 모든 창·탭에서 찾아 그 탭과 창을 고르고 `activate`.
+  2. iTerm2(AppleScript 앱 이름 `"iTerm"`): `ITERM_SESSION_ID`(`w0t0p0:<UUID>`)의 `:` 뒤 UUID와 `unique id`가 같은(값이 없으면 `tty`가 같은) 세션을 모든 창·탭에서 찾아 `activate`한 뒤 그 창·탭·세션을 고른다(고른 뒤 `activate`하면 마지막 key 창이 앞으로 왔다, Task 7a Step 4).
   3. Terminal.app(`TERM_PROGRAM=Apple_Terminal`): `TERM_SESSION_ID`는 AppleScript로 읽을 수 없어 tty로 찾는다. `activate` → `tty`가 에이전트 tty(`/dev/ttys…`)인 탭을 `selected` → 그 창 `index` 1. 활성화 전에 `index`를 바꾸면 듣지 않는다.
-  4. Orca: `ORCA_TERMINAL_HANDLE`(`term_<UUID>`)로 앱 번들 안의 `orca terminal switch --terminal <handle>`을 부른 뒤 번들 ID로 앱을 활성화한다. Orca 밖 프로세스에서 CLI가 허용되는지, `switch`가 실제로 그 탭을 앞에 띄우는지는 미확인(실패하면 앱 활성화로 간다).
-  5. VS Code·Cursor(`TERM_PROGRAM=vscode`, 둘은 번들 ID로 가른다): 번들 안 `code`·`cursor` CLI로 세션의 worktree 루트(없으면 cwd)를 열어 그 폴더의 창을 앞으로 가져온다(`-r`는 열려 있지 않은 폴더면 앞 창의 폴더를 바꾸므로 쓰지 않는다). 창 단위까지만 가고, 터미널 패널은 고르지 못한다. 이미 열린 폴더에서 새 창이 열리는지는 미확인이고, 열리면 이 방법을 쓰지 않는다.
+  4. Orca: `ORCA_TERMINAL_HANDLE`(`term_<UUID>`)로 앱 번들 안의 `orca terminal switch --terminal <handle>`을 부른 뒤 번들 ID로 앱을 활성화한다. Orca 밖 프로세스에서도 CLI가 듣고 `switch`가 그 탭을 앞에 띄웠다(Task 7a Step 4, 실패하면 앱 활성화로 간다).
+  5. VS Code·Cursor(`TERM_PROGRAM=vscode`, 둘은 번들 ID로 가른다): 번들 안 `code`·`cursor` CLI로 세션의 worktree 루트(없으면 cwd)를 열어 그 폴더의 창을 앞으로 가져온다(`-r`는 열려 있지 않은 폴더면 앞 창의 폴더를 바꾸므로 쓰지 않는다). 창 단위까지만 가고, 터미널 패널은 고르지 못한다. 이미 열린 폴더면 새 창을 열지 않고 그 창이 앞으로 왔다(VS Code, Task 7a Step 4). Cursor는 미확인.
   6. 그 밖: 조상 GUI 앱(없으면 검사를 통과한 `__CFBundleIdentifier`의 실행 중 앱)을 활성화한다.
   - 아무것도 모르면 아무것도 하지 않고 말풍선만 잠깐(약 3초) 보여 준다.
   - 앱 활성화: 선택·포커스 명령만으로는 앱이 앞으로 오지 않아(실측) 방법마다 활성화를 붙인다. AppleScript 방법은 같은 스크립트의 `activate`, 그 밖은 메인 스레드에서 `NSRunningApplication activateWithOptions`를 부른다. accessory 앱의 활성화가 협조적 활성화(macOS 14부터)에 막히는지는 busypets.app에서 미확인이다(계획 4 Task 7a Step 4).
