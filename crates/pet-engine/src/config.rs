@@ -38,12 +38,42 @@ impl Default for AppConfig {
     }
 }
 
+/// `config.toml`을 읽지 못한 까닭.
+#[derive(Debug)]
+pub enum ConfigError {
+    /// 파일을 읽지 못했다(권한 등. 파일이 없는 것은 오류가 아니다).
+    Io(io::Error),
+    NotUtf8,
+    /// TOML 문법이나 값 형식이 틀렸다.
+    Invalid(String),
+}
+
+impl std::fmt::Display for ConfigError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            ConfigError::Io(e) => write!(f, "{e}"),
+            ConfigError::NotUtf8 => f.write_str("not UTF-8"),
+            ConfigError::Invalid(e) => write!(f, "invalid config: {e}"),
+        }
+    }
+}
+
+impl std::error::Error for ConfigError {}
+
+/// 파일이 없으면 기본값, 읽지 못하는 파일(틀린 TOML, 틀린 값 형식, UTF-8 아님, 권한 등)이면 오류.
+pub fn try_load_config(path: &Path) -> Result<AppConfig, ConfigError> {
+    let bytes = match std::fs::read(path) {
+        Ok(b) => b,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(AppConfig::default()),
+        Err(e) => return Err(ConfigError::Io(e)),
+    };
+    let text = std::str::from_utf8(&bytes).map_err(|_| ConfigError::NotUtf8)?;
+    toml::from_str(text).map_err(|e| ConfigError::Invalid(e.message().to_string()))
+}
+
 /// 파일이 없거나 TOML이 틀리면 기본값.
 pub fn load_config(path: &Path) -> AppConfig {
-    std::fs::read_to_string(path)
-        .ok()
-        .and_then(|text| toml::from_str(&text).ok())
-        .unwrap_or_default()
+    try_load_config(path).unwrap_or_default()
 }
 
 /// 기존 파일의 모르는 키와 주석을 남기고 우리 키만 고쳐 쓴다.

@@ -68,7 +68,9 @@ mod app {
         fn init(&mut self) {
             let mtm = MainThreadMarker::new().expect("메인 스레드");
             let overlay = OverlayWindow::new(mtm, self.proxy.clone());
-            let band = overlay.place_bottom_band(BAND_HEIGHT);
+            let band = overlay
+                .place_bottom_band(BAND_HEIGHT)
+                .expect("화면이 하나는 있다");
             let root = overlay.root_layer();
             let rects = RECTS
                 .iter()

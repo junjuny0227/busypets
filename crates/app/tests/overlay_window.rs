@@ -65,7 +65,7 @@ mod macos {
         assert!(panel.ignoresMouseEvents());
         // 루트 view는 layer-backed다.
         let _root = overlay.root_layer();
-        let band = overlay.place_bottom_band(200.0);
+        let band = overlay.place_bottom_band(200.0).expect("화면");
         assert_eq!(band.size_pt.1, 200.0);
         assert!(band.size_pt.0 > 0.0 && band.scale_factor >= 1.0);
         assert_eq!(panel.frame().size.height, 200.0);

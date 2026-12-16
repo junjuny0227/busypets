@@ -16,6 +16,7 @@ mod app {
     use std::path::PathBuf;
     use std::time::{Duration, Instant};
 
+    use busypets::l10n::Lang;
     use busypets::platform::OverlayEvent;
     use busypets::platform::macos::focus::procs::gui_app;
     use busypets::ui::overlay_view::OverlayView;
@@ -53,14 +54,15 @@ mod app {
         fn init(&mut self, el: &ActiveEventLoop) {
             let mtm = MainThreadMarker::new().expect("메인 스레드");
             let assets = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../assets");
-            let view = match OverlayView::new(mtm, self.proxy.clone(), &assets, "slime") {
-                Ok(v) => v,
-                Err(e) => {
-                    eprintln!("overlay_demo: {e}");
-                    el.exit();
-                    return;
-                }
-            };
+            let view =
+                match OverlayView::new(mtm, self.proxy.clone(), &assets, "slime", Lang::system()) {
+                    Ok(v) => v,
+                    Err(e) => {
+                        eprintln!("overlay_demo: {e}");
+                        el.exit();
+                        return;
+                    }
+                };
             let band = view.band();
             println!(
                 "ready band origin={:?} size={:?} scale={}",

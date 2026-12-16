@@ -13,7 +13,8 @@ use pet_core::session::PetState;
 use pet_core::view::{SessionView, TAG_SEPARATOR};
 use pet_render::{Placed, Rect, SheetMeta, frame_origin, hit_test, place_bubble, snap_to_pixel};
 
-use crate::focus::FocusTarget;
+use crate::focus::{FocusOutcome, FocusTarget};
+use crate::l10n::{Lang, Msg, fill, state_msg, tr};
 use crate::platform::BandGeometry;
 
 /// 띠 높이(pt).
@@ -202,6 +203,37 @@ impl Pointer {
     }
 }
 
+/// 펫 클릭 하나(Task 7a): 누른 펫(말풍선 위 클릭은 그 말풍선의 펫)과 그 창 가져오기 요청. 클릭은 말풍선을
+/// 열지도 닫지도 않는다(말풍선은 hover와 `NothingKnown` 결과만 띄운다). `OverlayView::on_click`이 쓴다.
+pub fn on_pet_click(
+    pointer: &mut Pointer,
+    placed: &[Placed],
+    x: f64,
+    y: f64,
+    scale_factor: f64,
+    views: &HashMap<SessionKey, SessionView>,
+) -> (Option<SessionKey>, Option<(SessionKey, FocusTarget)>) {
+    let key = pointer.on_click(placed, x, y, scale_factor);
+    let request = focus_request(key.as_ref(), views);
+    (key, request)
+}
+
+/// 창 가져오기 결과 하나(Task 7a). 가져올 창을 몰랐고(`NothingKnown`) 그 펫이 아직 그려져 있으면(`drawn`) 그 펫
+/// 말풍선을 [`NOTHING_KNOWN_BUBBLE_MS`] 고정해 띄운다. 앞 앱은 클릭 전 그대로다. `OverlayView::tick`이 쓴다.
+pub fn on_focus_done(
+    pointer: &mut Pointer,
+    key: &SessionKey,
+    out: &FocusOutcome,
+    drawn: bool,
+    now_ms: u64,
+) -> HoverChange {
+    if *out == FocusOutcome::NothingKnown && drawn {
+        pointer.pin_bubble(key, now_ms)
+    } else {
+        HoverChange::None
+    }
+}
+
 /// 펫 클릭이 내는 창 가져오기 요청(Task 7a). 클릭은 말풍선을 열지 않는다. 충돌 상태 펫도 같다.
 /// 빈 곳 클릭이나 snapshot에 없는 펫이면 None.
 pub fn focus_request(
@@ -321,13 +353,13 @@ pub fn bubble_place(
 
 /// hover 말풍선의 글 두 줄: `레포 › 브랜치`(레포가 없으면 이름표)와 `상태 · 마지막 도구`(명령이 있으면 붙인다).
 /// 두 줄이면 띠(200pt) 안 머리 위에 펫과 같은 배율 2로 들어간다(네 줄이면 배율 1이라 이름표보다 작다).
-pub fn bubble_lines(view: &SessionView) -> Vec<String> {
+pub fn bubble_lines(view: &SessionView, lang: Lang) -> Vec<String> {
     let place = match (&view.repo, &view.branch) {
         (Some(r), Some(b)) => format!("{r}{TAG_SEPARATOR}{b}"),
         (Some(r), None) => r.clone(),
         (None, _) => view.tag.clone(),
     };
-    let mut status = state_label(view.info.state);
+    let mut status = state_label(view.info.state, lang);
     let tool = match (&view.info.last_tool, &view.info.last_command) {
         (Some(t), Some(c)) => Some(format!("{t}: {c}")),
         (Some(t), None) => Some(t.clone()),
@@ -344,19 +376,16 @@ pub fn bubble_lines(view: &SessionView) -> Vec<String> {
         .collect()
 }
 
-/// 상태 이름(말풍선용).
-pub fn state_label(state: PetState) -> String {
+/// 상태 이름(말풍선용). 메뉴와 같은 문구([`state_msg`])에 지휘 수와 충돌 단계를 붙인다.
+pub fn state_label(state: PetState, lang: Lang) -> String {
+    let label = tr(state_msg(state), lang);
     match state {
-        PetState::Idle => "idle".into(),
-        PetState::Thinking => "thinking".into(),
-        PetState::Typing => "typing".into(),
-        PetState::Building => "building".into(),
-        PetState::Juggling => "juggling".into(),
-        PetState::Conducting { n } => format!("conducting ({n})"),
-        PetState::Waiting => "waiting".into(),
-        PetState::Done => "done".into(),
-        PetState::Error => "error".into(),
-        PetState::Conflict { level } => format!("conflict (level {level})"),
+        PetState::Conducting { n } => format!("{label} ({n})"),
+        PetState::Conflict { level } => fill(
+            tr(Msg::StateConflictLevel, lang),
+            &[("level", &level.to_string())],
+        ),
+        _ => label.to_string(),
     }
 }
 
@@ -388,20 +417,21 @@ mod view {
     use pet_core::event::SessionKey;
     use pet_core::session::PetState;
     use pet_core::view::{SessionView, Snapshot};
-    use pet_render::tag::{TAG_DOT, TAG_GAP, TAG_PAD_X, TAG_PAD_Y};
     use pet_render::{
         AnimSet, BodyMask, Effects, GALMURI11_PX, PaletteMap, PetAnim, PetPack, Placed, Rect, Rgba,
         SheetMeta, Sprite, Stage, TextRenderer, compose_into, decode_into, load_effects, load_pack,
-        render_bubble, render_tag, set_bubble_tail, snap_to_pixel,
+        render_bubble, render_tag, set_bubble_tail, snap_to_pixel, tag_size,
     };
     use winit::event_loop::EventLoopProxy;
 
     use super::{
         BAND_CHECK_MS, BAND_HEIGHT_PT, HoverChange, ImageId, LayerId, POLL_FAR_MS, POLL_NEAR_MS,
-        Pointer, Quad, ScreenInfo, SheetId, bottom_band, bubble_lines, bubble_place, focus_request,
-        sheet_rect,
+        Pointer, Quad, ScreenInfo, SheetId, bottom_band, bubble_lines, bubble_place, on_focus_done,
+        on_pet_click, sheet_rect,
     };
+    use crate::brand::APP_NAME;
     use crate::focus::{FocusOutcome, FocusWorker};
+    use crate::l10n::Lang;
     use crate::platform::macos::focus::activate::{self, ActivationInbox};
     use crate::platform::macos::focus::run_chain;
     use crate::platform::macos::layers::LayerPresenter;
@@ -429,9 +459,17 @@ mod view {
         tail: i32,
     }
 
+    /// 화면이 없어 띠를 놓지 못한 동안의 자리. 띠 확인(`check_band`)이 화면을 찾으면 바꾼다.
+    const UNPLACED: BandGeometry = BandGeometry {
+        origin_pt: (0.0, 0.0),
+        size_pt: (0.0, 0.0),
+        scale_factor: 1.0,
+    };
+
     /// 오버레이 창 + 레이어 + 무대. 메인 스레드에서만 쓴다.
     pub struct OverlayView {
         mtm: MainThreadMarker,
+        lang: Lang,
         window: OverlayWindow,
         presenter: LayerPresenter,
         stage: Stage,
@@ -459,11 +497,13 @@ mod view {
 
     impl OverlayView {
         /// `assets`(저장소의 `assets/`나 번들의 리소스)에서 펫 팩 `pet`, 이펙트, 글꼴을 읽고 창을 띄운다.
+        /// 화면이 아직 없으면(로그인 직후 등) 띠를 놓지 않고 시작한다. 1초 띠 확인이 화면을 찾으면 놓는다.
         pub fn new<T>(
             mtm: MainThreadMarker,
             proxy: EventLoopProxy<T>,
             assets: &Path,
             pet: &str,
+            lang: Lang,
         ) -> Result<OverlayView, String>
         where
             T: From<OverlayEvent> + 'static,
@@ -477,7 +517,10 @@ mod view {
             drop(font);
 
             let window = OverlayWindow::new(mtm, proxy);
-            let band = window.place_bottom_band(BAND_HEIGHT_PT);
+            let band = window.place_bottom_band(BAND_HEIGHT_PT).unwrap_or_else(|| {
+                eprintln!("{APP_NAME}: no screen yet; the overlay waits for one");
+                UNPLACED
+            });
             let mut stage = Stage::new(
                 band.size_pt.0 as u32,
                 band.size_pt.1 as u32,
@@ -485,18 +528,13 @@ mod view {
                 AnimSet::new(&pack, &effects),
             );
             let measure = text.clone();
-            stage.set_tag_measure(move |s| {
-                let (w, h) = measure.measure(s);
-                (
-                    TAG_PAD_X + TAG_DOT + TAG_GAP + w + TAG_PAD_X,
-                    h + 2 * TAG_PAD_Y,
-                )
-            });
+            stage.set_tag_measure(move |s| tag_size(&measure, s));
             let presenter = LayerPresenter::new(window.root_layer());
             let (activator, activations) = activate::channel();
             let focus = FocusWorker::spawn(move |t| run_chain(t, &activator));
             Ok(OverlayView {
                 mtm,
+                lang,
                 window,
                 presenter,
                 stage,
@@ -547,7 +585,7 @@ mod view {
             self.next_draw = Some(now_ms);
             if let Some(b) = &self.bubble
                 && let Some(v) = self.views.get(&b.key)
-                && bubble_lines(v) != b.lines
+                && bubble_lines(v, self.lang) != b.lines
             {
                 let key = b.key.clone();
                 self.show_bubble(&key);
@@ -572,7 +610,7 @@ mod view {
             self.activations.serve(self.mtm);
             while let Some((key, out)) = self.focus.try_done() {
                 eprintln!(
-                    "busypets: focus {}:{} -> {}",
+                    "{APP_NAME}: focus {}:{} -> {}",
                     key.agent.as_str(),
                     key.id,
                     match out {
@@ -580,11 +618,12 @@ mod view {
                         FocusOutcome::NothingKnown => "nothing known",
                     }
                 );
-                if out == FocusOutcome::NothingKnown && self.slots.contains_key(&key) {
-                    // 앞 앱은 클릭 전 그대로다. 오류 창 대신 그 펫 말풍선을 잠시 띄운다.
-                    if let HoverChange::Show(k) = self.pointer.pin_bubble(&key, now_ms) {
-                        self.show_bubble(&k);
-                    }
+                // 앞 앱은 클릭 전 그대로다. 오류 창 대신 그 펫 말풍선을 잠시 띄운다.
+                let drawn = self.slots.contains_key(&key);
+                if let HoverChange::Show(k) =
+                    on_focus_done(&mut self.pointer, &key, &out, drawn, now_ms)
+                {
+                    self.show_bubble(&k);
                 }
             }
             if !self.idle() && now_ms >= self.next_band {
@@ -616,12 +655,17 @@ mod view {
         /// 클릭한 펫(말풍선 위 클릭은 그 말풍선의 펫). 그 세션의 창 가져오기를 작업 스레드에 맡기고 기다리지
         /// 않는다(Task 7a). 결과가 `NothingKnown`이면 다음 `tick`에서 그 펫 말풍선을 3초 띄운다.
         /// 패널은 key가 되지 않고 앱을 활성화하지 않는다: 앞으로 오는 것은 에이전트의 앱뿐이다.
-        pub fn on_click(&self, x_pt: f64, y_pt: f64) -> Option<SessionKey> {
+        pub fn on_click(&mut self, x_pt: f64, y_pt: f64) -> Option<SessionKey> {
             let placed = placed(&self.sprites, &self.slots, &self.pack);
-            let key = self
-                .pointer
-                .on_click(&placed, x_pt, y_pt, self.band.scale_factor);
-            if let Some((k, target)) = focus_request(key.as_ref(), &self.views) {
+            let (key, request) = on_pet_click(
+                &mut self.pointer,
+                &placed,
+                x_pt,
+                y_pt,
+                self.band.scale_factor,
+                &self.views,
+            );
+            if let Some((k, target)) = request {
                 self.focus.request(k, target);
             }
             key
@@ -692,7 +736,11 @@ mod view {
                 return;
             };
             if band != self.band {
-                self.band = self.window.place_bottom_band(BAND_HEIGHT_PT);
+                // 그사이 화면이 없어졌으면 다음 확인에서 다시 본다.
+                let Some(placed) = self.window.place_bottom_band(BAND_HEIGHT_PT) else {
+                    return;
+                };
+                self.band = placed;
                 self.stage
                     .resize(self.band.size_pt.0 as u32, self.band.size_pt.1 as u32);
                 self.next_draw = Some(now_ms);
@@ -782,7 +830,7 @@ mod view {
                     }
                 }
                 Err(e) => {
-                    eprintln!("busypets: sheet {} for {:?}: {e}", anim.name(), sp.key);
+                    eprintln!("{APP_NAME}: sheet {} for {:?}: {e}", anim.name(), sp.key);
                     self.failed.insert(sp.key.clone(), want);
                     // 잠그지 못했으면 이전 시트가 그대로 남는다. 시트가 없어졌으면 슬롯도 지운다.
                     if !self.presenter.has_sheet(&SheetId::Pet(sp.key.clone())) {
@@ -816,7 +864,7 @@ mod view {
             // 실패해도 색을 적어 두어 매 프레임 다시 시도하지 않는다(시트가 없으면 그리지 않는다).
             slot.mini_color = Some(sp.color);
             if let Err(e) = result {
-                eprintln!("busypets: mini sheet for {:?}: {e}", sp.key);
+                eprintln!("{APP_NAME}: mini sheet for {:?}: {e}", sp.key);
                 self.presenter.release(&SheetId::Mini(sp.key.clone()));
             }
         }
@@ -833,7 +881,7 @@ mod view {
                     .presenter
                     .upload_effect(name, meta.size, |dst, stride| decode_into(png, dst, stride));
                 if let Err(e) = result {
-                    eprintln!("busypets: effect {name}: {e}");
+                    eprintln!("{APP_NAME}: effect {name}: {e}");
                 }
             }
         }
@@ -849,19 +897,15 @@ mod view {
             if slot.tag.as_ref() == Some(&want) {
                 return;
             }
-            // 점은 그 에이전트 색 팔레트의 본체 단계(4).
-            let dot = self
-                .pack
-                .agent_palettes
-                .get(sp.color as usize)
-                .map_or(0xffffff, |p| p[4]);
+            // 점은 그 에이전트 색의 본체 색(메뉴바 점과 같다).
+            let dot = self.pack.body_color(sp.color).unwrap_or(0xffffff);
             let img = render_tag(&self.text, text, dot);
             match self.presenter.set_image(ImageId::Tag(sp.key.clone()), &img) {
                 Ok(()) => {
                     slot.tag = Some(want);
                     slot.tag_size = (img.w, img.h);
                 }
-                Err(e) => eprintln!("busypets: name tag for {:?}: {e}", sp.key),
+                Err(e) => eprintln!("{APP_NAME}: name tag for {:?}: {e}", sp.key),
             }
         }
 
@@ -966,7 +1010,7 @@ mod view {
                     set_bubble_tail(&mut b.img, place.tail_px);
                     b.tail = place.tail_px;
                     if let Err(e) = self.presenter.set_image(ImageId::Bubble, &b.img) {
-                        eprintln!("busypets: bubble: {e}");
+                        eprintln!("{APP_NAME}: bubble: {e}");
                     }
                 }
                 let bs = place.scale as f64;
@@ -996,10 +1040,10 @@ mod view {
                 self.pointer.close_bubble();
                 return;
             };
-            let lines = bubble_lines(view);
+            let lines = bubble_lines(view, self.lang);
             let (img, tail) = render_bubble(&self.text, &lines);
             if let Err(e) = self.presenter.set_image(ImageId::Bubble, &img) {
-                eprintln!("busypets: bubble: {e}");
+                eprintln!("{APP_NAME}: bubble: {e}");
                 self.pointer.close_bubble();
                 return;
             }

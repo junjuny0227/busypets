@@ -8,7 +8,7 @@ use pet_core::view::{SessionView, Snapshot};
 use pet_core::warning::ConflictView;
 use pet_engine::AppConfig;
 
-use crate::l10n::{Lang, Msg, fill, pet_label, tr};
+use crate::l10n::{Lang, Msg, fill, pet_label, state_msg, tr};
 
 /// v1의 펫 종류.
 pub const PET_TYPES: [&str; 1] = ["slime"];
@@ -129,6 +129,8 @@ pub enum MenuItem {
         id: MenuId,
         label: String,
         checked: bool,
+        /// false면 누를 수 없다(응용 프로그램 폴더 밖의 "로그인 시 실행").
+        enabled: bool,
     },
     Action {
         id: MenuId,
@@ -214,6 +216,7 @@ pub fn build_menu(
                 id: MenuId::PetType(p.to_string()),
                 label: pet_label(p, lang),
                 checked: cfg.pet == *p,
+                enabled: true,
             })
             .collect(),
     });
@@ -235,6 +238,7 @@ pub fn build_menu(
         id: MenuId::HidePets,
         label: t(hide).to_string(),
         checked: ui.hidden,
+        enabled: true,
     });
     let dnd_left = cfg.dnd_until_ms.filter(|&until| until > now_ms);
     items.push(MenuItem::Toggle {
@@ -247,6 +251,7 @@ pub fn build_menu(
             None => t(Msg::Dnd30).to_string(),
         },
         checked: dnd_left.is_some(),
+        enabled: true,
     });
     items.push(MenuItem::Separator);
 
@@ -255,11 +260,13 @@ pub fn build_menu(
         id: MenuId::NameTags,
         label: t(Msg::NameTags).to_string(),
         checked: cfg.name_tags,
+        enabled: true,
     });
     items.push(MenuItem::Toggle {
         id: MenuId::ConflictWarnings,
         label: t(Msg::ConflictWarnings).to_string(),
         checked: cfg.conflict_warnings,
+        enabled: true,
     });
     items.push(MenuItem::Toggle {
         id: MenuId::LoginItem,
@@ -269,6 +276,8 @@ pub fn build_menu(
         }
         .to_string(),
         checked: ui.login == LoginState::On,
+        // 응용 프로그램 폴더 밖에서는 로그인 항목을 등록하지 않는다(누를 수 없게 둔다).
+        enabled: ui.can_connect,
     });
     items.push(MenuItem::Separator);
 
@@ -338,25 +347,21 @@ fn conflict_card(snap: &Snapshot, c: &ConflictView, now_ms: u64, lang: Lang) -> 
 /// `Building · cargo test`, `승인 대기 · 0:42`.
 fn session_detail(s: &SessionView, now_ms: u64, lang: Lang) -> String {
     let info = &s.info;
-    let (msg, extra) = match info.state {
-        PetState::Idle => (Msg::StateIdle, None),
-        PetState::Thinking => (Msg::StateThinking, info.last_tool.clone()),
-        PetState::Typing => (Msg::StateTyping, info.last_tool.clone()),
-        PetState::Building => (Msg::StateBuilding, info.last_command.clone()),
-        PetState::Juggling => (Msg::StateJuggling, None),
-        PetState::Conducting { n } => (Msg::StateConducting, Some(n.to_string())),
-        PetState::Waiting => (
-            Msg::StateWaiting,
-            info.waiting_since_ms.map(|since| {
-                let secs = now_ms.saturating_sub(since) / 1000;
-                format!("{}:{:02}", secs / 60, secs % 60)
-            }),
-        ),
-        PetState::Done => (Msg::StateDone, None),
-        PetState::Error => (Msg::StateError, None),
-        PetState::Conflict { .. } => (Msg::StateConflict, None),
+    let extra = match info.state {
+        PetState::Thinking | PetState::Typing => info.last_tool.clone(),
+        PetState::Building => info.last_command.clone(),
+        PetState::Conducting { n } => Some(n.to_string()),
+        PetState::Waiting => info.waiting_since_ms.map(|since| {
+            let secs = now_ms.saturating_sub(since) / 1000;
+            format!("{}:{:02}", secs / 60, secs % 60)
+        }),
+        PetState::Idle
+        | PetState::Juggling
+        | PetState::Done
+        | PetState::Error
+        | PetState::Conflict { .. } => None,
     };
-    let label = tr(msg, lang);
+    let label = tr(state_msg(info.state), lang);
     match extra.filter(|e| !e.is_empty()) {
         Some(e) => format!("{label} · {e}"),
         None => label.to_string(),

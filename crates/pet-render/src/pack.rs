@@ -92,6 +92,9 @@ pub struct PetSheet {
     pub glow_png: Vec<Option<PathBuf>>,
 }
 
+/// 팔레트 7단계 중 본체 색 단계(`pet.toml`). 메뉴바 색 점과 이름표 점이 이 색을 쓴다.
+pub const BODY_SHADE: usize = 4;
+
 /// 펫 팩 하나(`assets/pets/<id>`).
 #[derive(Clone, Debug, PartialEq)]
 pub struct PetPack {
@@ -110,6 +113,13 @@ pub struct PetPack {
 }
 
 impl PetPack {
+    /// 에이전트 색 번호의 본체 색([`BODY_SHADE`] 단계, `0xRRGGBB`). 없는 번호면 None.
+    pub fn body_color(&self, color: u8) -> Option<u32> {
+        self.agent_palettes
+            .get(color as usize)
+            .map(|p| p[BODY_SHADE])
+    }
+
     /// 그 상태를 그릴 시트와 얹을 이펙트. 시트가 있으면 이펙트는 None이고, 없으면 fallback의 base 시트와 이펙트다.
     /// `load_pack`이 모든 `PetAnim`이 이렇게 해결되는지 검사했으므로 실패하지 않는다.
     pub fn resolve(&self, anim: PetAnim) -> (&PetSheet, Option<&str>) {

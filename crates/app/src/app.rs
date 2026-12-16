@@ -11,7 +11,7 @@
 use std::path::{Path, PathBuf};
 
 use crate::brand::APP_NAME;
-use crate::l10n::{Lang, Msg, tr};
+use crate::l10n::{Lang, Msg, fill, tr};
 
 /// 에셋 폴더를 덮어쓰는 환경 변수.
 pub const ASSETS_DIR_ENV: &str = "BUSYPETS_ASSETS_DIR";
@@ -49,11 +49,7 @@ pub fn startup_order() -> &'static [Step] {
 
 /// 소켓에 다른 앱이 이미 살아 있을 때의 알림창 (제목, 본문). 본문은 메뉴바 `≪` 안내다.
 pub fn duplicate_launch_message(lang: Lang) -> (String, String) {
-    // TODO(l10n): 제목 문구는 l10n.rs의 `Msg`로 옮긴다(이 Task의 범위 밖 파일이라 여기에 둔다).
-    let title = match lang {
-        Lang::Ko => format!("{APP_NAME}가 이미 실행 중입니다"),
-        Lang::En => format!("{APP_NAME} is already running"),
-    };
+    let title = fill(tr(Msg::AlreadyRunning, lang), &[("app", APP_NAME)]);
     (title, tr(Msg::MenubarOverflowHint, lang).to_string())
 }
 
@@ -87,12 +83,26 @@ pub fn assets_dir_from(env: Option<&Path>, exe: &Path, dev: &Path) -> PathBuf {
     dev.to_path_buf()
 }
 
+/// 펫 종류가 없을 때 쓰는 펫.
+pub const DEFAULT_PET: &str = "slime";
+
+/// 오버레이에 쓸 펫: 설정의 `pet` 팩 폴더(`assets/pets/<pet>/pet.toml`)가 있으면 그것, 없거나 이름이 경로 성분이
+/// 아니면 [`DEFAULT_PET`](한 줄 남긴다).
+pub fn overlay_pet<'a>(assets: &Path, pet: &'a str) -> &'a str {
+    let simple = !pet.is_empty() && !pet.contains(['/', '\\']) && pet != "." && pet != "..";
+    if simple && assets.join("pets").join(pet).join("pet.toml").is_file() {
+        return pet;
+    }
+    eprintln!("{APP_NAME}: unknown pet {pet:?}; using {DEFAULT_PET}");
+    DEFAULT_PET
+}
+
 #[cfg(target_os = "macos")]
 pub use macos::run;
 
 #[cfg(target_os = "macos")]
 mod macos {
-    use std::path::{Component, Path, PathBuf};
+    use std::path::{Path, PathBuf};
     use std::process::ExitCode;
     use std::sync::Arc;
     use std::sync::atomic::{AtomicBool, Ordering};
@@ -108,14 +118,14 @@ mod macos {
     use winit::platform::macos::{ActivationPolicy, EventLoopBuilderExtMacOS};
     use winit::window::WindowId;
 
-    use super::{Step, assets_dir, duplicate_launch_message, startup_order};
+    use super::{Step, assets_dir, duplicate_launch_message, overlay_pet, startup_order};
     use crate::brand::{APP_NAME, REPO};
     use crate::hotkey::{HideHotkey, expire_dnd, pets_hidden, toggle_dnd};
     use crate::l10n::{Lang, Msg, agent_note, fill, tr};
     use crate::login_item::{LoginItem, toggle, turn_on_first_run};
     use crate::onboarding::{
-        LaunchPlace, Onboarding, connect, disconnect_all, launch_place, onboarding_plan, present,
-        stale_agents,
+        LaunchPlace, Onboarding, connect, disconnect_all, inside_app_bundle, launch_place, present,
+        stale_agents, startup_plan,
     };
     use crate::paths;
     use crate::platform::OverlayEvent;
@@ -128,7 +138,7 @@ mod macos {
     };
     use crate::ui::menubar::MenuBar;
     use crate::ui::overlay_view::OverlayView;
-    use crate::update::{check_now, spawn_checker};
+    use crate::update::{check_now, download_page, spawn_checker};
 
     /// 메뉴(경과 시간, 방해 금지 남은 시간)와 방해 금지 만료를 보는 간격.
     const MENU_REFRESH_MS: u64 = 1_000;
@@ -256,10 +266,8 @@ mod macos {
             }
         }
 
-        let exe = std::env::current_exe()
-            .and_then(|p| p.canonicalize())
-            .unwrap_or_else(|_| PathBuf::from(APP_NAME));
-        let home = home_dir();
+        let exe = paths::current_exe();
+        let home = paths::home_dir().unwrap_or_else(|| PathBuf::from("/"));
         let now = now_ms();
         let mut app = App {
             proxy,
@@ -328,7 +336,12 @@ mod macos {
 
         fn start_menubar(&mut self) {
             let dot_colors = pet_render::load_pack(&self.assets.join("pets").join(&self.cfg.pet))
-                .map(|pack| pack.agent_palettes.iter().map(|p| p[3]).collect())
+                .map(|pack| {
+                    // 이름표 점과 같은 본체 색(`BODY_SHADE`).
+                    (0..pack.agent_palettes.len())
+                        .filter_map(|i| pack.body_color(i as u8))
+                        .collect()
+                })
                 .unwrap_or_default();
             let icon = self.assets.join("icons/menubar-template@2x.png");
             let title = menubar_title(&self.snap);
@@ -350,7 +363,8 @@ mod macos {
             let Some(mtm) = MainThreadMarker::new() else {
                 return;
             };
-            match OverlayView::new(mtm, self.proxy.clone(), &self.assets, &self.cfg.pet) {
+            let pet = overlay_pet(&self.assets, &self.cfg.pet);
+            match OverlayView::new(mtm, self.proxy.clone(), &self.assets, pet, self.lang) {
                 Ok(mut view) => {
                     view.update(&self.snap, now_ms());
                     self.view = Some(view);
@@ -359,9 +373,8 @@ mod macos {
                     self.apply_view(now_ms());
                 }
                 Err(e) => eprintln!(
-                    "{APP_NAME}: overlay ({}, pet {}): {e}",
+                    "{APP_NAME}: overlay ({}, pet {pet}): {e}",
                     self.assets.display(),
-                    self.cfg.pet
                 ),
             }
         }
@@ -373,7 +386,15 @@ mod macos {
             } else {
                 Vec::new()
             };
-            let plan = onboarding_plan(&self.place, &self.cfg, &self.agents, &stale, &self.home);
+            // 설정 파일이 틀리면 첫 실행으로 보지 않는다(알림, 로그인 항목, 설정 저장 없음).
+            let plan = startup_plan(
+                &self.place,
+                &self.cfg,
+                self.config_error,
+                &self.agents,
+                &stale,
+                &self.home,
+            );
             if plan == Onboarding::MoveToApplications && !inside_app_bundle(&self.exe) {
                 // `.app` 밖의 실행 파일(개발 빌드)은 옮길 번들이 없다: 알림창 대신 한 줄만 남긴다.
                 eprintln!(
@@ -595,6 +616,11 @@ mod macos {
                 }
             }
             self.apply_config(now, &old_pet);
+            // 동작이 아무것도 바꾸지 못했으면(로그인 항목 실패, 이미 고른 펫) 모델이 그대로라 `refresh_menu`가
+            // 메뉴를 건드리지 않는다. muda가 뒤집은 체크를 모델 값으로 되돌린다.
+            if let Some(bar) = &self.menubar {
+                bar.resync_checks();
+            }
         }
 
         /// 연결된 에이전트는 연결 해제, 아니면 연결한다. 응용 프로그램 폴더 밖이면 아무것도 하지 않는다.
@@ -626,10 +652,12 @@ mod macos {
                 }
                 Ok(false) => {}
                 Err(e) => {
-                    let title = fill(
-                        tr(Msg::ConnectFailedTitle, self.lang),
-                        &[("agent", row.name)],
-                    );
+                    let msg = if row.installed {
+                        Msg::DisconnectFailedTitle
+                    } else {
+                        Msg::ConnectFailedTitle
+                    };
+                    let title = fill(tr(msg, self.lang), &[("agent", row.name)]);
                     alert::inform(&title, &e.to_string());
                 }
             }
@@ -648,7 +676,10 @@ mod macos {
                     .iter()
                     .find(|r| r.id == id)
                     .map_or(id.as_str(), |r| r.name);
-                let title = fill(tr(Msg::ConnectFailedTitle, self.lang), &[("agent", name)]);
+                let title = fill(
+                    tr(Msg::DisconnectFailedTitle, self.lang),
+                    &[("agent", name)],
+                );
                 alert::inform(&title, &e.to_string());
             }
             if MainAppLogin.state() != LoginState::Off
@@ -683,7 +714,12 @@ mod macos {
                 &buttons,
             );
             if pick == 0 {
-                open_detached(&[info.url.as_ref()]);
+                // API가 준 주소는 이 저장소의 릴리스 페이지일 때만 연다.
+                let url = download_page(&info.url, REPO);
+                if url != info.url {
+                    eprintln!("{APP_NAME}: unexpected release URL {:?}", info.url);
+                }
+                open_detached(&[url.as_ref()]);
             }
         }
 
@@ -717,7 +753,7 @@ mod macos {
                     self.refresh_menu(now_ms());
                 }
                 UserEvent::Overlay(OverlayEvent::Click { x_pt, y_pt }) => {
-                    if let Some(view) = &self.view {
+                    if let Some(view) = &mut self.view {
                         // 창 가져오기는 작업 스레드가 한다(기다리지 않는다).
                         view.on_click(x_pt, y_pt);
                     }
@@ -768,14 +804,6 @@ mod macos {
             .collect()
     }
 
-    /// 경로에 `.app` 성분이 있는가(번들 안의 실행 파일).
-    fn inside_app_bundle(exe: &Path) -> bool {
-        exe.components().any(|c| match c {
-            Component::Normal(n) => Path::new(n).extension().is_some_and(|e| e == "app"),
-            _ => false,
-        })
-    }
-
     /// `/usr/bin/open <args>`를 셸 없이 실행하고 기다리지 않는다(끝나면 도우미 스레드가 거둔다).
     fn open_detached(args: &[&std::ffi::OsStr]) {
         match std::process::Command::new("/usr/bin/open")
@@ -789,13 +817,5 @@ mod macos {
             }
             Err(e) => eprintln!("{APP_NAME}: open: {e}"),
         }
-    }
-
-    fn home_dir() -> PathBuf {
-        std::env::var_os("HOME")
-            .filter(|h| !h.is_empty())
-            .map(PathBuf::from)
-            .or_else(|| directories::BaseDirs::new().map(|b| b.home_dir().to_path_buf()))
-            .unwrap_or_else(|| PathBuf::from("/"))
     }
 }

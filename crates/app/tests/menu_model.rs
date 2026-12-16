@@ -493,7 +493,9 @@ fn toggles_and_dnd_reflect_state() {
         .items
         .iter()
         .filter_map(|i| match i {
-            MenuItem::Toggle { id, label, checked } => Some((id.clone(), label.clone(), *checked)),
+            MenuItem::Toggle {
+                id, label, checked, ..
+            } => Some((id.clone(), label.clone(), *checked)),
             _ => None,
         })
         .collect();
@@ -515,6 +517,62 @@ fn toggles_and_dnd_reflect_state() {
             ),
         ]
     );
+}
+
+/// 로그인 항목 체크 행의 `enabled`.
+fn login_toggle_enabled(model: &MenuModel) -> bool {
+    model
+        .items
+        .iter()
+        .find_map(|i| match i {
+            MenuItem::Toggle {
+                id: MenuId::LoginItem,
+                enabled,
+                ..
+            } => Some(*enabled),
+            _ => None,
+        })
+        .expect("로그인 항목 행")
+}
+
+#[test]
+fn login_toggle_disabled_outside_applications() {
+    // 응용 프로그램 폴더 밖에서는 눌러도 아무것도 하지 않으므로 누를 수 없게 둔다(체크가 혼자 뒤집히지 않게).
+    assert!(login_toggle_enabled(&ko(&Snapshot::default())));
+    let outside = UiState {
+        can_connect: false,
+        login: LoginState::Off,
+        ..ui()
+    };
+    let model = build_menu(
+        &Snapshot::default(),
+        &AppConfig::default(),
+        &outside,
+        &agents(),
+        None,
+        NOW,
+        Lang::Ko,
+    );
+    assert!(!login_toggle_enabled(&model));
+    // 다른 체크 행은 그대로 누를 수 있다.
+    let mut all = Vec::new();
+    collect_toggles(&model.items, &mut all);
+    assert!(
+        all.iter()
+            .filter(|(id, _)| *id != MenuId::LoginItem)
+            .all(|(_, enabled)| *enabled),
+        "{all:?}"
+    );
+}
+
+fn collect_toggles(items: &[MenuItem], out: &mut Vec<(MenuId, bool)>) {
+    for i in items {
+        match i {
+            MenuItem::Toggle { id, enabled, .. } => out.push((id.clone(), *enabled)),
+            MenuItem::Submenu { items, .. } => collect_toggles(items, out),
+            _ => {}
+        }
+    }
 }
 
 #[test]

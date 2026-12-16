@@ -25,7 +25,7 @@ mod macos {
             .build()
             .expect("event loop");
         let overlay = OverlayWindow::new(mtm, event_loop.create_proxy());
-        overlay.place_bottom_band(200.0);
+        overlay.place_bottom_band(200.0).expect("화면");
         let mut p = LayerPresenter::new(overlay.root_layer());
         pet_layers_use_nearest_and_no_actions(&mut p);
         state_change_reuses_same_size_surface(&mut p);

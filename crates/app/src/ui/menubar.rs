@@ -113,6 +113,12 @@ impl MenuBar {
         Ok(())
     }
 
+    /// 체크를 지금 모델 값으로 다시 맞춘다. 메뉴 동작 뒤마다 부른다: 모델이 그대로면(동작이 아무것도 바꾸지
+    /// 못했을 때) [`MenuBar::update`]가 불리지 않아 `muda`가 뒤집은 체크가 남는다.
+    pub fn resync_checks(&self) {
+        sync_checks(&self.rows, &self.model.items);
+    }
+
     /// 지금 보이는 모델.
     pub fn model(&self) -> &MenuModel {
         &self.model
@@ -154,9 +160,18 @@ fn apply(row: &Row, item: &MenuItem, colors: &[u32]) {
             d.set_text(session_line(text, detail));
             d.set_icon(Some(dot_icon(*color, colors)));
         }
-        (Row::Check(c), MenuItem::Toggle { label, checked, .. }) => {
+        (
+            Row::Check(c),
+            MenuItem::Toggle {
+                label,
+                checked,
+                enabled,
+                ..
+            },
+        ) => {
             c.set_text(label);
             c.set_checked(*checked);
+            c.set_enabled(*enabled);
         }
         (Row::Sub(s, _), MenuItem::Submenu { label, .. }) => s.set_text(label),
         _ => {}
@@ -214,8 +229,13 @@ fn build_rows(items: &[MenuItem], colors: &[u32], append: &Append) -> Result<Vec
                 append(&d).map_err(err)?;
                 Row::Dot(d)
             }
-            MenuItem::Toggle { id, label, checked } => {
-                let c = CheckMenuItem::with_id(id.key(), label, true, *checked, None);
+            MenuItem::Toggle {
+                id,
+                label,
+                checked,
+                enabled,
+            } => {
+                let c = CheckMenuItem::with_id(id.key(), label, *enabled, *checked, None);
                 append(&c).map_err(err)?;
                 Row::Check(c)
             }

@@ -1,5 +1,6 @@
 //! busypets 앱 라이브러리. 앱 실행 파일(`main.rs`), 예제, 테스트가 함께 쓴다.
-//! 모듈 자리는 계획 4 Task 7–11에 맞춰 미리 만들어 두었다(각 Task가 자기 파일만 채운다).
+//! OS와 무관한 판단은 각 모듈의 순수 함수이고, macOS API는 `platform::macos`와 각 파일의 `cfg(target_os = "macos")`
+//! 부분에 있다.
 
 pub mod app;
 pub mod brand;

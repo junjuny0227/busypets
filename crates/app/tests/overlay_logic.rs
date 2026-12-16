@@ -1,10 +1,12 @@
 //! 오버레이 판정 로직(계획 4 Task 7). 창 없이 띠 계산, 클릭 통과, hover 말풍선만 본다.
 
+use busypets::l10n::{Lang, state_msg, tr};
 use busypets::platform::BandGeometry;
 use busypets::ui::overlay_view::{
-    BAND_HEIGHT_PT, HOVER_DELAY_MS, HoverChange, Pointer, ScreenInfo, bottom_band,
+    BAND_HEIGHT_PT, HOVER_DELAY_MS, HoverChange, Pointer, ScreenInfo, bottom_band, state_label,
 };
 use pet_core::event::{AgentId, SessionKey};
+use pet_core::session::PetState;
 use pet_render::{BodyMask, Placed, Rect, SheetMeta};
 
 const SF: f64 = 2.0;
@@ -238,5 +240,37 @@ fn bubble_stays_while_cursor_on_bubble() {
     assert_eq!(
         p.on_cursor(&pets, Some(EMPTY), SF, 5_200).hover,
         HoverChange::Hide
+    );
+}
+
+#[test]
+fn bubble_state_uses_menu_wording() {
+    // 말풍선의 상태 이름은 메뉴와 같은 문구다(언어도 같다).
+    for lang in [Lang::Ko, Lang::En] {
+        for st in [
+            PetState::Idle,
+            PetState::Thinking,
+            PetState::Typing,
+            PetState::Building,
+            PetState::Juggling,
+            PetState::Waiting,
+            PetState::Done,
+            PetState::Error,
+        ] {
+            assert_eq!(state_label(st, lang), tr(state_msg(st), lang), "{st:?}");
+        }
+    }
+    assert_eq!(state_label(PetState::Waiting, Lang::Ko), "승인 대기");
+    assert_eq!(
+        state_label(PetState::Conducting { n: 3 }, Lang::En),
+        "Conducting (3)"
+    );
+    assert_eq!(
+        state_label(PetState::Conflict { level: 2 }, Lang::Ko),
+        "충돌 (2단계)"
+    );
+    assert_eq!(
+        state_label(PetState::Conflict { level: 2 }, Lang::En),
+        "Conflict (level 2)"
     );
 }

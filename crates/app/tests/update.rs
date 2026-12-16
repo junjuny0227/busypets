@@ -6,8 +6,8 @@ use std::thread;
 
 use busypets::ui::menu_model::UpdateInfo;
 use busypets::update::{
-    CHECK_INTERVAL_MS, FIRST_CHECK_DELAY_MS, UpdateTimer, check_url, latest_release_url,
-    parse_latest_release,
+    CHECK_INTERVAL_MS, FIRST_CHECK_DELAY_MS, UpdateTimer, check_url, download_page,
+    is_release_page, latest_release_url, parse_latest_release,
 };
 
 fn release(tag: &str, draft: bool, prerelease: bool) -> String {
@@ -29,6 +29,30 @@ fn newer_release_detected() {
     );
     // `v` 없는 태그도 읽는다.
     assert!(parse_latest_release(&release("0.1.1", false, false), "0.1.0").is_some());
+}
+
+#[test]
+fn only_this_repos_release_page_is_opened() {
+    const REPO: &str = "junjuny0227/busypets";
+    let ok = "https://github.com/junjuny0227/busypets/releases/tag/v0.2.0";
+    assert!(is_release_page(ok, REPO));
+    assert_eq!(download_page(ok, REPO), ok);
+    let latest = "https://github.com/junjuny0227/busypets/releases/latest";
+    for bad in [
+        "http://github.com/junjuny0227/busypets/releases/tag/v0.2.0",
+        "https://github.com/someone/busypets/releases/tag/v0.2.0",
+        "https://github.com/junjuny0227/busypets-evil/releases/tag/v0.2.0",
+        "https://github.com.evil.test/junjuny0227/busypets/releases/tag/v0.2.0",
+        "https://github.com/junjuny0227/busypets/releases/../../other",
+        "https://github.com/junjuny0227/busypets/releases/tag/v 1",
+        "file:///Applications/Calculator.app",
+        "-a Calculator",
+        "x-apple.systempreferences:com.apple.preference",
+        "",
+    ] {
+        assert!(!is_release_page(bad, REPO), "{bad}");
+        assert_eq!(download_page(bad, REPO), latest, "{bad}");
+    }
 }
 
 #[test]

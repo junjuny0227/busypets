@@ -13,9 +13,9 @@ pub mod text;
 
 pub use compose::{compose_into, compose_pixel, decode_into};
 pub use hit::{BodyMask, Placed, frame_origin, hit_test, snap_to_pixel};
-pub use pack::{Anchor, Effects, PetAnim, PetPack, PetSheet, load_effects, load_pack};
+pub use pack::{Anchor, BODY_SHADE, Effects, PetAnim, PetPack, PetSheet, load_effects, load_pack};
 pub use palette::PaletteMap;
 pub use sheet::{Rect, RenderError, Rgba, SheetMeta, load_meta};
 pub use stage::{AnimSet, Sprite, Stage};
-pub use tag::{place_bubble, render_bubble, render_tag, set_bubble_tail};
+pub use tag::{place_bubble, render_bubble, render_tag, set_bubble_tail, tag_size};
 pub use text::{GALMURI11_PX, TextRenderer};

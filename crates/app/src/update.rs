@@ -27,6 +27,27 @@ pub fn latest_release_url(repo: &str) -> String {
     format!("https://api.github.com/repos/{repo}/releases/latest")
 }
 
+/// 이 저장소의 릴리스 페이지(`https://github.com/<repo>/releases/…`)인가. API가 준 `html_url`은 `open`에 넘기기
+/// 전에 이것으로 본다(다른 scheme, 다른 앱 URL, `-`로 시작하는 값을 열지 않는다).
+pub fn is_release_page(url: &str, repo: &str) -> bool {
+    url.strip_prefix(&format!("https://github.com/{repo}/releases/"))
+        .is_some_and(|rest| {
+            !rest.split('/').any(|seg| seg == "..")
+                && rest
+                    .bytes()
+                    .all(|b| b.is_ascii_graphic() && !matches!(b, b'\\' | b'"' | b'\''))
+        })
+}
+
+/// 열 다운로드 페이지: `url`이 이 저장소의 릴리스 페이지면 그대로, 아니면 최신 릴리스 페이지.
+pub fn download_page(url: &str, repo: &str) -> String {
+    if is_release_page(url, repo) {
+        url.to_string()
+    } else {
+        format!("https://github.com/{repo}/releases/latest")
+    }
+}
+
 /// `releases/latest` 응답에서 현재보다 새 정식 릴리스를 찾는다. draft·prerelease, 형식이 틀린
 /// JSON이나 버전, 같거나 낮은 버전은 None.
 pub fn parse_latest_release(json: &str, current: &str) -> Option<UpdateInfo> {

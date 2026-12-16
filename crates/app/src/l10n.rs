@@ -2,6 +2,7 @@
 //! 언어는 시스템 언어로 고른다. 한국어가 아니면 영어다.
 
 use pet_core::event::AgentId;
+use pet_core::session::PetState;
 
 /// 앱 문구 언어.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -60,6 +61,7 @@ pub enum Msg {
     StateDone,
     StateError,
     StateConflict,
+    StateConflictLevel,
     PetType,
     PetSlime,
     ConnectAgents,
@@ -96,14 +98,16 @@ pub enum Msg {
     ConnectedNoteTitle,
     ReinstalledNoteTitle,
     ConnectFailedTitle,
+    DisconnectFailedTitle,
     UpdateStepsTitle,
     UpdateStepsBody,
     ContinueButton,
+    AlreadyRunning,
 }
 
 impl Msg {
     /// 모든 문구(테스트가 두 언어를 함께 확인한다).
-    pub const ALL: [Msg; 52] = [
+    pub const ALL: [Msg; 55] = [
         Msg::ConfigError,
         Msg::WarnedAgo,
         Msg::WarnedJustNow,
@@ -117,6 +121,7 @@ impl Msg {
         Msg::StateDone,
         Msg::StateError,
         Msg::StateConflict,
+        Msg::StateConflictLevel,
         Msg::PetType,
         Msg::PetSlime,
         Msg::ConnectAgents,
@@ -153,9 +158,11 @@ impl Msg {
         Msg::ConnectedNoteTitle,
         Msg::ReinstalledNoteTitle,
         Msg::ConnectFailedTitle,
+        Msg::DisconnectFailedTitle,
         Msg::UpdateStepsTitle,
         Msg::UpdateStepsBody,
         Msg::ContinueButton,
+        Msg::AlreadyRunning,
     ];
 }
 
@@ -178,6 +185,7 @@ pub fn tr(msg: Msg, lang: Lang) -> &'static str {
         Msg::StateDone => ("완료", "Done"),
         Msg::StateError => ("에러", "Error"),
         Msg::StateConflict => ("충돌", "Conflict"),
+        Msg::StateConflictLevel => ("충돌 ({level}단계)", "Conflict (level {level})"),
         Msg::PetType => ("펫 종류", "Pet type"),
         Msg::PetSlime => ("슬라임", "Slime"),
         Msg::ConnectAgents => ("에이전트 연결", "Connect agents"),
@@ -282,6 +290,10 @@ Applications folder, then open it again. Pets and the menu keep working in the m
             "{agent}을(를) 연결하지 못했습니다",
             "Couldn't connect {agent}",
         ),
+        Msg::DisconnectFailedTitle => (
+            "{agent} 연결을 해제하지 못했습니다",
+            "Couldn't disconnect {agent}",
+        ),
         Msg::UpdateStepsTitle => ("새 버전으로 바꾸는 방법", "How to install the new version"),
         Msg::UpdateStepsBody => (
             "1. busypets를 종료합니다.\n2. 내려받은 새 버전을 Finder로 응용 프로그램 폴더에 끌어 옮깁니다.\n\
@@ -292,6 +304,7 @@ folder.\n3. Open the app once before you use your agents. If it's blocked, click
 in System Settings › Privacy & Security.",
         ),
         Msg::ContinueButton => ("다운로드 페이지 열기", "Open download page"),
+        Msg::AlreadyRunning => ("{app}가 이미 실행 중입니다", "{app} is already running"),
     };
     match lang {
         Lang::Ko => ko,
@@ -322,5 +335,21 @@ pub fn pet_label(pet: &str, lang: Lang) -> String {
     match pet {
         "slime" => tr(Msg::PetSlime, lang).to_string(),
         other => other.to_string(),
+    }
+}
+
+/// 상태 이름 문구(메뉴와 말풍선이 같이 쓴다).
+pub fn state_msg(state: PetState) -> Msg {
+    match state {
+        PetState::Idle => Msg::StateIdle,
+        PetState::Thinking => Msg::StateThinking,
+        PetState::Typing => Msg::StateTyping,
+        PetState::Building => Msg::StateBuilding,
+        PetState::Juggling => Msg::StateJuggling,
+        PetState::Conducting { .. } => Msg::StateConducting,
+        PetState::Waiting => Msg::StateWaiting,
+        PetState::Done => Msg::StateDone,
+        PetState::Error => Msg::StateError,
+        PetState::Conflict { .. } => Msg::StateConflict,
     }
 }

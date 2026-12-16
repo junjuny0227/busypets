@@ -21,15 +21,28 @@ pub fn config_path() -> PathBuf {
     data_dir().join("config.toml")
 }
 
-// hook 경로에서도 불리므로 macOS는 HOME만 읽는다.
-#[cfg(target_os = "macos")]
-fn platform_data_dir() -> PathBuf {
-    let home = std::env::var_os("HOME")
+/// 홈 폴더: `HOME`, 비었으면 `directories`. 둘 다 없으면 None(대체값은 부르는 쪽이 정한다).
+pub fn home_dir() -> Option<PathBuf> {
+    std::env::var_os("HOME")
         .filter(|h| !h.is_empty())
         .map(PathBuf::from)
         .or_else(|| directories::BaseDirs::new().map(|b| b.home_dir().to_path_buf()))
-        .unwrap_or_else(std::env::temp_dir);
-    home.join("Library/Application Support").join(APP_NAME)
+}
+
+/// 지금 실행 파일의 실제 경로(hook 명령에 넣는 값). 알 수 없으면 앱 이름.
+pub fn current_exe() -> PathBuf {
+    std::env::current_exe()
+        .and_then(|p| p.canonicalize())
+        .unwrap_or_else(|_| PathBuf::from(APP_NAME))
+}
+
+// hook 경로에서도 불리므로 macOS는 HOME만 읽는다.
+#[cfg(target_os = "macos")]
+fn platform_data_dir() -> PathBuf {
+    home_dir()
+        .unwrap_or_else(std::env::temp_dir)
+        .join("Library/Application Support")
+        .join(APP_NAME)
 }
 
 #[cfg(not(target_os = "macos"))]

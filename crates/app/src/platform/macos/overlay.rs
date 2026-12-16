@@ -159,18 +159,19 @@ impl OverlayWindow {
     }
 
     /// 주 모니터(`NSScreen.screens[0]`)의 `frame`(visibleFrame 아님) 아래쪽 `height_pt` 띠로 창을 옮긴다.
-    pub fn place_bottom_band(&self, height_pt: f64) -> BandGeometry {
+    /// 화면이 하나도 없으면(로그인 직후, 덮개 닫은 노트북 등) 옮기지 않고 None이다.
+    pub fn place_bottom_band(&self, height_pt: f64) -> Option<BandGeometry> {
         let mtm = MainThreadMarker::from(&*self.panel);
         let screens = NSScreen::screens(mtm);
-        let screen = screens.firstObject().expect("화면이 하나는 있다");
+        let screen = screens.firstObject()?;
         let sf = screen.frame();
         let rect = NSRect::new(sf.origin, NSSize::new(sf.size.width, height_pt));
         self.panel.setFrame_display(rect, true);
-        BandGeometry {
+        Some(BandGeometry {
             origin_pt: (rect.origin.x, rect.origin.y),
             size_pt: (rect.size.width, rect.size.height),
             scale_factor: screen.backingScaleFactor(),
-        }
+        })
     }
 
     /// 커서 위치(띠 왼쪽 위 원점 pt). 띠 밖이면 None. 클릭 통과 중에도 읽을 수 있다(권한 필요 없음).

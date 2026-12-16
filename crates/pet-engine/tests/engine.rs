@@ -13,7 +13,10 @@ use std::time::{Duration, Instant};
 use pet_agents::all_connectors;
 use pet_core::session::PetState;
 use pet_core::view::Snapshot;
-use pet_engine::{AppConfig, Engine, EngineConfig, ProcInfo, load_config, save_config};
+use pet_engine::{
+    AppConfig, ConfigError, Engine, EngineConfig, ProcInfo, load_config, save_config,
+    try_load_config,
+};
 use pet_ipc::{FORWARDED_ENV, HookRequest};
 use serde_json::{Value, json};
 use tempfile::TempDir;
@@ -876,6 +879,37 @@ fn config_round_trip() {
     assert_eq!(load_config(&path), AppConfig::default(), "broken TOML");
     std::fs::write(&path, "name_tags = \"yes\"").unwrap();
     assert_eq!(load_config(&path), AppConfig::default(), "wrong type");
+
+    // try_load_config는 같은 파일을 오류로 알려 준다(load_config는 위처럼 기본값).
+    assert!(matches!(
+        try_load_config(&path),
+        Err(ConfigError::Invalid(_))
+    ));
+    std::fs::write(&path, "name_tags = [not toml").unwrap();
+    assert!(matches!(
+        try_load_config(&path),
+        Err(ConfigError::Invalid(_))
+    ));
+    std::fs::write(&path, b"pet = \"\xff\"\n").unwrap();
+    assert!(matches!(try_load_config(&path), Err(ConfigError::NotUtf8)));
+    std::fs::write(&path, "").unwrap();
+    assert_eq!(
+        try_load_config(&path).unwrap(),
+        AppConfig::default(),
+        "empty"
+    );
+    std::fs::write(&path, "name_tags = true\n").unwrap();
+    assert_eq!(
+        try_load_config(&path).unwrap(),
+        AppConfig::default(),
+        "same as default"
+    );
+    std::fs::remove_file(&path).unwrap();
+    assert_eq!(
+        try_load_config(&path).unwrap(),
+        AppConfig::default(),
+        "missing"
+    );
 }
 
 /// 레포 정보와 프로세스 조회가 모두 200ms씩 걸리는 엔진을 `start_with`로 띄운다.

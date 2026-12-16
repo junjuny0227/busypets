@@ -33,6 +33,10 @@ fn repo_assets_load() {
     assert_eq!(pack.base_palette[0], 0x061412);
     assert_eq!(pack.agent_palettes.len(), 8);
     assert_eq!(pack.agent_palettes[1][4], 0x4796e6);
+    // 메뉴바 점과 이름표 점의 색: 본체 단계(4, pet.toml).
+    assert_eq!(pack.body_color(1), Some(0x4796e6));
+    assert_eq!(pack.body_color(0), Some(0x47c752));
+    assert_eq!(pack.body_color(8), None);
 
     assert_eq!(PetAnim::ALL.len(), 17);
     for anim in PetAnim::ALL {

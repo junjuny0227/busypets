@@ -11,6 +11,8 @@ use pet_core::session::WindowHint;
 pub const ENV_BUNDLE: &str = "__CFBundleIdentifier";
 pub const ENV_TERM_PROGRAM: &str = "TERM_PROGRAM";
 pub const ENV_ITERM_SESSION: &str = "ITERM_SESSION_ID";
+/// Terminal.app 탭 값. AppleScript로 읽을 속성이 없어 찾는 데는 쓰지 않는다(tty로 찾는다).
+pub const ENV_TERM_SESSION: &str = "TERM_SESSION_ID";
 pub const ENV_CMUX_WORKSPACE: &str = "CMUX_WORKSPACE_ID";
 pub const ENV_CMUX_SURFACE: &str = "CMUX_SURFACE_ID";
 pub const ENV_ORCA_TERMINAL: &str = "ORCA_TERMINAL_HANDLE";

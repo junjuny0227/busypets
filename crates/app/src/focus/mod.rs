@@ -15,6 +15,8 @@ use pet_core::event::{AgentId, SessionKey};
 use pet_core::session::WindowHint;
 use pet_core::view::SessionView;
 
+use crate::brand::APP_NAME;
+
 use self::ids::{TermIds, dev_tty, env_bundle_id, resolve, term_ids, valid_bundle_id};
 
 /// 창을 가져올 세션. snapshot의 `SessionInfo`로 만든다.
@@ -161,7 +163,7 @@ pub fn focus_chain(focusers: &[&dyn Focuser], t: &FocusTarget) -> FocusOutcome {
         }
         match f.focus(t) {
             Ok(()) => return FocusOutcome::Focused(f.name()),
-            Err(e) => eprintln!("busypets: focus {} failed: {e}", f.name()),
+            Err(e) => eprintln!("{APP_NAME}: focus {} failed: {e}", f.name()),
         }
     }
     FocusOutcome::NothingKnown
@@ -196,7 +198,7 @@ impl FocusWorker {
         let (tx, done) = mpsc::channel();
         let shared = slot.clone();
         std::thread::Builder::new()
-            .name("busypets-focus".into())
+            .name(format!("{APP_NAME}-focus"))
             .spawn(move || worker_loop(&shared, &tx, run))
             .expect("spawn focus thread");
         FocusWorker { slot, done }

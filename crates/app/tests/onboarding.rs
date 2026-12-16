@@ -6,7 +6,8 @@ use std::path::{Path, PathBuf};
 use busypets::l10n::{Lang, agent_note};
 use busypets::onboarding::{
     LaunchPlace, Onboarding, apply_choice, apply_reinstall, connect, disconnect_all,
-    first_run_text, launch_place, move_text, onboarding_plan, stale_agents,
+    first_run_text, inside_app_bundle, launch_place, move_text, onboarding_plan, stale_agents,
+    startup_plan,
 };
 use busypets::ui::menu_model::AgentRow;
 use pet_agents::{Capability, all_connectors};
@@ -218,6 +219,45 @@ fn move_text_asks_for_finder_drag_only() {
             assert!(!body.contains(bad), "{lang:?}: {bad}");
         }
     }
+}
+
+#[test]
+fn broken_config_skips_first_run() {
+    // 설정 파일이 틀려 기본값(onboarded = false)으로 돌 때: 첫 실행 알림·로그인 항목 켜기·설정 저장을 하지 않는다.
+    let home = Path::new(HOME);
+    let place = launch_place(&app_exe(home), home);
+    let agents = [row(AgentId::Claude, true, false)];
+    assert!(matches!(
+        startup_plan(&place, &AppConfig::default(), false, &agents, &[], home),
+        Onboarding::AskToConnect { .. }
+    ));
+    assert_eq!(
+        startup_plan(&place, &AppConfig::default(), true, &agents, &[], home),
+        Onboarding::Nothing
+    );
+    // 앱을 옮긴 뒤의 다시 설치는 그대로다.
+    assert!(matches!(
+        startup_plan(
+            &place,
+            &AppConfig::default(),
+            true,
+            &agents,
+            &[AgentId::Claude],
+            home
+        ),
+        Onboarding::Reinstall { .. }
+    ));
+}
+
+#[test]
+fn app_bundle_component_is_detected() {
+    assert!(inside_app_bundle(Path::new(
+        "/Users/dev/Downloads/busypets.app/Contents/MacOS/busypets"
+    )));
+    assert!(!inside_app_bundle(Path::new(
+        "/Users/dev/busypets/target/debug/busypets"
+    )));
+    assert!(!inside_app_bundle(Path::new("/Users/dev/app/busypets")));
 }
 
 #[test]

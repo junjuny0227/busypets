@@ -44,20 +44,22 @@ pub fn launch_place(exe: &Path, home: &Path) -> LaunchPlace {
     {
         return LaunchPlace::Translocated;
     }
-    let in_app_bundle = |rest: &Path| {
-        rest.components().any(|c| match c {
-            Component::Normal(n) => Path::new(n).extension().is_some_and(|e| e == "app"),
-            _ => false,
-        })
-    };
     for root in [PathBuf::from("/Applications"), home.join("Applications")] {
         if let Ok(rest) = exe.strip_prefix(&root)
-            && in_app_bundle(rest)
+            && inside_app_bundle(rest)
         {
             return LaunchPlace::Applications;
         }
     }
     LaunchPlace::Elsewhere(exe.to_path_buf())
+}
+
+/// 경로에 `.app` 성분이 있는가(번들 안의 실행 파일).
+pub fn inside_app_bundle(path: &Path) -> bool {
+    path.components().any(|c| match c {
+        Component::Normal(n) => Path::new(n).extension().is_some_and(|e| e == "app"),
+        _ => false,
+    })
 }
 
 /// 시작할 때 할 일.
@@ -121,6 +123,27 @@ pub fn onboarding_plan(
         agents: stale.to_vec(),
         notes,
     }
+}
+
+/// 앱 시작 때의 [`onboarding_plan`]. 설정 파일을 읽지 못해 기본값으로 도는 중이면(`config_error`) 첫 실행으로
+/// 보지 않는다: 첫 실행 알림, 로그인 항목 켜기, `onboarded` 저장을 하지 않는다(깨진 파일의 `onboarded`는 알 수
+/// 없다). 앱을 옮긴 뒤의 다시 설치와 옮기기 안내는 그대로 한다.
+pub fn startup_plan(
+    place: &LaunchPlace,
+    cfg: &AppConfig,
+    config_error: bool,
+    agents: &[AgentRow],
+    stale: &[AgentId],
+    home: &Path,
+) -> Onboarding {
+    if config_error {
+        let assumed = AppConfig {
+            onboarded: true,
+            ..cfg.clone()
+        };
+        return onboarding_plan(place, &assumed, agents, stale, home);
+    }
+    onboarding_plan(place, cfg, agents, stale, home)
 }
 
 /// 첫 실행 알림에서 체크한 에이전트만 남긴다(계획의 순서대로). 첫 실행 계획이 아니면 빈 목록.

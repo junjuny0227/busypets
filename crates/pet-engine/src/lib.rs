@@ -15,7 +15,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use pet_agents::Connector;
 use pet_ipc::{HookReply, Server, ServerHandle, socket_path};
 
-pub use config::{AppConfig, load_config, save_config};
+pub use config::{AppConfig, ConfigError, load_config, save_config, try_load_config};
 pub use engine::{Engine, EngineConfig, ProcInfo, default_proc_info};
 
 /// tick 간격.

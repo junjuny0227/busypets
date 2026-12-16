@@ -6,7 +6,7 @@ mod cli;
 mod hook;
 
 use std::io::Write;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::ExitCode;
 use std::time::Duration;
 
@@ -136,10 +136,8 @@ fn status() -> ExitCode {
     let data = paths::data_dir();
     let socket = socket_path(&data);
     let running = app_answers(&socket);
-    let home = home_dir();
-    let exe = std::env::current_exe()
-        .and_then(|p| p.canonicalize())
-        .unwrap_or_else(|_| PathBuf::from(APP_NAME));
+    let home = paths::home_dir();
+    let exe = paths::current_exe();
 
     let mut out = String::new();
     out += &format!("{APP_NAME} {}\n", env!("CARGO_PKG_VERSION"));
@@ -196,13 +194,6 @@ fn app_answers(socket: &Path) -> bool {
 
 fn read_snapshot_file(data: &Path) -> Option<Snapshot> {
     serde_json::from_slice(&std::fs::read(data.join(SNAPSHOT_FILE)).ok()?).ok()
-}
-
-fn home_dir() -> Option<PathBuf> {
-    std::env::var_os("HOME")
-        .filter(|h| !h.is_empty())
-        .map(PathBuf::from)
-        .or_else(|| directories::BaseDirs::new().map(|b| b.home_dir().to_path_buf()))
 }
 
 fn yes_no(b: bool) -> &'static str {

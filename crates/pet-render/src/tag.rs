@@ -33,11 +33,19 @@ pub const BUBBLE_TAIL_MARGIN: i32 = BUBBLE_RADIUS as i32 + BUBBLE_TAIL_H as i32;
 const BUBBLE_FILL: u32 = 0xffffff;
 const BUBBLE_INK: u32 = 0x222034;
 
+/// 이름표 이미지 크기(1배율 px). [`render_tag`]가 만드는 이미지와 같고, 무대 배치(`Stage::set_tag_measure`)도
+/// 이것으로 잰다.
+pub fn tag_size(text: &TextRenderer, label: &str) -> (u32, u32) {
+    let (tw, th) = text.measure(label);
+    (
+        TAG_PAD_X + TAG_DOT + TAG_GAP + tw + TAG_PAD_X,
+        th + 2 * TAG_PAD_Y,
+    )
+}
+
 /// 이름표: 어두운 반투명 알약 배경, 왼쪽에 에이전트 색(`dot_color`, `0xRRGGBB`) 점, 그 오른쪽에 흰 글자.
 pub fn render_tag(text: &TextRenderer, label: &str, dot_color: u32) -> Rgba {
-    let (tw, th) = text.measure(label);
-    let w = TAG_PAD_X + TAG_DOT + TAG_GAP + tw + TAG_PAD_X;
-    let h = th + 2 * TAG_PAD_Y;
+    let (w, h) = tag_size(text, label);
     let mut img = blank(w, h);
 
     let bg = premultiply(TAG_BG, TAG_BG_ALPHA);

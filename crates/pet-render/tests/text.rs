@@ -2,7 +2,9 @@
 
 use std::path::Path;
 
-use pet_render::tag::{TAG_DOT, TAG_GAP, TAG_PAD_X, place_bubble, render_bubble, render_tag};
+use pet_render::tag::{
+    TAG_DOT, TAG_GAP, TAG_PAD_X, place_bubble, render_bubble, render_tag, tag_size,
+};
 use pet_render::text::{GALMURI11_PX, TextRenderer};
 
 fn font_bytes() -> Vec<u8> {
@@ -108,6 +110,8 @@ fn tag_image_contains_text() {
     assert!(tag.w > tw + TAG_DOT + TAG_GAP + TAG_PAD_X);
     assert_eq!(tag.w, tw + TAG_DOT + TAG_GAP + 2 * TAG_PAD_X);
     assert!(tag.h > th);
+    // 무대 배치가 쓰는 크기와 이미지 크기가 같다.
+    assert_eq!(tag_size(&t, label), (tag.w, tag.h));
     // 글자(흰색, 불투명)와 점(에이전트 색)이 있다.
     let has = |rgb: [u8; 3]| {
         tag.px

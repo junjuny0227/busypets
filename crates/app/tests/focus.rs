@@ -11,7 +11,10 @@ use busypets::focus::ids::{TermIds, dev_tty, iterm_uuid, term_ids, valid_id};
 use busypets::focus::{
     FocusError, FocusOutcome, FocusTarget, FocusWorker, Focuser, Method, focus_chain,
 };
-use busypets::ui::overlay_view::{HoverChange, NOTHING_KNOWN_BUBBLE_MS, Pointer, focus_request};
+use busypets::ui::overlay_view::{
+    HOVER_DELAY_MS, HoverChange, NOTHING_KNOWN_BUBBLE_MS, Pointer, focus_request, on_focus_done,
+    on_pet_click,
+};
 use pet_core::event::{AgentId, SessionKey};
 use pet_core::session::{GuiApp, PetState, SessionInfo, WindowHint};
 use pet_core::view::SessionView;
@@ -330,11 +333,26 @@ fn nothing_known_shows_bubble() {
     assert_eq!(focus_chain(&refs, &t), FocusOutcome::NothingKnown);
     assert!(calls.borrow().is_empty());
 
-    // OverlayView는 결과를 받으면 그 펫 말풍선을 3초 띄운다(커서가 펫 밖이어도).
+    // OverlayView::tick은 결과마다 on_focus_done을 부른다: 그려진 펫이면 그 펫 말풍선을 3초 띄운다(커서가 펫 밖이어도).
     let k = key("a");
-    let mut p = Pointer::new();
     let t0 = 10_000;
-    assert_eq!(p.pin_bubble(&k, t0), HoverChange::Show(k.clone()));
+    let mut p = Pointer::new();
+    // 창을 가져왔으면 말풍선이 없다.
+    assert_eq!(
+        on_focus_done(&mut p, &k, &FocusOutcome::Focused("iterm"), true, t0),
+        HoverChange::None
+    );
+    assert!(p.bubble().is_none());
+    assert_eq!(
+        on_focus_done(&mut p, &k, &FocusOutcome::NothingKnown, false, t0),
+        HoverChange::None,
+        "사라진 펫"
+    );
+    assert!(p.bubble().is_none());
+    assert_eq!(
+        on_focus_done(&mut p, &k, &FocusOutcome::NothingKnown, true, t0),
+        HoverChange::Show(k.clone())
+    );
     assert_eq!(p.bubble().map(|b| &b.key), Some(&k));
     assert_eq!(
         p.hover_deadline(),
@@ -432,17 +450,31 @@ fn click_on_pet_requests_focus_not_bubble() {
     .into_iter()
     .collect();
 
-    let p = Pointer::new();
+    // OverlayView::on_click이 쓰는 on_pet_click: 누른 펫의 창 가져오기 요청을 내고 말풍선은 열지 않는다.
+    let mut p = Pointer::new();
     for (k, x) in [(&a, 100.0), (&b, 300.0)] {
-        let clicked = p.on_click(&placed, x, 172.0, 2.0);
+        let (clicked, req) = on_pet_click(&mut p, &placed, x, 172.0, 2.0, &views);
         assert_eq!(clicked.as_ref(), Some(k));
-        let (rk, t) = focus_request(clicked.as_ref(), &views).expect("요청 하나");
+        let (rk, t) = req.expect("요청 하나");
         assert_eq!(&rk, k);
         assert_eq!(t.agent, AgentId::Claude);
         assert_eq!(t.cwd, PathBuf::from("/Users/dev/work/a"));
         // 클릭은 말풍선을 열지 않는다.
         assert!(p.bubble().is_none());
     }
+    // hover로 뜬 말풍선은 펫을 눌러도 그대로다(닫지도 바꾸지도 않는다).
+    p.on_cursor(&placed, Some((300.0, 172.0)), 2.0, 0);
+    p.on_cursor(&placed, Some((300.0, 172.0)), 2.0, HOVER_DELAY_MS);
+    assert_eq!(p.bubble().map(|bb| &bb.key), Some(&b));
+    let (clicked, req) = on_pet_click(&mut p, &placed, 100.0, 172.0, 2.0, &views);
+    assert_eq!(clicked.as_ref(), Some(&a));
+    assert_eq!(req.map(|r| r.0).as_ref(), Some(&a));
+    assert_eq!(p.bubble().map(|bb| &bb.key), Some(&b));
+    // 빈 곳 클릭은 요청이 없다.
+    assert_eq!(
+        on_pet_click(&mut p, &placed, 200.0, 172.0, 2.0, &views),
+        (None, None)
+    );
     let (_, t) = focus_request(Some(&a), &views).unwrap();
     assert_eq!(t.hint, h);
     // 충돌 펫은 식별값이 없어도 요청을 낸다(결과가 NothingKnown이면 말풍선).
@@ -512,7 +544,7 @@ fn codex_prefers_tui_and_drops_mismatched_env() {
         vec![Method::TerminalApp, Method::Activate]
     );
 
-    // TUI가 같은 터미널(iTerm2)이면 환경 변수 식별값을 남긴다.
+    // TUI가 데몬을 띄운 그 탭(같은 앱, 같은 tty)이면 환경 변수 식별값을 남긴다.
     let procs = FakeProcs(vec![tui(
         503,
         "/Users/dev/work/a",
@@ -531,6 +563,62 @@ fn codex_prefers_tui_and_drops_mismatched_env() {
     // Codex가 아니면 그대로다.
     let t = target(AgentId::Claude, daemon_hint());
     assert_eq!(codex_target(&t, &procs), t);
+}
+
+#[test]
+fn codex_same_app_other_tty_drops_tab_ids() {
+    // TUI가 데몬과 같은 iTerm2의 다른 탭에 있다. 데몬 탭의 UUID를 믿으면 데몬 탭을 앞으로 가져온다.
+    let t = target(AgentId::Codex, daemon_hint());
+    let procs = FakeProcs(vec![tui(
+        504,
+        "/Users/dev/work/a",
+        "ttys005",
+        Some(app(10, ITERM_BUNDLE)),
+    )]);
+    let out = codex_target(&t, &procs);
+    assert_eq!(out.hint.tty.as_deref(), Some("ttys005"));
+    assert_eq!(out.hint.agent_pid, Some(504));
+    assert!(
+        !out.hint.env.contains_key("ITERM_SESSION_ID"),
+        "{:?}",
+        out.hint.env
+    );
+    // 탭은 tty로 찾는다.
+    assert_eq!(term_ids(&out.hint), vec![TermIds::Iterm { uuid: None }]);
+
+    // cmux·Orca의 탭 식별값도 지운다(탭을 찾을 수 없으니 앱 활성화로 간다).
+    for (bundle, keys) in [
+        (
+            "com.cmuxterm.app",
+            &[("CMUX_WORKSPACE_ID", "ws-1"), ("CMUX_SURFACE_ID", "sf-1")][..],
+        ),
+        (
+            "com.stablyai.orca",
+            &[("ORCA_TERMINAL_HANDLE", "term_1")][..],
+        ),
+        ("com.apple.Terminal", &[("TERM_SESSION_ID", "w0t0p0:x")][..]),
+    ] {
+        let mut env: Vec<(&str, &str)> = vec![("__CFBundleIdentifier", bundle)];
+        env.extend_from_slice(keys);
+        let mut h = hint(&env);
+        h.tty = Some("ttys001".into());
+        h.gui_app = Some(app(30, bundle));
+        let t = target(AgentId::Codex, h);
+        let procs = FakeProcs(vec![tui(
+            505,
+            "/Users/dev/work/a",
+            "ttys006",
+            Some(app(30, bundle)),
+        )]);
+        let out = codex_target(&t, &procs);
+        for (k, _) in keys {
+            assert!(!out.hint.env.contains_key(*k), "{bundle}: {k} 남음");
+        }
+        assert_eq!(
+            out.hint.env.get("__CFBundleIdentifier").map(String::as_str),
+            Some(bundle)
+        );
+    }
 }
 
 #[test]

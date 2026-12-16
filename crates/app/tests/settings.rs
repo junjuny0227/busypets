@@ -3,7 +3,9 @@
 use std::path::Path;
 use std::time::{Duration, SystemTime};
 
-use busypets::app::{Step, assets_dir_from, duplicate_launch_message, startup_order};
+use busypets::app::{
+    DEFAULT_PET, Step, assets_dir_from, duplicate_launch_message, overlay_pet, startup_order,
+};
 use busypets::l10n::Lang;
 use busypets::settings_watch::reload_if_changed;
 use pet_engine::AppConfig;
@@ -142,6 +144,16 @@ fn duplicate_launch_message_mentions_overflow() {
             .0
             .contains("already running")
     );
+}
+
+#[test]
+fn unknown_pet_falls_back_to_slime() {
+    let assets = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets");
+    assert_eq!(overlay_pet(&assets, "slime"), "slime");
+    for bad in ["cat", "", "..", "../pets/slime", "slime/../slime"] {
+        assert_eq!(overlay_pet(&assets, bad), DEFAULT_PET, "{bad:?}");
+    }
+    assert_eq!(DEFAULT_PET, "slime");
 }
 
 #[test]
