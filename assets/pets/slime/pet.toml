@@ -9,7 +9,7 @@ base_palette = ["#061412", "#0b2f2b", "#12594a", "#1f8f4f", "#47c752", "#a6f06a"
 
 # 에이전트 색 0–7(0 = base_palette). 1–6은 계획 1 시안(eff3f4f:spikes/assets.sh) 그대로, 7 빨강은 Task 8에서 새로 정했다
 # (색상 356°: 분홍 4(323°)·주황 3(29°) 사이에서 순수 빨강 쪽으로, 본체 단계 4를 한 단계 어둡게 해 주황과 밝기도 벌렸다).
-# Task 8 초안 — 사용자 확인 전이다(art/review/slime/idle/palettes-dark|light.png).
+# Task 8 확정(2026-12-16 사용자 승인, art/APPROVALS.md "palettes"). 확인 이미지: art/review/slime/idle/palettes-dark|light.png.
 agent_palettes = [
   ["#061412", "#0b2f2b", "#12594a", "#1f8f4f", "#47c752", "#a6f06a", "#f0ffd2"], # 0 초록
   ["#060a1a", "#0b1a3f", "#123a7a", "#1f62b8", "#4796e6", "#a6d4ff", "#f0f8ff"], # 1 파랑
