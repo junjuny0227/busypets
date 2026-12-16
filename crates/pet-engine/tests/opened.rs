@@ -7,8 +7,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use pet_core::event::{AgentId, SessionKey};
 use pet_engine::opened::{
-    OpenProcs, OpenSource, OpenWatcher, Opened, POLL_MS, default_sources, is_uuid,
-    parse_crash_name, parse_inuse_lock, read_head, workspace_cwd,
+    OPEN_GRACE_MS, OpenProcs, OpenSource, OpenWatcher, Opened, POLL_MS, default_sources,
+    is_app_data_dir, is_uuid, parse_crash_name, parse_inuse_lock, read_head, workspace_cwd,
 };
 
 const UUID_A: &str = "01a27d90-ce7e-7b42-8c50-19ded702155b";
@@ -44,6 +44,9 @@ impl Fake {
                 codex_tui,
             },
         );
+    }
+    fn remove(&self, pid: u32) {
+        self.0.lock().unwrap().remove(&pid);
     }
 }
 
@@ -208,7 +211,8 @@ fn codex_ref_file_opens_session_with_tui_pid() {
     settle();
     std::fs::write(d.codex.join(UUID_A), "").unwrap();
     std::fs::write(d.codex.join(".coordination.lock"), "").unwrap();
-    let got = w.poll(POLL_MS);
+    assert!(w.poll(POLL_MS).is_empty(), "waits for the grace");
+    let got = w.poll(POLL_MS + OPEN_GRACE_MS);
     assert_eq!(
         got,
         vec![Opened {
@@ -219,7 +223,7 @@ fn codex_ref_file_opens_session_with_tui_pid() {
         }]
     );
     // 같은 파일은 다시 내지 않는다.
-    assert!(w.poll(2 * POLL_MS).is_empty());
+    assert!(w.poll(2 * POLL_MS + OPEN_GRACE_MS).is_empty());
 }
 
 #[test]
@@ -262,7 +266,11 @@ fn poll_waits_for_interval() {
     settle();
     std::fs::write(d.codex.join(UUID_A), "").unwrap();
     assert!(w.poll(POLL_MS + 1).is_empty(), "too soon");
-    assert_eq!(w.poll(2 * POLL_MS).len(), 1);
+    assert!(
+        w.poll(2 * POLL_MS).is_empty(),
+        "found, waiting for the grace"
+    );
+    assert_eq!(w.poll(2 * POLL_MS + OPEN_GRACE_MS).len(), 1);
 }
 
 fn copilot_session(d: &Dirs, id: &str, pid: Option<u32>, cwd: &Path, client: &str) {
@@ -286,7 +294,8 @@ fn copilot_session_dir_opens_session() {
     let mut w = watcher(&d, &procs);
     settle();
     copilot_session(&d, UUID_B, Some(300), &d.lab, "github/cli");
-    let got = w.poll(POLL_MS);
+    assert!(w.poll(POLL_MS).is_empty());
+    let got = w.poll(POLL_MS + OPEN_GRACE_MS);
     assert_eq!(
         got,
         vec![Opened {
@@ -309,7 +318,9 @@ fn copilot_waits_for_inuse_lock() {
     assert!(w.poll(POLL_MS).is_empty());
     // 폴더 안 파일은 상위 폴더 mtime을 바꾸지 않는다: 기다리는 항목으로 다시 본다.
     std::fs::write(d.copilot.join(UUID_B).join("inuse.300.lock"), "300").unwrap();
-    assert_eq!(w.poll(2 * POLL_MS).len(), 1);
+    let mut got = w.poll(2 * POLL_MS);
+    got.extend(w.poll((2 * POLL_MS).max(POLL_MS + OPEN_GRACE_MS)));
+    assert_eq!(got.len(), 1);
 }
 
 #[test]
@@ -323,6 +334,7 @@ fn copilot_headless_and_other_clients_are_skipped() {
     copilot_session(&d, UUID_B, Some(300), &d.lab, "github/cli");
     copilot_session(&d, UUID_A, Some(301), &d.lab, "vscode/other");
     assert!(w.poll(POLL_MS).is_empty());
+    assert!(w.poll(POLL_MS + OPEN_GRACE_MS).is_empty());
 }
 
 #[test]
@@ -341,7 +353,8 @@ fn agy_crash_file_opens_pid_session() {
     settle();
     std::fs::write(d.agy.join("crash_400_7456dafd.log"), "").unwrap();
     std::fs::write(d.agy.join("crash_401_aaaa.log"), "").unwrap();
-    let got = w.poll(POLL_MS);
+    assert!(w.poll(POLL_MS).is_empty());
+    let got = w.poll(POLL_MS + OPEN_GRACE_MS);
     assert_eq!(
         got,
         vec![Opened {
@@ -363,4 +376,127 @@ fn gone_process_is_dropped() {
     std::fs::write(d.agy.join("crash_999_x.log"), "").unwrap();
     assert!(w.poll(POLL_MS).is_empty());
     assert!(w.poll(POLL_MS + 20_000).is_empty());
+}
+
+/// Orca가 사용량을 읽으려고 agy를 띄우는 폴더(2026-12-17 실측).
+const ORCA_PROBE: &str = "/Users/dev/Library/Application Support/orca/rate-limit-pty-cwd";
+
+#[test]
+fn app_data_dir_rule() {
+    for p in [
+        ORCA_PROBE,
+        "/Users/dev/Library/Application Support/Some App",
+        "/Users/dev/Library/Caches/com.example.app/tmp",
+        "/Users/dev/Library/Containers/com.example.app/Data",
+        "/Users/dev/Library/Group Containers/group.example/x",
+        "/Library/Application Support/Vendor",
+        "/Users/dev/Library/Caches",
+    ] {
+        assert!(is_app_data_dir(Path::new(p)), "{p}");
+    }
+    for p in [
+        "/Users/dev/Developer/project",
+        "/Users/dev/Library",
+        "/Users/dev/Library/Mobile Documents/com~apple~CloudDocs/project",
+        "/Users/dev/code/Library/Caches/x",
+        "/Users/dev",
+        "/",
+        "Library/Caches/x",
+    ] {
+        assert!(!is_app_data_dir(Path::new(p)), "{p}");
+    }
+}
+
+#[test]
+fn app_data_cwd_sessions_are_skipped() {
+    let d = dirs();
+    let procs = Fake::default();
+    // pty로 띄워 대화형처럼 보이는 agy(`-p` 없음)와 앱 캐시 폴더의 Copilot.
+    procs.add(400, now_us(), Path::new(ORCA_PROBE), "agy", false);
+    procs.add(300, now_us(), Path::new("/elsewhere"), "copilot", false);
+    let mut w = watcher(&d, &procs);
+    settle();
+    std::fs::write(d.agy.join("crash_400_x.log"), "").unwrap();
+    copilot_session(
+        &d,
+        UUID_B,
+        Some(300),
+        Path::new("/Users/dev/Library/Caches/some.app/run"),
+        "github/cli",
+    );
+    assert!(w.poll(POLL_MS).is_empty());
+    assert!(w.poll(POLL_MS + OPEN_GRACE_MS).is_empty());
+    assert!(w.poll(POLL_MS + 10 * OPEN_GRACE_MS).is_empty());
+}
+
+#[test]
+fn exit_within_grace_never_shown() {
+    let d = dirs();
+    let procs = Fake::default();
+    procs.add(400, now_us(), &d.lab, "agy", false);
+    let mut w = watcher(&d, &procs);
+    settle();
+    std::fs::write(d.agy.join("crash_400_x.log"), "").unwrap();
+    assert!(w.poll(POLL_MS).is_empty());
+    // 기다리는 사이 끝났다(짧은 탐침).
+    procs.remove(400);
+    assert!(w.poll(POLL_MS + OPEN_GRACE_MS).is_empty());
+    assert!(w.poll(POLL_MS + 10 * OPEN_GRACE_MS).is_empty());
+}
+
+#[test]
+fn reused_pid_within_grace_never_shown() {
+    let d = dirs();
+    let procs = Fake::default();
+    let start = now_us();
+    procs.add(400, start, &d.lab, "agy", false);
+    let mut w = watcher(&d, &procs);
+    settle();
+    std::fs::write(d.agy.join("crash_400_x.log"), "").unwrap();
+    assert!(w.poll(POLL_MS).is_empty());
+    procs.add(400, start + 5_000_000, &d.lab, "vim", false);
+    assert!(w.poll(POLL_MS + OPEN_GRACE_MS).is_empty());
+}
+
+#[test]
+fn living_past_grace_is_shown_once() {
+    let d = dirs();
+    let procs = Fake::default();
+    procs.add(400, now_us(), &d.lab, "agy", false);
+    let mut w = watcher(&d, &procs);
+    settle();
+    std::fs::write(d.agy.join("crash_400_x.log"), "").unwrap();
+    assert!(w.poll(POLL_MS).is_empty());
+    // 기다림은 폴더를 보는 간격과 따로 부를 때마다 확인한다.
+    assert!(w.poll(POLL_MS + OPEN_GRACE_MS - 1).is_empty());
+    let got = w.poll(POLL_MS + OPEN_GRACE_MS);
+    assert_eq!(got.len(), 1);
+    assert_eq!(got[0].key, key(AgentId::Antigravity, "pid-400"));
+    assert!(w.poll(POLL_MS + 3 * OPEN_GRACE_MS).is_empty());
+}
+
+#[test]
+fn take_held_by_key_or_pid() {
+    let d = dirs();
+    let procs = Fake::default();
+    procs.add(400, now_us(), &d.lab, "agy", false);
+    procs.add(300, now_us(), &d.lab, "copilot", false);
+    let mut w = watcher(&d, &procs);
+    settle();
+    std::fs::write(d.agy.join("crash_400_x.log"), "").unwrap();
+    copilot_session(&d, UUID_B, Some(300), &d.lab, "github/cli");
+    assert!(w.poll(POLL_MS).is_empty());
+    // 다른 에이전트의 같은 pid는 아니다.
+    assert_eq!(w.take_held(&key(AgentId::Codex, "x"), Some(400)), None);
+    // agy hook은 대화 id로 오지만 agy pid가 같다.
+    let agy = w.take_held(&key(AgentId::Antigravity, "conv-1"), Some(400));
+    assert_eq!(
+        agy.map(|o| o.key),
+        Some(key(AgentId::Antigravity, "pid-400"))
+    );
+    // Copilot hook은 같은 세션 id로 온다.
+    let cop = w.take_held(&key(AgentId::Copilot, UUID_B), None);
+    assert_eq!(cop.map(|o| o.pid), Some(300));
+    // 꺼낸 세션은 기다림이 끝나도 다시 내지 않는다.
+    assert!(w.poll(POLL_MS + OPEN_GRACE_MS).is_empty());
 }

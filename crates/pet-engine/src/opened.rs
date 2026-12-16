@@ -16,6 +16,11 @@
 //!   SessionStart(같은 agy pid)는 `TrackerConfig::rekey_by_pid`로 이 펫에 이어 붙는다.
 //!
 //! 비용: `POLL_MS`마다 폴더 셋의 mtime만 본다. 바뀐 폴더만 읽고, 앱을 켜기 전에 있던 항목은 무시한다.
+//!
+//! 다른 앱이 뒤에서 띄운 짧은 실행(2026-12-17 실측: Orca가 `~/Library/Application Support/orca/
+//! rate-limit-pty-cwd`에서 pty로 agy를 5–7분마다 띄워 사용량을 읽는다)은 대화형처럼 보여도 펫을 만들지
+//! 않는다. 앱 데이터 폴더(`is_app_data_dir`)에서 연 세션은 버리고, 찾은 세션은 `OPEN_GRACE_MS` 동안
+//! 프로세스가 살아 있을 때만 낸다. 그 사이 같은 세션의 hook이 오면 엔진이 `take_held`로 곧바로 띄운다.
 
 use std::collections::{HashMap, HashSet};
 use std::fs::File;
@@ -31,6 +36,10 @@ pub const OPEN_WATCH_ENABLED: bool = true;
 pub const POLL_MS: u64 = 2_000;
 /// 아직 풀 수 없는 항목(Copilot lock이 아직 없음, 프로세스를 아직 못 찾음)을 다시 보는 시간.
 pub const PENDING_MS: u64 = 10_000;
+/// 찾은 세션을 내기 전 프로세스가 살아 있는지 기다리는 시간. 그 안에 끝난 실행은 펫을 만들지 않는다.
+/// 2026-12-17 실측(Orca agy 탐침 359번): 수명 중앙값 3.3초, 90%가 5.0초 안. 대화형 세션의 펫은 이만큼
+/// 늦게 뜨지만 첫 hook이 오면 곧바로 뜬다.
+pub const OPEN_GRACE_MS: u64 = 3_000;
 /// 감시가 만든 SessionStart의 `source`.
 pub const OPEN_SOURCE: &str = "busypets-open";
 /// `workspace.yaml`에서 읽는 최대 바이트.
@@ -100,6 +109,39 @@ pub struct Opened {
     pub pid: u32,
     /// `pid`의 시작 시각(pid 재사용 판별).
     pub start_us: u64,
+}
+
+/// 앱이 자기 데이터를 두는 폴더(`~/Library/{Application Support,Caches,Containers,Group Containers}/…`,
+/// `/Library/{Application Support,Caches}/…`) 안인가. 사람이 프로젝트를 여는 곳이 아니므로 이 cwd의
+/// 에이전트 세션은 다른 앱이 뒤에서 띄운 실행으로 보고 펫을 만들지 않는다(감시와 hook 모두).
+pub fn is_app_data_dir(cwd: &Path) -> bool {
+    use std::path::Component;
+    let parts: Vec<&std::ffi::OsStr> = cwd
+        .components()
+        .filter_map(|c| match c {
+            Component::Normal(s) => Some(s),
+            _ => None,
+        })
+        .collect();
+    if !cwd.is_absolute() {
+        return false;
+    }
+    // `/Library/…` 또는 `/Users/<이름>/Library/…`.
+    let lib = match parts.as_slice() {
+        [l, ..] if *l == "Library" => 0,
+        [u, _, l, ..] if *u == "Users" && *l == "Library" => 2,
+        _ => return false,
+    };
+    parts.get(lib + 1).is_some_and(|d| {
+        [
+            "Application Support",
+            "Caches",
+            "Containers",
+            "Group Containers",
+        ]
+        .iter()
+        .any(|n| d == n)
+    })
 }
 
 /// `8-4-4-4-12` 16진수 uuid인가.
@@ -200,6 +242,8 @@ pub struct OpenWatcher {
     last_poll_ms: Option<u64>,
     /// 이미 세션을 준 Codex TUI(pid → 시작 시각).
     claimed: HashMap<u32, u64>,
+    /// 찾았지만 `OPEN_GRACE_MS`를 기다리는 세션과 처음 본 시각.
+    held: Vec<(Opened, u64)>,
 }
 
 impl OpenWatcher {
@@ -224,23 +268,26 @@ impl OpenWatcher {
             started_us: micros(SystemTime::now()),
             last_poll_ms: None,
             claimed: HashMap::new(),
+            held: Vec::new(),
         }
     }
 
-    /// `POLL_MS`가 지났으면 폴더를 보고 새로 열린 세션을 돌려준다.
+    /// 기다리던 세션 중 `OPEN_GRACE_MS`가 지나도록 프로세스가 살아 있는 것을 돌려주고(부를 때마다),
+    /// `POLL_MS`가 지났으면 폴더를 보고 새로 찾은 세션을 기다리게 둔다.
     pub fn poll(&mut self, now_ms: u64) -> Vec<Opened> {
+        let mut out = self.release(now_ms);
         if self
             .last_poll_ms
             .is_some_and(|t| now_ms < t.saturating_add(POLL_MS))
         {
-            return Vec::new();
+            return out;
         }
         self.last_poll_ms = Some(now_ms);
         let procs = &self.procs;
         self.claimed
             .retain(|pid, start| procs.start_us(*pid) == Some(*start));
 
-        let mut out = Vec::new();
+        let mut found = Vec::new();
         for i in 0..self.watched.len() {
             let mtime = dir_mtime(&self.watched[i].src.dir);
             if mtime != self.watched[i].mtime {
@@ -267,14 +314,38 @@ impl OpenWatcher {
                 let w = &mut self.watched[i];
                 match res {
                     Resolve::Later if now_ms.saturating_sub(first) < PENDING_MS => continue,
-                    Resolve::Open(o) => out.push(o),
+                    Resolve::Open(o) => found.push((o, first)),
                     _ => {}
                 }
                 w.pending.remove(&name);
                 w.seen.insert(name);
             }
         }
+        self.held.extend(found);
+        out.extend(self.release(now_ms));
         out
+    }
+
+    /// 기다리는 세션 중 그 키(또는 같은 에이전트의 같은 pid)의 것을 꺼낸다. 엔진이 hook을 받으면 불러
+    /// 기다리지 않고 펫을 띄운다(hook이 왔으면 사람이 쓰는 세션이다).
+    pub fn take_held(&mut self, key: &SessionKey, pid: Option<u32>) -> Option<Opened> {
+        let i = self
+            .held
+            .iter()
+            .position(|(o, _)| &o.key == key || (o.key.agent == key.agent && Some(o.pid) == pid))?;
+        Some(self.held.remove(i).0)
+    }
+
+    /// 프로세스가 끝났으면(시작 시각이 다르면 pid 재사용) 버리고, `OPEN_GRACE_MS`가 지났으면 낸다.
+    fn release(&mut self, now_ms: u64) -> Vec<Opened> {
+        let procs = &self.procs;
+        self.held
+            .retain(|(o, _)| procs.start_us(o.pid) == Some(o.start_us));
+        let (ready, wait): (Vec<_>, Vec<_>) = std::mem::take(&mut self.held)
+            .into_iter()
+            .partition(|(_, since)| now_ms.saturating_sub(*since) >= OPEN_GRACE_MS);
+        self.held = wait;
+        ready.into_iter().map(|(o, _)| o).collect()
     }
 
     fn resolve(&mut self, i: usize, name: &str) -> Resolve {
@@ -291,11 +362,15 @@ impl OpenWatcher {
             None => return Resolve::Skip,
         }
         let born = born.unwrap_or(0);
-        match src.agent {
+        let res = match src.agent {
             AgentId::Codex => self.resolve_codex(name, born),
             AgentId::Copilot => self.resolve_copilot(name, &path),
             AgentId::Antigravity => self.resolve_agy(name),
             AgentId::Claude => Resolve::Skip,
+        };
+        match res {
+            Resolve::Open(o) if is_app_data_dir(&o.cwd) => Resolve::Skip,
+            r => r,
         }
     }
 

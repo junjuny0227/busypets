@@ -40,7 +40,7 @@ use pet_ipc::{HookReply, HookRequest, TERMINAL_ENV};
 
 use crate::ack::{ActiveApp, app_ack_target};
 use crate::config::AppConfig;
-use crate::opened::{OPEN_SOURCE, OpenWatcher, Opened};
+use crate::opened::{OPEN_SOURCE, OpenWatcher, Opened, is_app_data_dir};
 use crate::touches::{FileFunctions, FunctionCache, TouchStore, repo_info_from_files};
 
 /// 엔진 설정.
@@ -1313,12 +1313,26 @@ impl Engine {
         pid: Option<u32>,
         now_ms: u64,
     ) {
+        // 앱 데이터 폴더에서 온 세션은 다른 앱이 뒤에서 띄운 실행이다(헤드리스로 숨긴다).
+        let background = is_app_data_dir(&ev.cwd);
+        // 감시가 찾아 기다리게 둔 세션이면 hook이 왔으니 기다리지 않고 띄운다.
+        let held = match (&self.opener, background) {
+            (Some(w), false) => lock(w).take_held(&ev.key, pid),
+            _ => None,
+        };
+        if let Some(o) = held {
+            self.apply_open(o, now_ms);
+        }
         let known = lock(&self.state).known_interactive(&ev.key);
         ev.interactive = match known {
             Some(v) => v,
             None => {
                 let args = pid.and_then(|p| self.proc(p)).map(|i| i.args);
-                let v = conn.interactive(req, args.as_deref());
+                let v = if background {
+                    Some(false)
+                } else {
+                    conn.interactive(req, args.as_deref())
+                };
                 lock(&self.state).interactive.insert(ev.key.clone(), v);
                 v
             }
@@ -1498,7 +1512,10 @@ impl Engine {
         let found = {
             let st = lock(&self.state);
             ev.ppid = st.agent_pid.get(&ev.key).copied().or(req.ppid);
-            ev.interactive = st.known_interactive(&ev.key).flatten();
+            ev.interactive = st
+                .known_interactive(&ev.key)
+                .flatten()
+                .or_else(|| is_app_data_dir(&ev.cwd).then_some(false));
             match &ev.kind {
                 EventKind::ToolStart(tool)
                     if conn.capability() == Capability::Full && tool.kind == ToolKind::Edit =>
