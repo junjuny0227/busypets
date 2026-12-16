@@ -16,13 +16,22 @@ pet-core.workspace = true
 pet-git.workspace = true
 serde_json.workspace = true
 directories.workspace = true
+ureq = "3.6.0"
+semver = "1.0.28"
+pet-render = { version = "0.1.0", path = "../pet-render" }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 winit = "0.30.13"
 objc2 = "0.6.5"
-objc2-foundation = { version = "0.3.2", features = ["NSGeometry"] }
-objc2-app-kit = { version = "0.3.2", features = ["NSApplication", "NSResponder", "NSWindow", "NSPanel", "NSView", "NSEvent", "NSScreen", "NSColor", "NSGraphics", "objc2-core-foundation", "objc2-quartz-core"] }
-objc2-quartz-core = { version = "0.3.2", features = ["CALayer"] }
+objc2-foundation = { version = "0.3.2", features = ["NSAppleEventDescriptor", "NSAppleScript", "NSArray", "NSBundle", "NSDate", "NSDictionary", "NSError", "NSGeometry", "NSObject", "NSProcessInfo", "NSRunLoop", "NSString", "NSThread", "NSURL", "NSValue"] }
+objc2-app-kit = { version = "0.3.2", features = ["NSApplication", "NSResponder", "NSWindow", "NSPanel", "NSView", "NSEvent", "NSScreen", "NSColor", "NSGraphics", "objc2-core-foundation", "objc2-quartz-core", "NSRunningApplication", "NSWorkspace", "NSAlert", "NSButton", "NSControl", "NSImage", "NSMenu", "NSMenuItem", "NSTextField", "NSCursor"] }
+objc2-quartz-core = { version = "0.3.2", features = ["CALayer", "CATransaction", "objc2-core-graphics", "objc2-core-foundation"] }
+objc2-core-graphics = { version = "0.3.2", features = ["CGColor", "CGGeometry"] }
+objc2-io-surface = { version = "0.3.2", features = ["IOSurfaceRef", "IOSurfaceTypes", "objc2-core-foundation"] }
+objc2-core-foundation = { version = "0.3.2", features = ["CFCGTypes", "CFString", "CFBase"] }
+objc2-service-management = { version = "0.3.2", features = ["SMAppService"] }
+tray-icon = "0.28"
+global-hotkey = "0.11.0"
 
 [dev-dependencies]
 assert_cmd.workspace = true
@@ -37,4 +46,8 @@ objc2-quartz-core = { version = "0.3.2", features = ["CALayer", "objc2-core-grap
 # AppKit 창은 메인 스레드에서만 만들 수 있어 기본 test harness(작업 스레드)를 쓰지 않는다.
 [[test]]
 name = "overlay_window"
+harness = false
+
+[[test]]
+name = "layers"
 harness = false
