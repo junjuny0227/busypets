@@ -1,0 +1,240 @@
+//! 오버레이 화면 확인용 예제(계획 4 Task 7 Step 5). 엔진을 띄우고 `OverlayView`로 hook 세션의 펫을 그린다.
+//! 메뉴는 없다. 펫(몸이나 말풍선)을 누르면 stdout에 `clicked <agent>:<id>`를 찍는다. Ctrl+C로 끝낸다.
+//!
+//! ```sh
+//! BUSYPETS_DATA_DIR=$PWD/target/demo cargo run -p busypets --example overlay_demo
+//! # 펫마다(N은 다른 id):
+//! jq -c --arg s demo-N '.input | .session_id=$s | .cwd=env.PWD' docs/spikes/samples/hooks/claude/SessionStart.json \
+//!   | CLAUDE_CODE_ENTRYPOINT=cli BUSYPETS_DATA_DIR=$PWD/target/demo target/debug/busypets hook --agent claude
+//! ```
+//!
+//! `--scene`이면 엔진 대신 상태 표본(여러 상태, mini, 기다림, 1단계 충돌 한 쌍)을 바로 그린다(hook 없이 화면 확인).
+
+#[cfg(target_os = "macos")]
+mod app {
+    use std::io::Write;
+    use std::path::PathBuf;
+    use std::time::{Duration, Instant};
+
+    use busypets::platform::OverlayEvent;
+    use busypets::ui::overlay_view::OverlayView;
+    use objc2::MainThreadMarker;
+    use pet_core::event::{AgentId, SessionKey};
+    use pet_core::session::{PetState, SessionInfo};
+    use pet_core::view::{SessionView, Snapshot};
+    use pet_core::warning::ConflictView;
+    use pet_engine::{EngineConfig, EngineHandle, load_config, now_ms};
+    use winit::application::ApplicationHandler;
+    use winit::event::{StartCause, WindowEvent};
+    use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy};
+    use winit::platform::macos::{ActivationPolicy, EventLoopBuilderExtMacOS};
+    use winit::window::WindowId;
+
+    enum UserEvent {
+        Overlay(OverlayEvent),
+        Snapshot(Snapshot),
+    }
+
+    impl From<OverlayEvent> for UserEvent {
+        fn from(e: OverlayEvent) -> Self {
+            Self::Overlay(e)
+        }
+    }
+
+    struct App {
+        proxy: EventLoopProxy<UserEvent>,
+        view: Option<OverlayView>,
+        scene: bool,
+        engine: Option<EngineHandle>,
+    }
+
+    impl App {
+        fn init(&mut self, el: &ActiveEventLoop) {
+            let mtm = MainThreadMarker::new().expect("메인 스레드");
+            let assets = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../assets");
+            let view = match OverlayView::new(mtm, self.proxy.clone(), &assets, "slime") {
+                Ok(v) => v,
+                Err(e) => {
+                    eprintln!("overlay_demo: {e}");
+                    el.exit();
+                    return;
+                }
+            };
+            let band = view.band();
+            println!(
+                "ready band origin={:?} size={:?} scale={}",
+                band.origin_pt, band.size_pt, band.scale_factor
+            );
+            self.view = Some(view);
+            if self.scene {
+                let _ = self.proxy.send_event(UserEvent::Snapshot(scene()));
+            } else {
+                self.start_engine(el);
+            }
+            let _ = std::io::stdout().flush();
+        }
+
+        fn start_engine(&mut self, el: &ActiveEventLoop) {
+            let data = std::env::var_os("BUSYPETS_DATA_DIR")
+                .filter(|d| !d.is_empty())
+                .map(PathBuf::from)
+                .unwrap_or_else(|| PathBuf::from("target/demo"));
+            let cfg = EngineConfig::new(
+                data.clone(),
+                "busypets".to_string(),
+                load_config(&data.join("config.toml")),
+            );
+            let handle = match pet_engine::start(cfg, pet_agents::all_connectors()) {
+                Ok(h) => h,
+                Err(e) => {
+                    eprintln!("overlay_demo: engine on {}: {e}", data.display());
+                    el.exit();
+                    return;
+                }
+            };
+            println!("listening on {}", handle.socket_path().display());
+            // snapshot은 채널로 받아 이벤트 루프에 넘긴다(메인 스레드가 엔진 잠금을 잡지 않는다).
+            let snapshots = handle.engine().subscribe();
+            let proxy = self.proxy.clone();
+            std::thread::spawn(move || {
+                for snap in snapshots {
+                    if proxy.send_event(UserEvent::Snapshot(snap)).is_err() {
+                        return;
+                    }
+                }
+            });
+            self.engine = Some(handle);
+        }
+
+        fn schedule(&mut self, el: &ActiveEventLoop) {
+            let Some(view) = &mut self.view else {
+                return;
+            };
+            let now = now_ms();
+            match view.tick(now) {
+                Some(t) => el.set_control_flow(ControlFlow::WaitUntil(
+                    Instant::now() + Duration::from_millis(t.saturating_sub(now)),
+                )),
+                None => el.set_control_flow(ControlFlow::Wait),
+            }
+        }
+    }
+
+    impl ApplicationHandler<UserEvent> for App {
+        fn new_events(&mut self, el: &ActiveEventLoop, cause: StartCause) {
+            if cause == StartCause::Init {
+                self.init(el);
+            }
+        }
+
+        fn resumed(&mut self, _el: &ActiveEventLoop) {}
+
+        fn user_event(&mut self, _el: &ActiveEventLoop, event: UserEvent) {
+            let Some(view) = &mut self.view else {
+                return;
+            };
+            match event {
+                UserEvent::Snapshot(snap) => view.update(&snap, now_ms()),
+                UserEvent::Overlay(OverlayEvent::Click { x_pt, y_pt }) => {
+                    match view.on_click(x_pt, y_pt) {
+                        Some(k) => println!("clicked {}:{}", k.agent.as_str(), k.id),
+                        None => println!("click on nothing ({x_pt:.1}, {y_pt:.1})"),
+                    }
+                    let _ = std::io::stdout().flush();
+                }
+            }
+        }
+
+        fn window_event(&mut self, _el: &ActiveEventLoop, _id: WindowId, _event: WindowEvent) {}
+
+        fn about_to_wait(&mut self, el: &ActiveEventLoop) {
+            self.schedule(el);
+        }
+    }
+
+    /// 상태 표본: idle, thinking, typing, building, conducting(3), waiting, error, 1단계 충돌 한 쌍.
+    fn scene() -> Snapshot {
+        let states = [
+            ("idle", PetState::Idle, 0),
+            ("thinking", PetState::Thinking, 1),
+            ("typing", PetState::Typing, 2),
+            ("building", PetState::Building, 3),
+            ("conducting", PetState::Conducting { n: 3 }, 4),
+            ("waiting", PetState::Waiting, 5),
+            ("error", PetState::Error, 6),
+            ("glare-a", PetState::Conflict { level: 1 }, 7),
+            ("glare-b", PetState::Conflict { level: 1 }, 1),
+        ];
+        let sessions = states
+            .iter()
+            .map(|&(id, state, color)| SessionView {
+                info: info(id, state, color),
+                tag: format!("demo › {id}"),
+                repo: Some("demo".into()),
+                branch: Some(id.into()),
+            })
+            .collect();
+        Snapshot {
+            sessions,
+            conflicts: vec![ConflictView {
+                a: key("glare-a"),
+                b: key("glare-b"),
+                file: "src/lib.rs".into(),
+                function: Some("main".into()),
+                level: 1,
+                warned_at_ms: None,
+            }],
+        }
+    }
+
+    fn key(id: &str) -> SessionKey {
+        SessionKey {
+            agent: AgentId::Claude,
+            id: id.into(),
+        }
+    }
+
+    /// `SessionInfo`를 JSON으로 만든다(엔진이 더하는 선택 필드는 기본값).
+    fn info(id: &str, state: PetState, color: u8) -> SessionInfo {
+        serde_json::from_value(serde_json::json!({
+            "key": key(id),
+            "cwd": "/tmp/demo",
+            "state": state,
+            "color": color,
+            "subagents": 0,
+            "last_command": if id == "building" { Some("cargo build") } else { None },
+            "last_tool": Some("Bash"),
+            "waiting_since_ms": null,
+            "visible": true,
+            "last_event_ms": 0,
+        }))
+        .expect("SessionInfo JSON")
+    }
+
+    pub fn main() {
+        let scene = std::env::args().any(|a| a == "--scene");
+        // winit 기본값(Regular 정책, activateIgnoringOtherApps, 기본 메뉴)은 시작할 때 포커스를 뺏으므로 끈다.
+        let event_loop = EventLoop::<UserEvent>::with_user_event()
+            .with_activation_policy(ActivationPolicy::Accessory)
+            .with_activate_ignoring_other_apps(false)
+            .with_default_menu(false)
+            .build()
+            .expect("event loop");
+        let mut app = App {
+            proxy: event_loop.create_proxy(),
+            view: None,
+            scene,
+            engine: None,
+        };
+        event_loop.run_app(&mut app).expect("run");
+        drop(app.view.take());
+        if let Some(h) = app.engine.take() {
+            h.shutdown();
+        }
+    }
+}
+
+fn main() {
+    #[cfg(target_os = "macos")]
+    app::main();
+}

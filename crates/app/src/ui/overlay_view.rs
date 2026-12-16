@@ -1,1 +1,994 @@
 //! 오버레이 화면: 무대와 레이어 연결, 클릭·hover 판정 (계획 4 Task 7).
+//!
+//! OS와 무관한 판단(띠 계산, 클릭 통과와 hover 말풍선, 레이어 사각형, 말풍선 자리와 글)은 이 파일 위쪽의
+//! 순수 함수와 [`Pointer`]이고 `tests/overlay_logic.rs`가 창 없이 확인한다. macOS의 `OverlayView`는 아래
+//! `view` 모듈이다: 엔진 `Snapshot` → `Stage` → 펫마다 CALayer + IOSurface(`LayerPresenter`).
+//!
+//! 좌표는 모두 띠 왼쪽 위가 원점이고 y가 아래로 커지는 pt다(`pet-render`와 같다).
+
+use pet_core::event::SessionKey;
+use pet_core::session::PetState;
+use pet_core::view::{SessionView, TAG_SEPARATOR};
+use pet_render::{Placed, Rect, SheetMeta, frame_origin, hit_test, place_bubble, snap_to_pixel};
+
+use crate::platform::BandGeometry;
+
+/// 띠 높이(pt).
+pub const BAND_HEIGHT_PT: f64 = 200.0;
+/// 같은 펫 몸 위에 이만큼 머무르면 말풍선을 띄운다.
+pub const HOVER_DELAY_MS: u64 = 400;
+/// 띠 자리(해상도, 모니터 연결·해제, 주 모니터 변경)를 다시 계산하는 간격.
+pub const BAND_CHECK_MS: u64 = 1_000;
+/// 커서 폴링 간격: 띠 안이거나 기다리는 펫이 있으면 30Hz, 아니면 4Hz.
+pub const POLL_NEAR_MS: u64 = 33;
+pub const POLL_FAR_MS: u64 = 250;
+/// 말풍선 꼬리 끝과 펫 머리 사이(pt).
+pub const BUBBLE_GAP_PT: f64 = 2.0;
+/// 말풍선 한 줄 최대 글자 수(넘으면 `…`로 자른다).
+pub const BUBBLE_LINE_CHARS: usize = 40;
+
+/// 화면 하나. `frame_pt`는 (x, y, 폭, 높이), AppKit 전역 좌표(주 모니터 왼쪽 아래 원점)이고 `visibleFrame`이 아니다.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ScreenInfo {
+    pub frame_pt: (f64, f64, f64, f64),
+    pub scale_factor: f64,
+}
+
+/// 주 모니터(0번, 메뉴 막대가 있는 화면)의 `frame` 아래쪽 `height_pt` 띠. 화면이 없으면 None.
+/// Dock을 피하지 않는다(펫은 Dock 위에 그린다, Global Constraints).
+pub fn bottom_band(screens: &[ScreenInfo], height_pt: f64) -> Option<BandGeometry> {
+    let s = screens.first()?;
+    let (x, y, w, h) = s.frame_pt;
+    Some(BandGeometry {
+        origin_pt: (x, y),
+        size_pt: (w, height_pt.min(h)),
+        scale_factor: s.scale_factor,
+    })
+}
+
+// ---- 클릭 통과와 hover 말풍선 ----
+
+/// 커서 폴링 한 번이 말풍선에 일으키는 변화.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum HoverChange {
+    None,
+    /// 그 펫의 말풍선을 띄운다.
+    Show(SessionKey),
+    Hide,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CursorOutcome {
+    /// 오버레이 창이 클릭을 받을지(`set_accepts_mouse`). 몸이나 말풍선 위일 때만 true다.
+    pub accepts_mouse: bool,
+    pub hover: HoverChange,
+}
+
+/// 떠 있는 말풍선. `rect`(x, y, 폭, 높이 pt)는 표시 계층이 자리를 정한 뒤 [`Pointer::set_bubble_rect`]로 준다.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Bubble {
+    pub key: SessionKey,
+    pub rect: Option<(f64, f64, f64, f64)>,
+}
+
+/// 커서 판정: 클릭 통과(몸 알파와 말풍선만 받는다)와 hover 말풍선. 새 이벤트 경로 없이 커서 폴링으로만 움직인다.
+#[derive(Debug, Default)]
+pub struct Pointer {
+    /// 커서가 머무는 펫 몸과 머물기 시작한 시각.
+    hover: Option<(SessionKey, u64)>,
+    bubble: Option<Bubble>,
+    accepts: bool,
+}
+
+impl Pointer {
+    pub fn new() -> Pointer {
+        Pointer::default()
+    }
+
+    /// 커서 위치(띠 밖이면 None)로 클릭 통과와 말풍선을 정한다. `placed`는 지금 그려진 펫들(위에 그린 것이 뒤).
+    /// 말풍선은 같은 펫 몸 위에 [`HOVER_DELAY_MS`] 머무르면 뜨고, 커서가 그 펫 몸과 말풍선을 모두 떠나면 닫힌다.
+    pub fn on_cursor(
+        &mut self,
+        placed: &[Placed],
+        cursor: Option<(f64, f64)>,
+        scale_factor: f64,
+        now_ms: u64,
+    ) -> CursorOutcome {
+        let (body, on_bubble) = match cursor {
+            Some((x, y)) => (hit_test(placed, x, y, scale_factor), self.over_bubble(x, y)),
+            None => (None, false),
+        };
+        self.accepts = body.is_some() || on_bubble;
+        match &body {
+            Some(k) if self.hover.as_ref().is_some_and(|(h, _)| h == k) => {}
+            Some(k) => self.hover = Some((k.clone(), now_ms)),
+            None => self.hover = None,
+        }
+        let hover = match &self.bubble {
+            Some(_) if on_bubble => HoverChange::None,
+            Some(b) if body.as_ref() == Some(&b.key) => HoverChange::None,
+            Some(_) => {
+                self.bubble = None;
+                HoverChange::Hide
+            }
+            None => match &self.hover {
+                Some((k, since)) if now_ms >= since + HOVER_DELAY_MS => {
+                    self.bubble = Some(Bubble {
+                        key: k.clone(),
+                        rect: None,
+                    });
+                    HoverChange::Show(k.clone())
+                }
+                _ => HoverChange::None,
+            },
+        };
+        CursorOutcome {
+            accepts_mouse: self.accepts,
+            hover,
+        }
+    }
+
+    /// 누른 펫. 말풍선 위 클릭은 그 말풍선의 펫이다.
+    pub fn on_click(
+        &self,
+        placed: &[Placed],
+        x: f64,
+        y: f64,
+        scale_factor: f64,
+    ) -> Option<SessionKey> {
+        if self.over_bubble(x, y) {
+            return self.bubble.as_ref().map(|b| b.key.clone());
+        }
+        hit_test(placed, x, y, scale_factor)
+    }
+
+    /// 마지막 판정에서 클릭을 받기로 했는지.
+    pub fn accepts(&self) -> bool {
+        self.accepts
+    }
+
+    pub fn bubble(&self) -> Option<&Bubble> {
+        self.bubble.as_ref()
+    }
+
+    /// 표시 계층이 정한 말풍선 자리. 말풍선이 없으면 무시한다.
+    pub fn set_bubble_rect(&mut self, rect: Option<(f64, f64, f64, f64)>) {
+        if let Some(b) = &mut self.bubble {
+            b.rect = rect;
+        }
+    }
+
+    /// 말풍선을 닫는다(펫이 사라졌거나 숨겼을 때).
+    pub fn close_bubble(&mut self) {
+        self.bubble = None;
+    }
+
+    /// 말풍선을 띄울 시각(몸 위에서 기다리는 중일 때만).
+    pub fn hover_deadline(&self) -> Option<u64> {
+        match (&self.bubble, &self.hover) {
+            (None, Some((_, since))) => Some(since + HOVER_DELAY_MS),
+            _ => None,
+        }
+    }
+
+    fn over_bubble(&self, x: f64, y: f64) -> bool {
+        self.bubble
+            .as_ref()
+            .and_then(|b| b.rect)
+            .is_some_and(|(bx, by, w, h)| x >= bx && x < bx + w && y >= by && y < by + h)
+    }
+}
+
+// ---- 레이어 ----
+
+/// 작은 이미지(이름표, 말풍선).
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub enum ImageId {
+    Tag(SessionKey),
+    Bubble,
+}
+
+/// 레이어 하나(화면에 그려지는 사각형 하나).
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub enum LayerId {
+    Pet(SessionKey),
+    /// (지휘자, mini 번호).
+    Mini(SessionKey, u8),
+    /// (펫, `Sprite::overlays` 번호).
+    Effect(SessionKey, u8),
+    Image(ImageId),
+}
+
+/// 올린 시트(IOSurface 하나). 펫 시트는 펫마다 하나(상태가 바뀌면 바꿔 올린다), 이펙트는 이름별로 하나다.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub enum SheetId {
+    Pet(SessionKey),
+    Mini(SessionKey),
+    Effect(String),
+    Image(ImageId),
+}
+
+/// 레이어 하나를 놓는 법: 시트 안 사각형(`src`, 시트 픽셀)을 띠의 사각형(물리 픽셀에 맞춘 pt)에 그린다.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Quad {
+    pub layer: LayerId,
+    pub sheet: SheetId,
+    pub src: Rect,
+    /// 왼쪽 위(pt, `snap_to_pixel`로 맞춘 값).
+    pub origin_pt: (f64, f64),
+    pub size_pt: (f64, f64),
+    /// 좌우 뒤집기(사각형 가운데 축).
+    pub flip: bool,
+    /// 위에 그릴수록 크다(펫 0, mini 1, 이펙트 2, 이름표 3, 말풍선 4).
+    pub z: f64,
+}
+
+/// (시트 안 사각형, 왼쪽 위 pt, 크기 pt).
+pub type SheetRect = (Rect, (f64, f64), (f64, f64));
+
+/// 시트의 `frame`번 프레임을 pivot 자리 `(x, y)`에 놓는 사각형: (시트 안 사각형, 왼쪽 위 pt, 크기 pt).
+/// 클릭 판정(`hit_test`)과 같은 `frame_origin`으로 물리 픽셀에 맞춘다. 프레임 번호가 넘치면 마지막 프레임이다.
+pub fn sheet_rect(
+    meta: &SheetMeta,
+    frame: usize,
+    x: f64,
+    y: f64,
+    flip: bool,
+    scale: u32,
+    scale_factor: f64,
+) -> Option<SheetRect> {
+    let last = meta.frames.len().checked_sub(1)?;
+    let src = meta.frames[frame.min(last)];
+    let origin = frame_origin(meta, x, y, flip, scale, scale_factor);
+    let s = scale as f64;
+    Some((src, origin, (src.w as f64 * s, src.h as f64 * s)))
+}
+
+/// 말풍선 자리.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct BubblePlace {
+    /// 왼쪽 위(pt, 맞춘 값).
+    pub origin_pt: (f64, f64),
+    /// 표시 배율(이미지 1픽셀 = `scale`pt).
+    pub scale: u32,
+    /// 이미지 안의 꼬리 꼭짓점 x(이미지 픽셀).
+    pub tail_px: i32,
+}
+
+/// 펫(가운데 x `pet_x`, 머리 y `head_y`) 위에 `img_w`×`img_h`(이미지 픽셀) 말풍선을 놓는다. 꼬리 끝이 머리 위
+/// [`BUBBLE_GAP_PT`]에 오고, 띠 밖으로 나가지 않게 x를 옮긴다(`place_bubble`). 배율은 펫 배율부터 내려가며 머리 위
+/// 공간에 들어가는 가장 큰 정수다(띠가 200pt라 여러 줄 말풍선은 보통 1). 그래도 넘치면 위쪽을 띠 위 끝에 붙인다.
+pub fn bubble_place(
+    band_w: f64,
+    pet_x: f64,
+    head_y: f64,
+    (img_w, img_h): (u32, u32),
+    pet_scale: u32,
+    scale_factor: f64,
+) -> BubblePlace {
+    let room = head_y - BUBBLE_GAP_PT;
+    let scale = (1..=pet_scale.max(1))
+        .rev()
+        .find(|k| (img_h * k) as f64 <= room)
+        .unwrap_or(1);
+    let s = scale as f64;
+    let band_px = (band_w / s).floor().max(0.0) as u32;
+    let (x_px, tail) = place_bubble(band_px, (pet_x / s).round() as i32, img_w);
+    let y = (room - img_h as f64 * s).max(0.0);
+    BubblePlace {
+        origin_pt: (
+            snap_to_pixel(x_px as f64 * s, scale_factor),
+            snap_to_pixel(y, scale_factor),
+        ),
+        scale,
+        tail_px: tail - x_px,
+    }
+}
+
+/// hover 말풍선의 글 두 줄: `레포 › 브랜치`(레포가 없으면 이름표)와 `상태 · 마지막 도구`(명령이 있으면 붙인다).
+/// 두 줄이면 띠(200pt) 안 머리 위에 펫과 같은 배율 2로 들어간다(네 줄이면 배율 1이라 이름표보다 작다).
+pub fn bubble_lines(view: &SessionView) -> Vec<String> {
+    let place = match (&view.repo, &view.branch) {
+        (Some(r), Some(b)) => format!("{r}{TAG_SEPARATOR}{b}"),
+        (Some(r), None) => r.clone(),
+        (None, _) => view.tag.clone(),
+    };
+    let mut status = state_label(view.info.state);
+    let tool = match (&view.info.last_tool, &view.info.last_command) {
+        (Some(t), Some(c)) => Some(format!("{t}: {c}")),
+        (Some(t), None) => Some(t.clone()),
+        (None, Some(c)) => Some(c.clone()),
+        (None, None) => None,
+    };
+    if let Some(t) = tool {
+        status.push_str(" · ");
+        status.push_str(&t);
+    }
+    [place, status]
+        .iter()
+        .map(|l| truncate(l, BUBBLE_LINE_CHARS))
+        .collect()
+}
+
+/// 상태 이름(말풍선용).
+pub fn state_label(state: PetState) -> String {
+    match state {
+        PetState::Idle => "idle".into(),
+        PetState::Thinking => "thinking".into(),
+        PetState::Typing => "typing".into(),
+        PetState::Building => "building".into(),
+        PetState::Juggling => "juggling".into(),
+        PetState::Conducting { n } => format!("conducting ({n})"),
+        PetState::Waiting => "waiting".into(),
+        PetState::Done => "done".into(),
+        PetState::Error => "error".into(),
+        PetState::Conflict { level } => format!("conflict (level {level})"),
+    }
+}
+
+/// 한 줄로 만들고(제어 문자는 공백) `max`자를 넘으면 `…`로 자른다.
+fn truncate(s: &str, max: usize) -> String {
+    let one_line: String = s
+        .chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect();
+    if one_line.chars().count() <= max {
+        return one_line;
+    }
+    let mut out: String = one_line.chars().take(max.saturating_sub(1)).collect();
+    out.push('…');
+    out
+}
+
+#[cfg(target_os = "macos")]
+pub use view::OverlayView;
+
+#[cfg(target_os = "macos")]
+mod view {
+    use std::collections::{HashMap, HashSet};
+    use std::path::Path;
+    use std::rc::Rc;
+
+    use objc2::MainThreadMarker;
+    use objc2_app_kit::{NSEvent, NSScreen};
+    use pet_core::event::SessionKey;
+    use pet_core::session::PetState;
+    use pet_core::view::{SessionView, Snapshot};
+    use pet_render::tag::{TAG_DOT, TAG_GAP, TAG_PAD_X, TAG_PAD_Y};
+    use pet_render::{
+        AnimSet, BodyMask, Effects, GALMURI11_PX, PaletteMap, PetAnim, PetPack, Placed, Rect, Rgba,
+        SheetMeta, Sprite, Stage, TextRenderer, compose_into, decode_into, load_effects, load_pack,
+        render_bubble, render_tag, set_bubble_tail, snap_to_pixel,
+    };
+    use winit::event_loop::EventLoopProxy;
+
+    use super::{
+        BAND_CHECK_MS, BAND_HEIGHT_PT, HoverChange, ImageId, LayerId, POLL_FAR_MS, POLL_NEAR_MS,
+        Pointer, Quad, ScreenInfo, SheetId, bottom_band, bubble_lines, bubble_place, sheet_rect,
+    };
+    use crate::platform::macos::layers::LayerPresenter;
+    use crate::platform::macos::overlay::OverlayWindow;
+    use crate::platform::{BandGeometry, OverlayEvent};
+
+    /// 펫 하나의 올린 시트와 이름표.
+    struct PetSlot {
+        /// 올린 시트의 애니메이션(fallback이면 base). `sheet_anim(Sprite::anim)`과 비교한다.
+        anim: PetAnim,
+        color: u8,
+        meta: SheetMeta,
+        /// 올린 시트의 몸 마스크(클릭 판정). 시트 전체 1비트/픽셀이다.
+        mask: BodyMask,
+        mini_color: Option<u8>,
+        /// 올린 이름표의 (글자, 색)과 크기(이미지 픽셀).
+        tag: Option<(String, u8)>,
+        tag_size: (u32, u32),
+    }
+
+    struct BubbleImage {
+        key: SessionKey,
+        lines: Vec<String>,
+        img: Rgba,
+        tail: i32,
+    }
+
+    /// 오버레이 창 + 레이어 + 무대. 메인 스레드에서만 쓴다.
+    pub struct OverlayView {
+        mtm: MainThreadMarker,
+        window: OverlayWindow,
+        presenter: LayerPresenter,
+        stage: Stage,
+        pack: PetPack,
+        effects: Effects,
+        text: Rc<TextRenderer>,
+        pointer: Pointer,
+        band: BandGeometry,
+        slots: HashMap<SessionKey, PetSlot>,
+        /// 올리다 실패한 (시트, 색). 같은 것을 매 프레임 다시 시도하지 않는다.
+        failed: HashMap<SessionKey, (PetAnim, u8)>,
+        sprites: Vec<Sprite>,
+        views: HashMap<SessionKey, SessionView>,
+        bubble: Option<BubbleImage>,
+        any_waiting: bool,
+        accepts: bool,
+        next_draw: Option<u64>,
+        next_poll: u64,
+        next_band: u64,
+    }
+
+    impl OverlayView {
+        /// `assets`(저장소의 `assets/`나 번들의 리소스)에서 펫 팩 `pet`, 이펙트, 글꼴을 읽고 창을 띄운다.
+        pub fn new<T>(
+            mtm: MainThreadMarker,
+            proxy: EventLoopProxy<T>,
+            assets: &Path,
+            pet: &str,
+        ) -> Result<OverlayView, String>
+        where
+            T: From<OverlayEvent> + 'static,
+        {
+            let pack = load_pack(&assets.join("pets").join(pet)).map_err(|e| e.to_string())?;
+            let effects = load_effects(&assets.join("effects")).map_err(|e| e.to_string())?;
+            let font_path = assets.join("fonts").join("Galmuri11.bdf");
+            let font =
+                std::fs::read(&font_path).map_err(|e| format!("{}: {e}", font_path.display()))?;
+            let text = Rc::new(TextRenderer::new(&font, GALMURI11_PX).map_err(|e| e.to_string())?);
+            drop(font);
+
+            let window = OverlayWindow::new(mtm, proxy);
+            let band = window.place_bottom_band(BAND_HEIGHT_PT);
+            let mut stage = Stage::new(
+                band.size_pt.0 as u32,
+                band.size_pt.1 as u32,
+                pack.scale,
+                AnimSet::new(&pack, &effects),
+            );
+            let measure = text.clone();
+            stage.set_tag_measure(move |s| {
+                let (w, h) = measure.measure(s);
+                (
+                    TAG_PAD_X + TAG_DOT + TAG_GAP + w + TAG_PAD_X,
+                    h + 2 * TAG_PAD_Y,
+                )
+            });
+            let presenter = LayerPresenter::new(window.root_layer());
+            Ok(OverlayView {
+                mtm,
+                window,
+                presenter,
+                stage,
+                pack,
+                effects,
+                text,
+                pointer: Pointer::new(),
+                band,
+                slots: HashMap::new(),
+                failed: HashMap::new(),
+                sprites: Vec::new(),
+                views: HashMap::new(),
+                bubble: None,
+                any_waiting: false,
+                accepts: false,
+                next_draw: None,
+                next_poll: 0,
+                next_band: 0,
+            })
+        }
+
+        pub fn window(&self) -> &OverlayWindow {
+            &self.window
+        }
+
+        pub fn band(&self) -> BandGeometry {
+            self.band
+        }
+
+        /// 엔진 snapshot을 반영하고 다음 `tick`에서 바로 다시 그리게 한다.
+        pub fn update(&mut self, snap: &Snapshot, now_ms: u64) {
+            self.views = snap
+                .sessions
+                .iter()
+                .map(|s| (s.info.key.clone(), s.clone()))
+                .collect();
+            self.any_waiting = snap
+                .sessions
+                .iter()
+                .any(|s| s.info.visible && s.info.state == PetState::Waiting);
+            if self.idle() {
+                // 펫이 없는 동안은 띠를 확인하지 않았다.
+                self.next_band = now_ms;
+            }
+            self.stage.update(snap, now_ms);
+            self.next_draw = Some(now_ms);
+            if let Some(b) = &self.bubble
+                && let Some(v) = self.views.get(&b.key)
+                && bubble_lines(v) != b.lines
+            {
+                let key = b.key.clone();
+                self.show_bubble(&key);
+            }
+        }
+
+        /// 펫 숨기기·방해 금지.
+        pub fn set_hidden(&mut self, hidden: bool) {
+            self.stage.set_hidden(hidden);
+            self.next_draw = Some(0);
+        }
+
+        /// 이름표 켜기/끄기.
+        pub fn set_name_tags(&mut self, on: bool) {
+            self.stage.set_name_tags(on);
+            self.next_draw = Some(0);
+        }
+
+        /// 할 때가 된 일(띠 확인, 그리기, 커서 폴링)을 하고 다음에 깨울 시각을 돌려준다.
+        /// 펫이 없거나 숨김이면 None이다: 프레임 타이머와 커서 폴링이 멈추고 다음 `update`가 다시 깨운다.
+        pub fn tick(&mut self, now_ms: u64) -> Option<u64> {
+            if !self.idle() && now_ms >= self.next_band {
+                self.check_band(now_ms);
+                self.next_band = now_ms + BAND_CHECK_MS;
+            }
+            let draw = self.next_draw.is_some_and(|t| now_ms >= t);
+            if draw {
+                self.redraw(now_ms);
+            }
+            // 펫이 움직이면 커서가 가만히 있어도 아래 픽셀이 바뀐다: 그릴 때마다 커서도 본다.
+            if draw || now_ms >= self.next_poll {
+                self.poll_cursor(now_ms);
+            }
+            if self.idle() {
+                return None;
+            }
+            [
+                self.next_draw,
+                Some(self.next_poll),
+                Some(self.next_band),
+                self.pointer.hover_deadline(),
+            ]
+            .into_iter()
+            .flatten()
+            .min()
+        }
+
+        /// 클릭한 펫(말풍선 위 클릭은 그 말풍선의 펫). 클릭으로 무엇을 할지는 부르는 쪽이 정한다(Task 7a).
+        pub fn on_click(&self, x_pt: f64, y_pt: f64) -> Option<SessionKey> {
+            let placed = placed(&self.sprites, &self.slots, &self.pack);
+            self.pointer
+                .on_click(&placed, x_pt, y_pt, self.band.scale_factor)
+        }
+
+        /// 커서 위치(띠 기준 pt, 띠 밖이면 None)로 클릭 통과와 hover 말풍선을 정한다.
+        pub fn on_cursor(&mut self, cursor: Option<(f64, f64)>, now_ms: u64) {
+            let out = {
+                let placed = placed(&self.sprites, &self.slots, &self.pack);
+                self.pointer
+                    .on_cursor(&placed, cursor, self.band.scale_factor, now_ms)
+            };
+            self.set_accepts(out.accepts_mouse);
+            match out.hover {
+                HoverChange::Show(k) => self.show_bubble(&k),
+                HoverChange::Hide => self.hide_bubble(),
+                HoverChange::None => {}
+            }
+        }
+
+        // ---- 내부 ----
+
+        /// 그린 펫도 그릴 예정도 없다.
+        fn idle(&self) -> bool {
+            self.sprites.is_empty() && self.next_draw.is_none()
+        }
+
+        fn set_accepts(&mut self, on: bool) {
+            if on != self.accepts {
+                self.accepts = on;
+                self.window.set_accepts_mouse(on);
+            }
+        }
+
+        /// 커서 위치(띠 왼쪽 위 원점 pt). 띠 밖도 준다(기다리는 펫은 커서 x 쪽으로 걷는다). 권한이 필요 없다.
+        fn cursor_rel(&self) -> (f64, f64) {
+            let f = self.window.panel().frame();
+            let p = NSEvent::mouseLocation();
+            (p.x - f.origin.x, f.origin.y + f.size.height - p.y)
+        }
+
+        fn poll_cursor(&mut self, now_ms: u64) {
+            let (x, y) = self.cursor_rel();
+            let (w, h) = self.band.size_pt;
+            let inside = (x >= 0.0 && x < w && y >= 0.0 && y < h).then_some((x, y));
+            if self.sprites.is_empty() {
+                self.set_accepts(false);
+                self.hide_bubble();
+            } else {
+                self.on_cursor(inside, now_ms);
+            }
+            let near = inside.is_some() || self.any_waiting;
+            self.next_poll = now_ms + if near { POLL_NEAR_MS } else { POLL_FAR_MS };
+        }
+
+        fn check_band(&mut self, now_ms: u64) {
+            let screens: Vec<ScreenInfo> = NSScreen::screens(self.mtm)
+                .iter()
+                .map(|s| {
+                    let f = s.frame();
+                    ScreenInfo {
+                        frame_pt: (f.origin.x, f.origin.y, f.size.width, f.size.height),
+                        scale_factor: s.backingScaleFactor(),
+                    }
+                })
+                .collect();
+            let Some(band) = bottom_band(&screens, BAND_HEIGHT_PT) else {
+                return;
+            };
+            if band != self.band {
+                self.band = self.window.place_bottom_band(BAND_HEIGHT_PT);
+                self.stage
+                    .resize(self.band.size_pt.0 as u32, self.band.size_pt.1 as u32);
+                self.next_draw = Some(now_ms);
+            }
+        }
+
+        fn redraw(&mut self, now_ms: u64) {
+            let (cx, _) = self.cursor_rel();
+            self.stage.set_cursor_x(Some(cx.round() as i32));
+            self.stage.step(now_ms);
+            self.sprites = self.stage.sprites();
+            self.sync();
+            self.present();
+            self.next_draw = self.stage.next_wake_ms();
+        }
+
+        /// 스프라이트에 맞춰 시트와 이름표를 올리고, 사라진 펫의 것은 놓는다.
+        fn sync(&mut self) {
+            let live: HashSet<SessionKey> = self.sprites.iter().map(|s| s.key.clone()).collect();
+            let gone: Vec<SessionKey> = self
+                .slots
+                .keys()
+                .filter(|k| !live.contains(*k))
+                .cloned()
+                .collect();
+            for k in gone {
+                self.slots.remove(&k);
+                self.presenter.release(&SheetId::Pet(k.clone()));
+                self.presenter.release(&SheetId::Mini(k.clone()));
+                self.presenter.release(&SheetId::Image(ImageId::Tag(k)));
+            }
+            self.failed.retain(|k, _| live.contains(k));
+            if self.bubble.as_ref().is_some_and(|b| !live.contains(&b.key)) {
+                self.hide_bubble();
+            }
+
+            let sprites = std::mem::take(&mut self.sprites);
+            for sp in &sprites {
+                self.sync_pet(sp);
+                self.sync_mini(sp);
+                self.sync_effects(sp);
+                self.sync_tag(sp);
+            }
+            self.sprites = sprites;
+        }
+
+        fn sync_pet(&mut self, sp: &Sprite) {
+            let anim = sheet_anim(&self.pack, sp.anim);
+            let want = (anim, sp.color);
+            let have = self.slots.get(&sp.key).map(|s| (s.anim, s.color));
+            if have == Some(want) || self.failed.get(&sp.key) == Some(&want) {
+                return;
+            }
+            let sheet = &self.pack.sheets[&anim];
+            let map = PaletteMap::for_color(&self.pack, sp.color);
+            let glow = sheet.glow_png.get(sp.color as usize).cloned().flatten();
+            let result = self
+                .presenter
+                .upload_pet(&sp.key, sheet.meta.size, |dst, stride| {
+                    compose_into(&sheet.color_png, glow.as_deref(), &map, dst, stride)
+                });
+            match result {
+                Ok(mask) => {
+                    self.failed.remove(&sp.key);
+                    let meta = sheet.meta.clone();
+                    match self.slots.get_mut(&sp.key) {
+                        Some(slot) => {
+                            slot.anim = anim;
+                            slot.color = sp.color;
+                            slot.meta = meta;
+                            slot.mask = mask;
+                        }
+                        None => {
+                            self.slots.insert(
+                                sp.key.clone(),
+                                PetSlot {
+                                    anim,
+                                    color: sp.color,
+                                    meta,
+                                    mask,
+                                    mini_color: None,
+                                    tag: None,
+                                    tag_size: (0, 0),
+                                },
+                            );
+                        }
+                    }
+                }
+                Err(e) => {
+                    eprintln!("busypets: sheet {} for {:?}: {e}", anim.name(), sp.key);
+                    self.failed.insert(sp.key.clone(), want);
+                    // 잠그지 못했으면 이전 시트가 그대로 남는다. 시트가 없어졌으면 슬롯도 지운다.
+                    if !self.presenter.has_sheet(&SheetId::Pet(sp.key.clone())) {
+                        self.slots.remove(&sp.key);
+                    }
+                }
+            }
+        }
+
+        fn sync_mini(&mut self, sp: &Sprite) {
+            let Some(slot) = self.slots.get_mut(&sp.key) else {
+                return;
+            };
+            if sp.minis == 0 {
+                if slot.mini_color.take().is_some() {
+                    self.presenter.release(&SheetId::Mini(sp.key.clone()));
+                }
+                return;
+            }
+            if slot.mini_color == Some(sp.color) {
+                return;
+            }
+            let (sheet, _) = self.pack.resolve(PetAnim::Mini);
+            let map = PaletteMap::for_color(&self.pack, sp.color);
+            let glow = sheet.glow_png.get(sp.color as usize).cloned().flatten();
+            let result = self
+                .presenter
+                .upload_mini(&sp.key, sheet.meta.size, |dst, stride| {
+                    compose_into(&sheet.color_png, glow.as_deref(), &map, dst, stride)
+                });
+            // 실패해도 색을 적어 두어 매 프레임 다시 시도하지 않는다(시트가 없으면 그리지 않는다).
+            slot.mini_color = Some(sp.color);
+            if let Err(e) = result {
+                eprintln!("busypets: mini sheet for {:?}: {e}", sp.key);
+                self.presenter.release(&SheetId::Mini(sp.key.clone()));
+            }
+        }
+
+        fn sync_effects(&mut self, sp: &Sprite) {
+            for (name, ..) in &sp.overlays {
+                if self.presenter.has_sheet(&SheetId::Effect(name.clone())) {
+                    continue;
+                }
+                let Some((meta, png, _)) = self.effects.map.get(name) else {
+                    continue;
+                };
+                let result = self
+                    .presenter
+                    .upload_effect(name, meta.size, |dst, stride| decode_into(png, dst, stride));
+                if let Err(e) = result {
+                    eprintln!("busypets: effect {name}: {e}");
+                }
+            }
+        }
+
+        fn sync_tag(&mut self, sp: &Sprite) {
+            let Some(slot) = self.slots.get_mut(&sp.key) else {
+                return;
+            };
+            let Some((text, ..)) = &sp.tag else {
+                return;
+            };
+            let want = (text.clone(), sp.color);
+            if slot.tag.as_ref() == Some(&want) {
+                return;
+            }
+            // 점은 그 에이전트 색 팔레트의 본체 단계(4).
+            let dot = self
+                .pack
+                .agent_palettes
+                .get(sp.color as usize)
+                .map_or(0xffffff, |p| p[4]);
+            let img = render_tag(&self.text, text, dot);
+            match self.presenter.set_image(ImageId::Tag(sp.key.clone()), &img) {
+                Ok(()) => {
+                    slot.tag = Some(want);
+                    slot.tag_size = (img.w, img.h);
+                }
+                Err(e) => eprintln!("busypets: name tag for {:?}: {e}", sp.key),
+            }
+        }
+
+        /// 모든 레이어를 지금 스프라이트 자리에 놓는다(한 CATransaction, 물리 픽셀에 맞춤).
+        fn present(&mut self) {
+            let s = self.pack.scale;
+            let sf = self.band.scale_factor;
+            let mut quads = Vec::new();
+            let mut bubble_at = None;
+            for sp in &self.sprites {
+                let Some(slot) = self.slots.get(&sp.key) else {
+                    continue;
+                };
+                let frame = pet_frame(&self.pack, sp, slot);
+                if let Some((src, origin, size)) =
+                    sheet_rect(&slot.meta, frame, sp.x, sp.y, sp.flip, s, sf)
+                {
+                    quads.push(Quad {
+                        layer: LayerId::Pet(sp.key.clone()),
+                        sheet: SheetId::Pet(sp.key.clone()),
+                        src,
+                        origin_pt: origin,
+                        size_pt: size,
+                        flip: sp.flip,
+                        z: 0.0,
+                    });
+                }
+                if slot.mini_color.is_some() {
+                    let mini = &self.pack.resolve(PetAnim::Mini).0.meta;
+                    for (i, mx) in sp.mini_xs.iter().enumerate() {
+                        if let Some((src, origin, size)) =
+                            sheet_rect(mini, sp.mini_frame, *mx, sp.y, sp.flip, s, sf)
+                        {
+                            quads.push(Quad {
+                                layer: LayerId::Mini(sp.key.clone(), i as u8),
+                                sheet: SheetId::Mini(sp.key.clone()),
+                                src,
+                                origin_pt: origin,
+                                size_pt: size,
+                                flip: sp.flip,
+                                z: 1.0,
+                            });
+                        }
+                    }
+                }
+                for (i, (name, frame, ex, ey)) in sp.overlays.iter().enumerate() {
+                    let Some((meta, ..)) = self.effects.map.get(name) else {
+                        continue;
+                    };
+                    if let Some((src, origin, size)) =
+                        sheet_rect(meta, *frame, *ex, *ey, false, s, sf)
+                    {
+                        quads.push(Quad {
+                            layer: LayerId::Effect(sp.key.clone(), i as u8),
+                            sheet: SheetId::Effect(name.clone()),
+                            src,
+                            origin_pt: origin,
+                            size_pt: size,
+                            flip: false,
+                            z: 2.0,
+                        });
+                    }
+                }
+                if let (Some((text, cx, bottom)), Some((tagged, _))) = (&sp.tag, &slot.tag)
+                    && text == tagged
+                {
+                    let (tw, th) = slot.tag_size;
+                    let (w, h) = ((tw * s) as f64, (th * s) as f64);
+                    quads.push(Quad {
+                        layer: LayerId::Image(ImageId::Tag(sp.key.clone())),
+                        sheet: SheetId::Image(ImageId::Tag(sp.key.clone())),
+                        src: Rect {
+                            x: 0,
+                            y: 0,
+                            w: tw,
+                            h: th,
+                        },
+                        origin_pt: (
+                            snap_to_pixel(cx - w / 2.0, sf),
+                            snap_to_pixel(bottom - h, sf),
+                        ),
+                        size_pt: (w, h),
+                        flip: false,
+                        z: 3.0,
+                    });
+                }
+                if self.bubble.as_ref().is_some_and(|b| b.key == sp.key) {
+                    let head = slot
+                        .meta
+                        .anchors
+                        .get("head")
+                        .map_or(-(slot.meta.frame_h as i32) / 2, |h| h.1);
+                    bubble_at = Some((sp.x, sp.y + head as f64 * s as f64));
+                }
+            }
+
+            let mut bubble_rect = None;
+            if let (Some(b), Some((px, head_y))) = (&mut self.bubble, bubble_at) {
+                let place =
+                    bubble_place(self.band.size_pt.0, px, head_y, (b.img.w, b.img.h), s, sf);
+                if place.tail_px != b.tail {
+                    set_bubble_tail(&mut b.img, place.tail_px);
+                    b.tail = place.tail_px;
+                    if let Err(e) = self.presenter.set_image(ImageId::Bubble, &b.img) {
+                        eprintln!("busypets: bubble: {e}");
+                    }
+                }
+                let bs = place.scale as f64;
+                let size = (b.img.w as f64 * bs, b.img.h as f64 * bs);
+                quads.push(Quad {
+                    layer: LayerId::Image(ImageId::Bubble),
+                    sheet: SheetId::Image(ImageId::Bubble),
+                    src: Rect {
+                        x: 0,
+                        y: 0,
+                        w: b.img.w,
+                        h: b.img.h,
+                    },
+                    origin_pt: place.origin_pt,
+                    size_pt: size,
+                    flip: false,
+                    z: 4.0,
+                });
+                bubble_rect = Some((place.origin_pt.0, place.origin_pt.1, size.0, size.1));
+            }
+            self.pointer.set_bubble_rect(bubble_rect);
+            self.presenter.present(&quads);
+        }
+
+        fn show_bubble(&mut self, key: &SessionKey) {
+            let Some(view) = self.views.get(key) else {
+                self.pointer.close_bubble();
+                return;
+            };
+            let lines = bubble_lines(view);
+            let (img, tail) = render_bubble(&self.text, &lines);
+            if let Err(e) = self.presenter.set_image(ImageId::Bubble, &img) {
+                eprintln!("busypets: bubble: {e}");
+                self.pointer.close_bubble();
+                return;
+            }
+            self.bubble = Some(BubbleImage {
+                key: key.clone(),
+                lines,
+                img,
+                tail,
+            });
+            self.present();
+        }
+
+        fn hide_bubble(&mut self) {
+            self.pointer.close_bubble();
+            if self.bubble.take().is_some() {
+                self.presenter.release(&SheetId::Image(ImageId::Bubble));
+                self.present();
+            }
+        }
+    }
+
+    /// 그 애니메이션을 그리는 시트의 애니메이션(시트가 없으면 fallback의 base).
+    fn sheet_anim(pack: &PetPack, anim: PetAnim) -> PetAnim {
+        if pack.sheets.contains_key(&anim) {
+            anim
+        } else {
+            pack.fallback.get(&anim).map_or(PetAnim::Idle, |f| f.0)
+        }
+    }
+
+    /// 올린 시트 기준 프레임. 새 시트를 올리지 못해 이전 시트가 남아 있으면 그 시트의 첫 프레임이다.
+    fn pet_frame(pack: &PetPack, sp: &Sprite, slot: &PetSlot) -> usize {
+        if slot.anim == sheet_anim(pack, sp.anim) {
+            sp.frame
+        } else {
+            0
+        }
+    }
+
+    /// 지금 그려진 펫들(클릭 판정용). 레이어와 같은 시트·프레임·자리다.
+    fn placed<'a>(
+        sprites: &'a [Sprite],
+        slots: &'a HashMap<SessionKey, PetSlot>,
+        pack: &PetPack,
+    ) -> Vec<Placed<'a>> {
+        sprites
+            .iter()
+            .filter_map(|sp| {
+                let slot = slots.get(&sp.key)?;
+                Some(Placed {
+                    key: sp.key.clone(),
+                    mask: &slot.mask,
+                    meta: &slot.meta,
+                    frame: pet_frame(pack, sp, slot),
+                    x_pt: sp.x,
+                    y_pt: sp.y,
+                    flip: sp.flip,
+                    scale: pack.scale,
+                })
+            })
+            .collect()
+    }
+}

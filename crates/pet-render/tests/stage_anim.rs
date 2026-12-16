@@ -46,6 +46,7 @@ fn view(id: &str, state: PetState) -> SessionView {
             waiting_since_ms: None,
             visible: true,
             last_event_ms: 0,
+            window: None,
         },
         tag: id.to_string(),
         repo: None,
@@ -150,9 +151,14 @@ fn state_to_animation_table() {
     let s = st.sprites()[0].clone();
     assert_eq!(s.anim, PetAnim::Walk);
     assert_eq!(effects(&s), ["exclaim"]);
-    // Conflict 1·2·3
+    // Conflict 1: glare 시트에 화난 표시가 있어 vein을 얹지 않는다(Task 7 화면 확인).
+    let (st, _) = scene(1);
+    let sp = st.sprites();
+    assert_eq!(sprite(&sp, "a").anim, PetAnim::Glare);
+    assert_eq!(sprite(&sp, "b").anim, PetAnim::Glare);
+    assert!(sp.iter().all(|s| effects(s).is_empty()), "{sp:?}");
+    // Conflict 2·3
     for (level, anim, fx) in [
-        (1, PetAnim::Glare, "vein"),
         (2, PetAnim::Fight, "fight-cloud"),
         (3, PetAnim::Shocked, "lightning"),
     ] {

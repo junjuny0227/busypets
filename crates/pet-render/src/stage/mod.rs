@@ -693,7 +693,7 @@ impl Stage {
         }
         match anim {
             PetAnim::Walk if pet.state == PetState::Waiting => add("exclaim", start),
-            PetAnim::Glare => add("vein", start),
+            // glare 시트에 화난 표시가 이미 그려져 있어 vein 이펙트를 얹지 않는다(얹으면 둘로 보인다, Task 7 화면 확인).
             PetAnim::Fight | PetAnim::Shocked => {
                 if let Some((p, true)) = pair
                     && p.start.is_some()

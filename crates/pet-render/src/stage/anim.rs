@@ -82,11 +82,11 @@ pub fn conflict_anim(level: u8) -> PetAnim {
     }
 }
 
-/// 충돌 단계의 이펙트. 1단계는 각 펫 머리(vein), 2·3단계는 두 펫 사이(fight-cloud, lightning).
+/// 충돌 단계의 이펙트. 2·3단계는 두 펫 사이(fight-cloud, lightning). 1단계(glare)는 시트에 화난 표시가 이미
+/// 있어 이펙트가 없다(vein을 얹으면 표시가 둘로 보였다, 계획 4 Task 7 화면 확인).
 pub fn conflict_effect(level: u8) -> Option<&'static str> {
     match level {
-        0 => None,
-        1 => Some("vein"),
+        0 | 1 => None,
         2 => Some("fight-cloud"),
         _ => Some("lightning"),
     }
