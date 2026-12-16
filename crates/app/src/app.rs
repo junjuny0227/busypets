@@ -244,6 +244,8 @@ mod macos {
             all_connectors(),
         )
         .with_gui_app(gui_app);
+        // 에이전트 프로세스 생존 확인과 세션 열림 감시(첫 프롬프트 전 펫).
+        let engine = crate::platform::macos::sessions::with_session_watch(engine);
         let (engine, duplicate) = match pet_engine::start_with(engine) {
             Ok(h) => {
                 eprintln!("{APP_NAME}: listening on {}", h.socket_path().display());

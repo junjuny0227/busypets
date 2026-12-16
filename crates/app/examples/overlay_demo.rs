@@ -21,6 +21,7 @@ mod app {
     use busypets::platform::macos::app_switch::{AppSwitchWatch, ack_on_app_switch};
     use busypets::platform::macos::focus::procs::gui_app;
     use busypets::platform::macos::overlay::WakeTimer;
+    use busypets::platform::macos::sessions::with_session_watch;
     use busypets::ui::overlay_view::OverlayView;
     use objc2::MainThreadMarker;
     use pet_core::event::{AgentId, SessionKey};
@@ -93,7 +94,9 @@ mod app {
                 load_config(&data.join("config.toml")),
             );
             // 세션의 GUI 앱(Task 7a)을 알아야 펫 클릭이 그 터미널을 앞으로 가져온다.
-            let engine = Engine::new(cfg, pet_agents::all_connectors()).with_gui_app(gui_app);
+            let engine = with_session_watch(
+                Engine::new(cfg, pet_agents::all_connectors()).with_gui_app(gui_app),
+            );
             let handle = match pet_engine::start_with(engine) {
                 Ok(h) => h,
                 Err(e) => {
@@ -110,7 +113,19 @@ mod app {
             let snapshots = handle.engine().subscribe();
             let proxy = self.proxy.clone();
             std::thread::spawn(move || {
+                let mut last: Vec<String> = Vec::new();
                 for snap in snapshots {
+                    // 펫이 생기고 나가는 것을 stdout으로도 본다(세션 열림 감시 확인).
+                    let keys: Vec<String> = snap
+                        .sessions
+                        .iter()
+                        .map(|s| format!("{}:{}", s.info.key.agent.as_str(), s.info.key.id))
+                        .collect();
+                    if keys != last {
+                        println!("sessions {keys:?}");
+                        let _ = std::io::stdout().flush();
+                        last = keys;
+                    }
                     if proxy.send_event(UserEvent::Snapshot(snap)).is_err() {
                         return;
                     }

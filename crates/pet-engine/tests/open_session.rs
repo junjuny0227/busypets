@@ -1,0 +1,369 @@
+//! 세션 열림(`open_session`)과 에이전트 프로세스 생존 확인(`with_alive`) 엔진 테스트.
+
+use std::collections::{BTreeMap, HashMap};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+
+use pet_agents::all_connectors;
+use pet_core::event::{AgentId, SessionKey};
+use pet_core::session::PetState;
+use pet_engine::opened::{OpenProcs, OpenSource, OpenWatcher, Opened, POLL_MS};
+use pet_engine::{AppConfig, Engine, EngineConfig, ProcInfo};
+use pet_ipc::HookRequest;
+use serde_json::json;
+
+const T0: u64 = 1_000_000;
+const CODEX_ID: &str = "01a27d90-ce7e-7b42-8c50-19ded702155b";
+
+/// pid → (시작 시각, 명령줄). 테스트가 바꾼다.
+type Table = Arc<Mutex<HashMap<u32, (u64, String)>>>;
+
+fn table(rows: &[(u32, u64, &str)]) -> Table {
+    Arc::new(Mutex::new(
+        rows.iter()
+            .map(|(p, s, a)| (*p, (*s, a.to_string())))
+            .collect(),
+    ))
+}
+
+fn base() -> Engine {
+    Engine::new(
+        EngineConfig::new(
+            PathBuf::from("/nonexistent-data"),
+            "busypets".into(),
+            AppConfig::default(),
+        ),
+        all_connectors(),
+    )
+    .with_repo_info(|_| None)
+    .with_merge_check(|_, _| Ok(vec![]))
+}
+
+/// 표를 `ps`(부모는 1)와 생존 확인 양쪽에 쓰는 엔진.
+fn engine(t: &Table) -> Engine {
+    let ps = t.clone();
+    let alive = t.clone();
+    base()
+        .with_proc_info(move |pid| {
+            ps.lock().unwrap().get(&pid).map(|(_, args)| ProcInfo {
+                ppid: 1,
+                tty: None,
+                args: args.clone(),
+            })
+        })
+        .with_alive(move |pid| alive.lock().unwrap().get(&pid).map(|(s, _)| *s))
+}
+
+fn claude_start(cwd: &Path, session: &str, pid: u32) -> HookRequest {
+    HookRequest {
+        agent: "claude".into(),
+        event: None,
+        ppid: Some(pid + 1000),
+        env: BTreeMap::from([
+            ("CLAUDE_PID".to_string(), pid.to_string()),
+            ("CLAUDE_CODE_ENTRYPOINT".to_string(), "cli".to_string()),
+        ]),
+        payload: json!({
+            "hook_event_name": "SessionStart",
+            "session_id": session,
+            "cwd": cwd,
+            "source": "startup",
+        }),
+    }
+}
+
+fn codex_prompt(cwd: &Path, session: &str, ppid: u32) -> HookRequest {
+    HookRequest {
+        agent: "codex".into(),
+        event: None,
+        ppid: Some(ppid),
+        env: BTreeMap::new(),
+        payload: json!({
+            "hook_event_name": "UserPromptSubmit",
+            "session_id": session,
+            "cwd": cwd,
+            "prompt": "hi",
+            "transcript_path": "/nonexistent/rollout.jsonl",
+        }),
+    }
+}
+
+fn agy_start(cwd: &Path, conv: &str, shell: u32) -> HookRequest {
+    HookRequest {
+        agent: "antigravity".into(),
+        event: None,
+        ppid: Some(shell),
+        env: BTreeMap::new(),
+        payload: json!({
+            "hookEventName": "SessionStart",
+            "conversationId": conv,
+            "rootConversationId": conv,
+            "cwd": cwd,
+            "workspacePaths": [cwd],
+        }),
+    }
+}
+
+fn key(agent: AgentId, id: &str) -> SessionKey {
+    SessionKey {
+        agent,
+        id: id.into(),
+    }
+}
+
+fn keys(e: &Engine) -> Vec<SessionKey> {
+    e.snapshot()
+        .sessions
+        .into_iter()
+        .map(|s| s.info.key)
+        .collect()
+}
+
+fn ticks(e: &Engine, from: u64, n: u64) {
+    for i in 1..=n {
+        e.tick(from + i * 1_000);
+    }
+}
+
+#[test]
+fn session_removed_soon_after_agent_exits() {
+    let t = table(&[(42, 7, "claude")]);
+    let e = engine(&t);
+    e.handle(claude_start(Path::new("/r"), "A", 42), T0);
+    ticks(&e, T0, 2);
+    assert_eq!(keys(&e).len(), 1);
+    t.lock().unwrap().remove(&42);
+    // 한 번 못 찾으면 남기고, 두 번 이어서 못 찾으면 지운다.
+    e.tick(T0 + 3_000);
+    assert_eq!(keys(&e).len(), 1);
+    e.tick(T0 + 4_000);
+    assert!(keys(&e).is_empty());
+}
+
+#[test]
+fn one_missed_check_is_forgiven() {
+    let t = table(&[(42, 7, "claude")]);
+    let e = engine(&t);
+    e.handle(claude_start(Path::new("/r"), "A", 42), T0);
+    e.tick(T0 + 1_000);
+    t.lock().unwrap().remove(&42);
+    e.tick(T0 + 2_000);
+    t.lock().unwrap().insert(42, (7, "claude".into()));
+    ticks(&e, T0 + 2_000, 3);
+    assert_eq!(keys(&e).len(), 1);
+}
+
+#[test]
+fn pid_reuse_counts_as_dead() {
+    let t = table(&[(42, 7, "claude")]);
+    let e = engine(&t);
+    e.handle(claude_start(Path::new("/r"), "A", 42), T0);
+    e.tick(T0 + 1_000);
+    // 같은 pid를 다른 프로세스가 받았다(시작 시각이 다르다).
+    t.lock().unwrap().insert(42, (99, "vim".into()));
+    ticks(&e, T0 + 1_000, 2);
+    assert!(keys(&e).is_empty());
+}
+
+#[test]
+fn alive_check_not_called_without_injection() {
+    // `serve`처럼 `with_alive`가 없으면 오늘과 같다: 조용한 시간(30분) 전에는 프로세스를 보지 않는다.
+    let calls = Arc::new(AtomicUsize::new(0));
+    let c = calls.clone();
+    let e = base().with_proc_info(move |_| {
+        c.fetch_add(1, Ordering::SeqCst);
+        None
+    });
+    e.handle(claude_start(Path::new("/r"), "A", 42), T0);
+    let before = calls.load(Ordering::SeqCst);
+    ticks(&e, T0, 10);
+    assert_eq!(calls.load(Ordering::SeqCst), before);
+    assert_eq!(keys(&e).len(), 1);
+}
+
+#[test]
+fn shared_codex_daemon_pid_is_not_checked() {
+    // 대화형 Codex hook의 pid는 TUI보다 오래 사는 공유 데몬이고, 데몬은 스스로 바뀌기도 한다.
+    let t = table(&[(
+        7000,
+        5,
+        "/Users/dev/.codex/packages/app-server-daemon/bin/codex app-server --listen unix://",
+    )]);
+    let e = engine(&t);
+    e.handle(codex_prompt(Path::new("/r"), CODEX_ID, 7000), T0);
+    t.lock().unwrap().clear();
+    ticks(&e, T0, 5);
+    assert_eq!(keys(&e).len(), 1);
+}
+
+#[test]
+fn hook_shell_pid_is_not_checked() {
+    // 에이전트 pid를 못 정해 hook 셸 pid가 남은 세션(셸은 곧 끝난다)은 확인하지 않는다.
+    let t = table(&[]);
+    let e = engine(&t);
+    e.handle(agy_start(Path::new("/r"), "conv-1", 555), T0);
+    ticks(&e, T0, 5);
+    assert_eq!(keys(&e).len(), 1);
+}
+
+fn opened(agent: AgentId, id: &str, cwd: &Path, pid: u32, start_us: u64) -> Opened {
+    Opened {
+        key: key(agent, id),
+        cwd: cwd.to_path_buf(),
+        pid,
+        start_us,
+    }
+}
+
+#[test]
+fn opened_session_shows_pet_and_hook_keeps_it() {
+    let t = table(&[(200, 11, "codex"), (7000, 5, "codex app-server --listen")]);
+    let e = engine(&t);
+    e.open_session(
+        opened(AgentId::Codex, CODEX_ID, Path::new("/r"), 200, 11),
+        T0,
+    );
+    let snap = e.snapshot();
+    assert_eq!(snap.sessions.len(), 1);
+    let s = &snap.sessions[0].info;
+    assert_eq!(s.key, key(AgentId::Codex, CODEX_ID));
+    assert!(s.visible);
+    assert_eq!(s.state, PetState::Idle);
+    assert_eq!(s.window.as_ref().and_then(|w| w.agent_pid), Some(200));
+
+    // 첫 프롬프트의 hook(부모는 공유 데몬)도 같은 펫으로 간다. 창 식별값은 TUI pid 그대로다.
+    e.handle(codex_prompt(Path::new("/r"), CODEX_ID, 7000), T0 + 5_000);
+    let snap = e.snapshot();
+    assert_eq!(snap.sessions.len(), 1);
+    let s = &snap.sessions[0].info;
+    assert_eq!(s.state, PetState::Thinking);
+    assert_eq!(s.window.as_ref().and_then(|w| w.agent_pid), Some(200));
+
+    // 프롬프트 뒤에도 TUI가 끝나면 펫이 나간다(데몬은 살아 있다).
+    t.lock().unwrap().remove(&200);
+    ticks(&e, T0 + 5_000, 2);
+    assert!(keys(&e).is_empty());
+}
+
+#[test]
+fn opened_only_session_leaves_when_process_gone() {
+    let t = table(&[(300, 11, "copilot")]);
+    let e = engine(&t);
+    e.open_session(
+        opened(AgentId::Copilot, "c-1", Path::new("/r"), 300, 11),
+        T0,
+    );
+    ticks(&e, T0, 3);
+    assert_eq!(keys(&e).len(), 1);
+    t.lock().unwrap().remove(&300);
+    ticks(&e, T0 + 3_000, 2);
+    assert!(keys(&e).is_empty());
+}
+
+#[test]
+fn opened_session_with_reused_pid_leaves() {
+    // 열린 때 받은 시작 시각과 다르면 다른 프로세스다.
+    let t = table(&[(300, 12, "copilot")]);
+    let e = engine(&t);
+    e.open_session(
+        opened(AgentId::Copilot, "c-1", Path::new("/r"), 300, 11),
+        T0,
+    );
+    ticks(&e, T0, 2);
+    assert!(keys(&e).is_empty());
+}
+
+#[test]
+fn agy_opened_then_hook_from_same_pid_keeps_pet() {
+    // hook은 `sh -c`로 돈다: 부모(셸 401)의 부모가 agy(400)다.
+    let t = table(&[(400, 11, "agy")]);
+    let ps = t.clone();
+    let alive = t.clone();
+    let e = base()
+        .with_proc_info(move |pid| match pid {
+            401 => Some(ProcInfo {
+                ppid: 400,
+                tty: None,
+                args: "sh -c busypets hook".into(),
+            }),
+            _ => ps.lock().unwrap().get(&pid).map(|(_, a)| ProcInfo {
+                ppid: 1,
+                tty: None,
+                args: a.clone(),
+            }),
+        })
+        .with_alive(move |pid| alive.lock().unwrap().get(&pid).map(|(s, _)| *s));
+    e.open_session(
+        opened(AgentId::Antigravity, "pid-400", Path::new("/r"), 400, 11),
+        T0,
+    );
+    e.handle(agy_start(Path::new("/r"), "conv-1", 401), T0 + 3_000);
+    assert_eq!(keys(&e), vec![key(AgentId::Antigravity, "pid-400")]);
+    // 같은 agy에서 `/clear` 뒤 새 대화도 같은 펫.
+    e.handle(agy_start(Path::new("/r"), "conv-2", 401), T0 + 9_000);
+    assert_eq!(keys(&e), vec![key(AgentId::Antigravity, "pid-400")]);
+    // agy는 SessionEnd가 없다: 프로세스가 끝나면 나간다.
+    t.lock().unwrap().clear();
+    ticks(&e, T0 + 9_000, 2);
+    assert!(keys(&e).is_empty());
+}
+
+#[test]
+fn open_after_hook_session_does_not_duplicate() {
+    let t = table(&[(300, 11, "copilot")]);
+    let e = engine(&t);
+    e.open_session(
+        opened(AgentId::Copilot, "c-1", Path::new("/r"), 300, 11),
+        T0,
+    );
+    e.open_session(
+        opened(AgentId::Copilot, "c-1", Path::new("/r"), 300, 11),
+        T0 + 1,
+    );
+    assert_eq!(keys(&e).len(), 1);
+}
+
+/// 감시용 가짜 프로세스(codex TUI 하나).
+struct OneTui {
+    pid: u32,
+    cwd: PathBuf,
+}
+
+impl OpenProcs for OneTui {
+    fn start_us(&self, pid: u32) -> Option<u64> {
+        (pid == self.pid).then_some(1)
+    }
+    fn cwd(&self, pid: u32) -> Option<PathBuf> {
+        (pid == self.pid).then(|| self.cwd.clone())
+    }
+    fn args(&self, pid: u32) -> Option<String> {
+        (pid == self.pid).then(|| "codex".to_string())
+    }
+    fn codex_tuis(&self) -> Vec<u32> {
+        vec![self.pid]
+    }
+}
+
+#[test]
+fn tick_polls_open_watcher() {
+    let tmp = tempfile::tempdir().unwrap();
+    let refs = tmp.path().join("refs");
+    std::fs::create_dir_all(&refs).unwrap();
+    let w = OpenWatcher::new(
+        vec![OpenSource {
+            agent: AgentId::Codex,
+            dir: refs.clone(),
+        }],
+        Box::new(OneTui {
+            pid: 200,
+            cwd: PathBuf::from("/r"),
+        }),
+    );
+    let t = table(&[(200, 1, "codex")]);
+    let e = engine(&t).with_open_watcher(w);
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    std::fs::write(refs.join(CODEX_ID), "").unwrap();
+    e.tick(POLL_MS);
+    assert_eq!(keys(&e), vec![key(AgentId::Codex, CODEX_ID)]);
+}

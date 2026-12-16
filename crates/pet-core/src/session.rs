@@ -64,6 +64,11 @@ pub struct TrackerConfig {
     /// 수를 지운다(Stop 없이 끝난 서브에이전트). Antigravity 연결부는 `fullyIdle` true인 루트 Stop만
     /// Stop으로 낸다.
     pub stop_clears_subagents: BTreeSet<AgentId>,
+    /// 한 프로세스가 대화 하나만 여는 에이전트. 모르는 키의 SessionStart가 이미 펫이 있는 같은 pid에서
+    /// 오면 새 펫을 만들지 않고 그 펫으로 이어 붙인다(Antigravity `/clear`: 이벤트 없이 다음 프롬프트에
+    /// 새 `conversationId`가 같은 agy pid로 온다. 2026-12-16 실측). 대화형 Codex는 hook pid가 여러 TUI가
+    /// 함께 쓰는 데몬이라 넣지 않는다.
+    pub rekey_by_pid: BTreeSet<AgentId>,
 }
 
 impl Default for TrackerConfig {
@@ -92,6 +97,7 @@ impl Default for TrackerConfig {
             headless_grace_ms: 10_000,
             clear_rekey_ms: 5_000,
             stop_clears_subagents: BTreeSet::from([AgentId::Antigravity]),
+            rekey_by_pid: BTreeSet::from([AgentId::Antigravity]),
         }
     }
 }
@@ -451,6 +457,13 @@ impl Tracker {
         }
     }
 
+    /// 세션을 곧바로 지운다(에이전트 프로세스가 끝난 것을 엔진이 확인했을 때). 있었으면 true.
+    pub fn end_session(&mut self, key: &SessionKey) -> bool {
+        let had = self.sessions.contains_key(key);
+        self.remove(key);
+        had
+    }
+
     /// 충돌 단계를 세션 키(snapshot의 키)로 받는다. 없거나 0이면 충돌 없음.
     pub fn set_conflict_levels(&mut self, levels: &HashMap<SessionKey, u8>) {
         for (key, s) in &mut self.sessions {
@@ -511,7 +524,7 @@ impl Tracker {
         if let Some((target, _)) = self.aliases.get(&ev.key) {
             return Some(target.clone());
         }
-        if let Some(target) = self.clear_target(ev) {
+        if let Some(target) = self.clear_target(ev).or_else(|| self.pid_target(ev)) {
             self.aliases
                 .insert(ev.key.clone(), (target.clone(), AliasKind::Rekey));
             return Some(target);
@@ -553,6 +566,21 @@ impl Tracker {
                         .is_some_and(|t| ev.at_ms.saturating_sub(t) < self.config.clear_rekey_ms)
             })
             .max_by_key(|(_, s)| s.cleared_at_ms)
+            .map(|(k, _)| k.clone())
+    }
+
+    /// `rekey_by_pid` 에이전트: 같은 에이전트·같은 pid의 펫(가장 최근 이벤트). SessionStart만.
+    fn pid_target(&self, ev: &CommonEvent) -> Option<SessionKey> {
+        if !matches!(ev.kind, EventKind::SessionStart { .. })
+            || !self.config.rekey_by_pid.contains(&ev.key.agent)
+        {
+            return None;
+        }
+        let ppid = ev.ppid?;
+        self.sessions
+            .iter()
+            .filter(|(k, s)| k.agent == ev.key.agent && s.ppid == Some(ppid))
+            .max_by_key(|(_, s)| s.last_event_ms)
             .map(|(k, _)| k.clone())
     }
 

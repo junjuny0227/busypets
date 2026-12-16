@@ -1,0 +1,406 @@
+//! 세션 열림 감시: 대화형 Codex·Copilot·Antigravity 세션이 첫 프롬프트 전에 남기는 파일을 보고
+//! hook보다 먼저 펫을 띄운다(2026-12-16 사용자 결정. 세 에이전트 모두 대화형 SessionStart hook이 첫
+//! 프롬프트 때에야 온다).
+//!
+//! 무엇을 보는가(2026-12-16 실측, Codex 0.178.0·Copilot 1.0.127·agy 1.5.31):
+//! - Codex: 세션을 열면 곧바로 `~/.codex/tui-thread-reference-capabilities/<세션 id>`(빈 파일)가 생긴다.
+//!   대화형 TUI 세션만 만들고 `codex exec`는 만들지 않는다(기존 기록 TUI 14개 중 13개에 있고 exec 20개에는
+//!   없다). 이름이 hook `session_id`다. 세션 기록(`sessions/…/rollout-*.jsonl`)은 첫 프롬프트나 TUI 종료 때
+//!   써지므로 쓰지 않는다. cwd와 pid는 파일에 없어서, 파일보다 먼저 시작한 `codex` TUI 중 가장 늦게
+//!   시작한 것을 고른다.
+//! - Copilot: 세션을 열면 곧바로 `~/.copilot/session-state/<세션 id>/`에 `workspace.yaml`(`cwd:` 줄)과
+//!   `inuse.<copilot pid>.lock`이 생긴다(끝나면 lock이 지워진다). `-p`도 같은 파일을 만들므로 그 pid의
+//!   명령줄로 거른다.
+//! - Antigravity: 첫 프롬프트 전에는 대화 id가 없다. 프로세스마다 `~/.gemini/antigravity-cli/crashes/
+//!   crash_<agy pid>_<uuid>.log`가 생기고 정상 종료 때 지워진다. 키는 `pid-<pid>`로 두고, 첫 프롬프트의
+//!   SessionStart(같은 agy pid)는 `TrackerConfig::rekey_by_pid`로 이 펫에 이어 붙는다.
+//!
+//! 비용: `POLL_MS`마다 폴더 셋의 mtime만 본다. 바뀐 폴더만 읽고, 앱을 켜기 전에 있던 항목은 무시한다.
+
+use std::collections::{HashMap, HashSet};
+use std::fs::File;
+use std::io::Read;
+use std::path::{Path, PathBuf};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use pet_core::event::{AgentId, SessionKey};
+
+/// 세션 열림 감시를 켜는가. 끄려면 이것 하나만 `false`로 바꾼다(`default_sources`가 빈 목록을 준다).
+pub const OPEN_WATCH_ENABLED: bool = true;
+/// 폴더를 보는 간격.
+pub const POLL_MS: u64 = 2_000;
+/// 아직 풀 수 없는 항목(Copilot lock이 아직 없음, 프로세스를 아직 못 찾음)을 다시 보는 시간.
+pub const PENDING_MS: u64 = 10_000;
+/// 감시가 만든 SessionStart의 `source`.
+pub const OPEN_SOURCE: &str = "busypets-open";
+/// `workspace.yaml`에서 읽는 최대 바이트.
+const HEAD_BYTES: usize = 4_096;
+/// Codex: 파일 생성 시각보다 이만큼 늦게 시작한 프로세스까지 후보로 본다(시계 오차).
+const START_SLACK_US: u64 = 1_000_000;
+
+/// 감시할 폴더 하나.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OpenSource {
+    pub agent: AgentId,
+    pub dir: PathBuf,
+}
+
+/// 감시 폴더. 테스트와 e2e 확인은 `BUSYPETS_CODEX_SESSIONS`, `BUSYPETS_COPILOT_SESSIONS`,
+/// `BUSYPETS_AGY_SESSIONS`로 폴더를 바꾼다. 그 밖에는 `CODEX_HOME`, `COPILOT_HOME`을 따른다.
+pub fn default_sources(home: &Path, var: &dyn Fn(&str) -> Option<String>) -> Vec<OpenSource> {
+    if !OPEN_WATCH_ENABLED {
+        return Vec::new();
+    }
+    let var = |k: &str| var(k).filter(|v| !v.is_empty()).map(PathBuf::from);
+    let codex = var("BUSYPETS_CODEX_SESSIONS").unwrap_or_else(|| {
+        var("CODEX_HOME")
+            .unwrap_or_else(|| home.join(".codex"))
+            .join("tui-thread-reference-capabilities")
+    });
+    let copilot = var("BUSYPETS_COPILOT_SESSIONS").unwrap_or_else(|| {
+        var("COPILOT_HOME")
+            .unwrap_or_else(|| home.join(".copilot"))
+            .join("session-state")
+    });
+    let agy = var("BUSYPETS_AGY_SESSIONS")
+        .unwrap_or_else(|| home.join(".gemini").join("antigravity-cli").join("crashes"));
+    vec![
+        OpenSource {
+            agent: AgentId::Codex,
+            dir: codex,
+        },
+        OpenSource {
+            agent: AgentId::Copilot,
+            dir: copilot,
+        },
+        OpenSource {
+            agent: AgentId::Antigravity,
+            dir: agy,
+        },
+    ]
+}
+
+/// 감시가 쓰는 프로세스 조회. 앱이 macOS `proc_pidinfo`로 채운다.
+pub trait OpenProcs: Send {
+    /// 프로세스 시작 시각(UNIX epoch 마이크로초). 없거나 좀비면 None.
+    fn start_us(&self, pid: u32) -> Option<u64>;
+    fn cwd(&self, pid: u32) -> Option<PathBuf>;
+    /// 명령줄(낱말을 공백으로 이은 것).
+    fn args(&self, pid: u32) -> Option<String>;
+    /// 공유 데몬(`app-server`)이 아닌 `codex` 프로세스의 pid.
+    fn codex_tuis(&self) -> Vec<u32>;
+}
+
+/// 새로 열린 대화형 세션.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Opened {
+    pub key: SessionKey,
+    pub cwd: PathBuf,
+    /// 에이전트 프로세스(Codex는 데몬이 아니라 TUI).
+    pub pid: u32,
+    /// `pid`의 시작 시각(pid 재사용 판별).
+    pub start_us: u64,
+}
+
+/// `8-4-4-4-12` 16진수 uuid인가.
+pub fn is_uuid(s: &str) -> bool {
+    let parts: Vec<&str> = s.split('-').collect();
+    parts.len() == 5
+        && parts
+            .iter()
+            .zip([8, 4, 4, 4, 12])
+            .all(|(p, n)| p.len() == n && p.chars().all(|c| c.is_ascii_hexdigit()))
+}
+
+/// `crash_<pid>_<…>.log`의 pid.
+pub fn parse_crash_name(name: &str) -> Option<u32> {
+    let rest = name.strip_prefix("crash_")?.strip_suffix(".log")?;
+    rest.split_once('_')?.0.parse().ok()
+}
+
+/// `inuse.<pid>.lock`의 pid.
+pub fn parse_inuse_lock(name: &str) -> Option<u32> {
+    name.strip_prefix("inuse.")?
+        .strip_suffix(".lock")?
+        .parse()
+        .ok()
+}
+
+/// 파일 앞 `max`바이트(UTF-8이 아닌 바이트는 바꾼다). 못 읽으면 None.
+pub fn read_head(path: &Path, max: usize) -> Option<String> {
+    let mut buf = Vec::with_capacity(max.min(HEAD_BYTES));
+    File::open(path)
+        .ok()?
+        .take(max as u64)
+        .read_to_end(&mut buf)
+        .ok()?;
+    Some(String::from_utf8_lossy(&buf).into_owned())
+}
+
+/// `workspace.yaml`의 `cwd:` 값(절대 경로만).
+pub fn workspace_cwd(text: &str) -> Option<PathBuf> {
+    yaml_value(text, "cwd")
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute())
+}
+
+/// 들여쓰기 없는 `key: value` 줄의 값.
+fn yaml_value<'a>(text: &'a str, key: &str) -> Option<&'a str> {
+    text.lines().find_map(|l| {
+        let v = l.strip_prefix(key)?.strip_prefix(':')?.trim();
+        (!v.is_empty()).then_some(v)
+    })
+}
+
+/// Copilot `-p`/`--prompt`(헤드리스).
+fn copilot_headless(args: &str) -> bool {
+    args.split_whitespace()
+        .any(|w| w == "-p" || w == "--prompt" || w.starts_with("--prompt="))
+}
+
+/// agy `-p`/`--print`/`--prompt`(헤드리스).
+fn agy_headless(args: &str) -> bool {
+    args.split_whitespace().any(|w| {
+        ["-p", "--print", "--prompt"]
+            .iter()
+            .any(|f| w == *f || w.strip_prefix(f).is_some_and(|r| r.starts_with('=')))
+    })
+}
+
+fn micros(t: SystemTime) -> u64 {
+    t.duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_micros() as u64)
+}
+
+/// 폴더 하나의 감시 상태.
+struct Watched {
+    src: OpenSource,
+    mtime: Option<SystemTime>,
+    /// 본 항목(풀었거나 버린 것). 폴더에서 사라지면 잊는다.
+    seen: HashSet<String>,
+    /// 아직 못 푼 항목 → 처음 본 시각.
+    pending: HashMap<String, u64>,
+}
+
+/// 항목 하나를 풀어 본 결과.
+enum Resolve {
+    Open(Opened),
+    /// 세션이 아니거나(헤드리스, 다른 클라이언트) 버린다.
+    Skip,
+    /// 나중에 다시 본다.
+    Later,
+}
+
+/// 감시 폴더를 `POLL_MS`마다 보고 새 대화형 세션을 낸다.
+pub struct OpenWatcher {
+    watched: Vec<Watched>,
+    procs: Box<dyn OpenProcs>,
+    /// 감시를 만든 시각(이보다 먼저 생긴 항목은 무시한다).
+    started_us: u64,
+    last_poll_ms: Option<u64>,
+    /// 이미 세션을 준 Codex TUI(pid → 시작 시각).
+    claimed: HashMap<u32, u64>,
+}
+
+impl OpenWatcher {
+    /// 지금 있는 항목은 본 것으로 둔다(앱을 켜기 전 세션에는 펫을 만들지 않는다).
+    pub fn new(sources: Vec<OpenSource>, procs: Box<dyn OpenProcs>) -> OpenWatcher {
+        let watched = sources
+            .into_iter()
+            .map(|src| {
+                let mtime = dir_mtime(&src.dir);
+                let seen = list(&src.dir).into_iter().collect();
+                Watched {
+                    src,
+                    mtime,
+                    seen,
+                    pending: HashMap::new(),
+                }
+            })
+            .collect();
+        OpenWatcher {
+            watched,
+            procs,
+            started_us: micros(SystemTime::now()),
+            last_poll_ms: None,
+            claimed: HashMap::new(),
+        }
+    }
+
+    /// `POLL_MS`가 지났으면 폴더를 보고 새로 열린 세션을 돌려준다.
+    pub fn poll(&mut self, now_ms: u64) -> Vec<Opened> {
+        if self
+            .last_poll_ms
+            .is_some_and(|t| now_ms < t.saturating_add(POLL_MS))
+        {
+            return Vec::new();
+        }
+        self.last_poll_ms = Some(now_ms);
+        let procs = &self.procs;
+        self.claimed
+            .retain(|pid, start| procs.start_us(*pid) == Some(*start));
+
+        let mut out = Vec::new();
+        for i in 0..self.watched.len() {
+            let mtime = dir_mtime(&self.watched[i].src.dir);
+            if mtime != self.watched[i].mtime {
+                self.watched[i].mtime = mtime;
+                let names = list(&self.watched[i].src.dir);
+                let w = &mut self.watched[i];
+                let now: HashSet<&String> = names.iter().collect();
+                w.seen.retain(|n| now.contains(n));
+                w.pending.retain(|n, _| now.contains(n));
+                for n in names {
+                    if !w.seen.contains(&n) && !w.pending.contains_key(&n) {
+                        w.pending.insert(n, now_ms);
+                    }
+                }
+            }
+            let mut names: Vec<(String, u64)> = self.watched[i]
+                .pending
+                .iter()
+                .map(|(n, t)| (n.clone(), *t))
+                .collect();
+            names.sort();
+            for (name, first) in names {
+                let res = self.resolve(i, &name);
+                let w = &mut self.watched[i];
+                match res {
+                    Resolve::Later if now_ms.saturating_sub(first) < PENDING_MS => continue,
+                    Resolve::Open(o) => out.push(o),
+                    _ => {}
+                }
+                w.pending.remove(&name);
+                w.seen.insert(name);
+            }
+        }
+        out
+    }
+
+    fn resolve(&mut self, i: usize, name: &str) -> Resolve {
+        let src = self.watched[i].src.clone();
+        let path = src.dir.join(name);
+        // 감시보다 먼저 생긴 항목(앱을 켜는 사이에 생긴 것 포함)은 무시한다.
+        let born = std::fs::metadata(&path)
+            .ok()
+            .and_then(|m| m.created().or_else(|_| m.modified()).ok())
+            .map(micros);
+        match born {
+            Some(b) if b >= self.started_us => {}
+            Some(_) => return Resolve::Skip,
+            None => return Resolve::Skip,
+        }
+        let born = born.unwrap_or(0);
+        match src.agent {
+            AgentId::Codex => self.resolve_codex(name, born),
+            AgentId::Copilot => self.resolve_copilot(name, &path),
+            AgentId::Antigravity => self.resolve_agy(name),
+            AgentId::Claude => Resolve::Skip,
+        }
+    }
+
+    fn resolve_codex(&mut self, name: &str, born_us: u64) -> Resolve {
+        if !is_uuid(name) {
+            return Resolve::Skip;
+        }
+        let limit = born_us.saturating_add(START_SLACK_US);
+        let best = self
+            .procs
+            .codex_tuis()
+            .into_iter()
+            .filter(|p| !self.claimed.contains_key(p))
+            .filter_map(|p| Some((p, self.procs.start_us(p)?)))
+            .filter(|(_, s)| *s <= limit)
+            .max_by_key(|(_, s)| *s);
+        let Some((pid, start_us)) = best else {
+            return Resolve::Later;
+        };
+        let Some(cwd) = self.procs.cwd(pid) else {
+            return Resolve::Later;
+        };
+        self.claimed.insert(pid, start_us);
+        Resolve::Open(Opened {
+            key: SessionKey {
+                agent: AgentId::Codex,
+                id: name.to_string(),
+            },
+            cwd,
+            pid,
+            start_us,
+        })
+    }
+
+    fn resolve_copilot(&self, name: &str, dir: &Path) -> Resolve {
+        if !is_uuid(name) || !dir.is_dir() {
+            return Resolve::Skip;
+        }
+        let Some(pid) = list(dir).iter().find_map(|n| parse_inuse_lock(n)) else {
+            return Resolve::Later;
+        };
+        let head = read_head(&dir.join("workspace.yaml"), HEAD_BYTES).unwrap_or_default();
+        if yaml_value(&head, "client_name").is_some_and(|c| c != "github/cli") {
+            return Resolve::Skip;
+        }
+        self.process(
+            AgentId::Copilot,
+            name,
+            pid,
+            workspace_cwd(&head),
+            copilot_headless,
+        )
+    }
+
+    fn resolve_agy(&self, name: &str) -> Resolve {
+        let Some(pid) = parse_crash_name(name) else {
+            return Resolve::Skip;
+        };
+        self.process(
+            AgentId::Antigravity,
+            &format!("pid-{pid}"),
+            pid,
+            None,
+            agy_headless,
+        )
+    }
+
+    /// pid가 살아 있고 헤드리스가 아니면 세션. cwd가 없으면 프로세스의 현재 폴더.
+    fn process(
+        &self,
+        agent: AgentId,
+        id: &str,
+        pid: u32,
+        cwd: Option<PathBuf>,
+        headless: fn(&str) -> bool,
+    ) -> Resolve {
+        let (Some(start_us), Some(args)) = (self.procs.start_us(pid), self.procs.args(pid)) else {
+            return Resolve::Later;
+        };
+        if headless(&args) {
+            return Resolve::Skip;
+        }
+        let Some(cwd) = cwd.or_else(|| self.procs.cwd(pid)) else {
+            return Resolve::Later;
+        };
+        Resolve::Open(Opened {
+            key: SessionKey {
+                agent,
+                id: id.to_string(),
+            },
+            cwd,
+            pid,
+            start_us,
+        })
+    }
+}
+
+fn dir_mtime(dir: &Path) -> Option<SystemTime> {
+    std::fs::metadata(dir).ok()?.modified().ok()
+}
+
+fn list(dir: &Path) -> Vec<String> {
+    let Ok(rd) = std::fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    rd.filter_map(|e| e.ok()?.file_name().into_string().ok())
+        .collect()
+}

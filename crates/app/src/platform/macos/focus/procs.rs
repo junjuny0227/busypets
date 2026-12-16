@@ -95,7 +95,7 @@ unsafe extern "C" {
 }
 
 /// 프로세스의 현재 폴더(`proc_pidinfo`). 같은 사용자의 프로세스만 읽힌다.
-fn proc_cwd(pid: u32) -> Option<PathBuf> {
+pub(crate) fn proc_cwd(pid: u32) -> Option<PathBuf> {
     let mut info = VnodePathInfo {
         cdir_info: [0; VNODE_INFO_SIZE],
         cdir_path: [0; MAXPATHLEN],

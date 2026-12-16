@@ -40,6 +40,7 @@ use pet_ipc::{HookReply, HookRequest, TERMINAL_ENV};
 
 use crate::ack::{ActiveApp, app_ack_target};
 use crate::config::AppConfig;
+use crate::opened::{OPEN_SOURCE, OpenWatcher, Opened};
 use crate::touches::{FileFunctions, FunctionCache, TouchStore, repo_info_from_files};
 
 /// 엔진 설정.
@@ -80,6 +81,8 @@ type ProcFn = Box<dyn Fn(u32) -> Option<ProcInfo> + Send + Sync>;
 type GuiFn = Box<dyn Fn(u32) -> Option<GuiApp> + Send + Sync>;
 type MergeFn = Box<dyn Fn(&Path, &Path) -> Result<Vec<String>, GitError> + Send + Sync>;
 type RepoFn = Box<dyn Fn(&Path) -> Option<RepoInfo> + Send + Sync>;
+/// pid의 시작 시각(없으면 None). `with_alive`.
+type AliveFn = Box<dyn Fn(u32) -> Option<u64> + Send + Sync>;
 type PairFile = (SessionKey, SessionKey, String);
 /// (a, b, a의 worktree, b의 worktree)
 type PairWorktrees = (SessionKey, SessionKey, PathBuf, PathBuf);
@@ -100,6 +103,9 @@ const SHELLS: [&str; 5] = ["sh", "bash", "zsh", "dash", "fish"];
 
 /// GUI 앱을 찾아 부모를 따라 올라가는 최대 단계.
 const MAX_ANCESTORS: usize = 32;
+
+/// 에이전트 프로세스를 이만큼 이어서 못 찾으면(또는 다른 프로세스면) 세션을 끝낸다(tick 1초마다 한 번).
+const DEAD_CHECKS: u8 = 2;
 
 /// cwd별 레포 정보를 다시 조회하는 간격(`pet_git::RepoCache`와 같다).
 const REPO_CACHE_MS: u64 = 5_000;
@@ -123,10 +129,21 @@ enum Job {
     },
     /// 이미 답한 수정 직전 요청의 상태 반영.
     PreEdit { ev: CommonEvent },
+    /// 세션 열림 감시가 찾은 대화형 세션(첫 프롬프트 전).
+    Open { o: Opened, now_ms: u64 },
     /// 완료 확인: 펫 클릭(세션 키, snapshot 키).
     Ack(SessionKey),
     /// 완료 확인: 앞 앱이 된 앱(그 앱에 확인 안 된 완료가 하나뿐일 때만).
     AckApp(ActiveApp),
+}
+
+/// 생존 확인 중인 에이전트 프로세스(snapshot 키마다).
+#[derive(Clone, Copy, Debug)]
+struct Track {
+    pid: u32,
+    /// 시작 시각. 처음 확인할 때 정한다(감시가 찾은 세션은 처음부터 안다).
+    start: Option<u64>,
+    misses: u8,
 }
 
 #[derive(Default)]
@@ -226,6 +243,8 @@ struct State {
     /// Touch 자리 → 그 수정을 기록했을 때 worktree의 HEAD 커밋.
     /// 파일이 HEAD와 같아졌을 때 HEAD가 그대로면 되돌린 것이고, 바뀌었으면 커밋한 것이다.
     edit_heads: HashMap<TouchId, Option<String>>,
+    /// snapshot 키 → 생존 확인 중인 에이전트 프로세스(`with_alive`가 있을 때만).
+    track: HashMap<SessionKey, Track>,
 }
 
 impl State {
@@ -309,6 +328,7 @@ impl State {
         self.interactive.retain(|k, _| known(k));
         self.session_repo.retain(|k, _| live.contains(k));
         self.pending_edit.retain(|k, _| live.contains(k));
+        self.track.retain(|k, _| live.contains(k));
         let pids: HashSet<u32> = self.agent_pid.values().copied().collect();
         self.procs.retain(|p, _| pids.contains(p));
         self.prune_edit_heads();
@@ -433,6 +453,10 @@ pub struct Engine {
     gui_app: Option<GuiFn>,
     merge_check: MergeFn,
     repo_info: RepoFn,
+    /// pid의 시작 시각(앱이 `with_alive`로 넘긴다). None이면 오늘처럼 오래 조용한 세션만 `ps`로 본다.
+    alive: Option<AliveFn>,
+    /// 세션 열림 감시(앱이 `with_open_watcher`로 넘긴다). tick 스레드가 돌린다.
+    opener: Option<Mutex<OpenWatcher>>,
     /// 머지 확인을 쓸 수 있는가(git 2.40 이상, 또는 테스트가 바꿔 끼움).
     merge_available: bool,
     state: Mutex<State>,
@@ -474,6 +498,8 @@ impl Engine {
             connectors,
             proc_info: Box::new(default_proc_info),
             gui_app: None,
+            alive: None,
+            opener: None,
             merge_check: Box::new(merge_conflict_files),
             repo_info: Box::new(repo_info),
             merge_available: merge_supported(),
@@ -496,6 +522,7 @@ impl Engine {
                 slow_repos: HashSet::new(),
                 edited_repos: HashSet::new(),
                 edit_heads: HashMap::new(),
+                track: HashMap::new(),
             }),
             repos: Mutex::new(HashMap::new()),
             functions: Mutex::new(FunctionCache::default()),
@@ -549,6 +576,31 @@ impl Engine {
             gui_app: Some(Box::new(f)),
             ..self
         }
+    }
+
+    /// 에이전트 프로세스 생존 확인을 둔다: pid의 시작 시각(없거나 좀비면 None). 앱이 `proc_pidinfo`로
+    /// 넘긴다(프로세스를 띄우지 않는다). 두면 tick마다 세션의 에이전트 pid를 보고, `DEAD_CHECKS`번 이어서
+    /// 없거나 시작 시각이 다르면(pid 재사용) 조용한 시간과 상관없이 세션을 끝낸다(SessionEnd 없이 닫힌
+    /// 탭, agy). 두지 않으면(`serve`) 오늘처럼 `stale_ms` 동안 조용한 세션만 `ps`로 본다.
+    pub fn with_alive(self, f: impl Fn(u32) -> Option<u64> + Send + Sync + 'static) -> Engine {
+        Engine {
+            alive: Some(Box::new(f)),
+            ..self
+        }
+    }
+
+    /// 세션 열림 감시를 둔다. tick이 `POLL_MS`마다 돌리고, 찾은 세션은 `open_session`으로 넣는다.
+    pub fn with_open_watcher(self, w: OpenWatcher) -> Engine {
+        Engine {
+            opener: Some(Mutex::new(w)),
+            ..self
+        }
+    }
+
+    /// 첫 프롬프트 전에 열린 대화형 세션의 펫을 띄운다(앞선 이벤트 뒤에 줄 세운다).
+    /// 같은 키의 hook 이벤트는 이 펫으로 간다.
+    pub fn open_session(&self, o: Opened, now_ms: u64) {
+        self.enqueue(Job::Open { o, now_ms });
     }
 
     /// 머지 충돌 확인을 바꾼다(테스트용). 기본은 `pet_git::merge_conflict_files`.
@@ -696,6 +748,7 @@ impl Engine {
                 now_ms,
             } => self.observe(self.connectors[conn].as_ref(), &req, ev, pid, now_ms),
             Job::PreEdit { ev } => self.apply_pre_edit(&ev),
+            Job::Open { o, now_ms } => self.apply_open(o, now_ms),
             Job::Ack(key) => {
                 lock(&self.state).tracker.acknowledge(&key);
             }
@@ -709,8 +762,17 @@ impl Engine {
         self.publish();
     }
 
-    /// 1초마다: 일시 상태 만료, 조용한 시간, 끝난 프로세스의 세션 정리.
+    /// 1초마다: 세션 열림 감시, 일시 상태 만료, 조용한 시간, 끝난 프로세스의 세션 정리.
     pub fn tick(&self, now_ms: u64) {
+        if let Some(w) = &self.opener {
+            let opened = lock(w).poll(now_ms);
+            for o in opened {
+                self.open_session(o, now_ms);
+            }
+        }
+        if self.alive.is_some() {
+            self.check_alive();
+        }
         // 오래 조용한 세션의 에이전트 pid만 살아 있는지 본다(잠금 밖에서 `ps`).
         let pids: Vec<u32> = {
             let st = lock(&self.state);
@@ -740,6 +802,128 @@ impl Engine {
         }
         self.prune_functions();
         self.publish();
+    }
+
+    /// 세션마다 에이전트 프로세스가 살아 있는지 본다(`with_alive`). 조회는 잠금 밖에서 한다.
+    /// 확인하는 pid: 감시가 찾은 pid, 또는 hook으로 정한 pid 중 프로세스 조회로 본 셸이 아닌 것.
+    /// 대화형 Codex hook의 pid(공유 `app-server` 데몬)는 TUI보다 오래 살고 스스로 바뀌기도 해서 보지 않는다.
+    fn check_alive(&self) {
+        let Some(alive) = &self.alive else {
+            return;
+        };
+        let targets: Vec<(SessionKey, Track)> = {
+            let mut st = lock(&self.state);
+            let live: Vec<SessionKey> = st.tracker.sessions().into_iter().map(|s| s.key).collect();
+            for key in live {
+                if st.track.contains_key(&key) {
+                    continue;
+                }
+                let pid = st
+                    .agent_pid
+                    .iter()
+                    .find(|(k, _)| st.canonical(k) == key)
+                    .map(|(_, p)| *p);
+                let Some(pid) = pid else {
+                    continue;
+                };
+                let checkable = match st.procs.get(&pid) {
+                    Some(Some(info)) => {
+                        !is_shell(&info.args)
+                            && !(key.agent == AgentId::Codex && info.args.contains("app-server"))
+                    }
+                    _ => false,
+                };
+                if checkable {
+                    st.track.insert(
+                        key,
+                        Track {
+                            pid,
+                            start: None,
+                            misses: 0,
+                        },
+                    );
+                }
+            }
+            st.track.iter().map(|(k, t)| (k.clone(), *t)).collect()
+        };
+        if targets.is_empty() {
+            return;
+        }
+        let seen: Vec<(SessionKey, Option<u64>)> = targets
+            .iter()
+            .map(|(k, t)| (k.clone(), alive(t.pid)))
+            .collect();
+        let mut st = lock(&self.state);
+        for (key, start) in seen {
+            let Some(t) = st.track.get_mut(&key) else {
+                continue;
+            };
+            match (t.start, start) {
+                (_, None) => t.misses += 1,
+                (None, Some(s)) => {
+                    t.start = Some(s);
+                    t.misses = 0;
+                }
+                (Some(a), Some(b)) if a == b => t.misses = 0,
+                (Some(_), Some(_)) => t.misses += 1,
+            }
+            if t.misses >= DEAD_CHECKS {
+                st.track.remove(&key);
+                st.tracker.end_session(&key);
+            }
+        }
+    }
+
+    /// 감시가 찾은 세션을 Tracker에 넣는다(이벤트 큐에서). 같은 키의 펫이 이미 있으면 두지 않는다.
+    fn apply_open(&self, o: Opened, now_ms: u64) {
+        let ev = CommonEvent {
+            key: o.key.clone(),
+            at_ms: now_ms,
+            cwd: o.cwd.clone(),
+            ppid: Some(o.pid),
+            interactive: Some(true),
+            from_subagent: false,
+            creates_session: true,
+            kind: EventKind::SessionStart {
+                source: Some(OPEN_SOURCE.to_string()),
+            },
+        };
+        {
+            let mut st = lock(&self.state);
+            if st.is_live(&st.canonical(&o.key)) {
+                return;
+            }
+            // hook이 같은 키로 오면 이 pid(Codex는 데몬이 아니라 TUI)를 쓴다.
+            st.agent_pid.insert(o.key.clone(), o.pid);
+            st.interactive.insert(o.key.clone(), Some(true));
+        }
+        let repo = self.repo_lookup(&o.cwd, now_ms);
+        let canonical = {
+            let mut st = lock(&self.state);
+            let canonical = st.apply(&ev);
+            if let Some(k) = &canonical {
+                st.session_repo.insert(k.clone(), repo.clone());
+                if self.alive.is_some() && k == &o.key {
+                    st.track.insert(
+                        k.clone(),
+                        Track {
+                            pid: o.pid,
+                            start: Some(o.start_us),
+                            misses: 0,
+                        },
+                    );
+                }
+            }
+            if let Some(r) = &repo {
+                st.cwd_repo.insert(o.cwd.clone(), r.clone());
+            }
+            st.prune();
+            st.refresh_conflicts();
+            canonical
+        };
+        if let Some(k) = canonical {
+            self.note_window(&k, None, Some(o.pid));
+        }
     }
 
     /// 어느 세션도 Touch로 가리키지 않는 파일의 tree-sitter 결과(파일 내용 포함)를 버린다.
@@ -1033,10 +1217,13 @@ impl Engine {
     /// 세션의 창 식별값을 채운다(이벤트 큐에서, hook 응답 뒤). 터미널 식별 키는 처음 키가 하나라도 있던
     /// 이벤트의 값을 두고 바꾸지 않는다. tty와 GUI 앱은 에이전트 pid를 처음 알았을 때 한 번 정한다.
     /// `ps`와 GUI 앱 판정은 잠금 밖에서 한다. 대화형 Codex의 값은 공유 데몬의 것이라 앱이 고쳐 쓴다.
-    fn note_window(&self, key: &SessionKey, req: &HookRequest, pid: Option<u32>) {
+    /// 감시가 찾은 세션(`req` None)은 터미널 식별 키를 모르므로 비워 두고 첫 hook이 채운다.
+    fn note_window(&self, key: &SessionKey, req: Option<&HookRequest>, pid: Option<u32>) {
         let current = lock(&self.state).tracker.window(key).cloned();
         let mut hint = current.clone().unwrap_or_default();
-        if hint.env.is_empty() {
+        if hint.env.is_empty()
+            && let Some(req) = req
+        {
             hint.env = req
                 .env
                 .iter()
@@ -1182,7 +1369,7 @@ impl Engine {
             )
         };
         if let Some(k) = &canonical {
-            self.note_window(k, req, pid);
+            self.note_window(k, Some(req), pid);
         }
 
         let mut warm = own_warm;

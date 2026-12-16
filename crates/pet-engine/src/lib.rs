@@ -3,6 +3,7 @@
 pub mod ack;
 pub mod config;
 pub mod engine;
+pub mod opened;
 pub mod touches;
 
 use std::io;
