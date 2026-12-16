@@ -1,2 +1,1 @@
-{"_note":"실측 전, 키 위치 추정","type":"session_meta","payload":{"source":"exec","originator":"codex_exec"}}
-{"type":"response_item","payload":{"source":"cli","originator":"codex-tui"}}
+{"type":"session_meta","payload":{"originator":"codex_exec","source":"exec","cli_version":"0.178.0","thread_source":"user"}}

@@ -24,6 +24,11 @@
 //! `invoke_subagent`는 서브에이전트를 만들고 바로 끝나므로(비동기, 실측) 서브에이전트 수는 이 도구가
 //! 아니라 서브에이전트 대화의 SessionStart·Stop으로 센다. SessionEnd·UserPromptSubmit·승인 대기 이벤트는
 //! 없다. 세션 끝은 Tracker의 조용함·만료 규칙에 맡긴다.
+//!
+//! 사용자 범위 대화형 실측(2026-12-16, Task 11 Step 5): 신뢰하지 않은 폴더에서는 신뢰 창에 답하기 전에
+//! cwd가 `~/.gemini/antigravity-cli/brain/<conversationId>/scratch`인 SessionStart·PreToolUse가 온다.
+//! 이 cwd의 payload는 무시한다. 실행 중인 명령을 Esc로 끊으면 Stop이 오지 않아 펫은 조용한 시간 뒤
+//! Idle로 돌아간다. 명령 승인 창이 떠 있는 동안에도 이벤트가 없다.
 
 use std::path::{Path, PathBuf};
 
@@ -53,6 +58,10 @@ pub const HOOK_NAME: &str = "busypets";
 
 /// 수정 도구.
 const EDIT_TOOLS: [&str; 2] = ["edit_file", "write_file"];
+
+/// agy가 신뢰하지 않은 폴더에서 신뢰 창에 답하기 전에 쓰는 작업 폴더
+/// (`~/.gemini/antigravity-cli/brain/<conversationId>/scratch`). 이 cwd의 hook은 무시한다(실측).
+const PRE_TRUST_DIR: &str = "/.gemini/antigravity-cli/brain/";
 
 /// `run_command` 결과의 종료 코드 줄(`Command exited with code N.`).
 const EXIT_PREFIX: &str = "Command exited with code ";
@@ -300,6 +309,10 @@ impl Connector for AntigravityConnector {
         let root = str_field(p, "rootConversationId").unwrap_or(conversation);
         let subagent = conversation != root;
         let cwd = PathBuf::from(str_field(p, "cwd").unwrap_or_default());
+        // 신뢰 창에 답하기 전 작업 폴더의 이벤트는 사용자 작업이 아니다(펫이 생기고 열린 도구로 남는다).
+        if cwd.to_str().is_some_and(|c| c.contains(PRE_TRUST_DIR)) {
+            return None;
+        }
         let kind = match event {
             "SessionStart" if subagent => EventKind::SubagentStart {
                 id: Some(conversation.to_owned()),

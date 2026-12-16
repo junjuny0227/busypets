@@ -97,7 +97,7 @@ fn kind_of(name: &str) -> Option<EventKind> {
 #[test]
 fn parses_all_fixtures() {
     let files = all_fixtures("antigravity");
-    assert_eq!(files.len(), 26);
+    assert_eq!(files.len(), 28);
     let mut events: Vec<String> = files.iter().map(|p| event_of(p)).collect();
     events.dedup();
     let mut want: Vec<&str> = ANTIGRAVITY_EVENTS.iter().map(|(e, _)| *e).collect();
@@ -119,7 +119,8 @@ fn parses_all_fixtures() {
             let skip = event_of(&path) == "PostInvocation"
                 || (event_of(&path) == "PreInvocation" && p["invocationNum"] != 0)
                 || name == "PreInvocation.subagent.json"
-                || name == "Stop.not-idle.json";
+                || name == "Stop.not-idle.json"
+                || name.contains("scratch");
             assert!(skip, "{name}: None");
             continue;
         };
@@ -468,8 +469,12 @@ fn headless_flag() {
     for path in all_fixtures("antigravity") {
         let req = fixture_request(&path);
         assert_eq!(c.interactive(&req, None), None);
-        // 실측 fixture는 모두 `agy … -p <prompt>`(두 번째 턴은 `-c -p`)
-        let args = parent_cmd(&path).unwrap();
+        // 신뢰 전 작업 폴더 fixture는 payload만 있다(무시하는 이벤트)
+        let Some(args) = parent_cmd(&path) else {
+            assert!(path.to_str().unwrap().contains("scratch"), "{path:?}");
+            continue;
+        };
+        // 그 밖의 실측 fixture는 모두 `agy … -p <prompt>`(두 번째 턴은 `-c -p`)
         assert!(args.starts_with("agy "), "{args}");
         assert_eq!(c.interactive(&req, Some(&args)), Some(false), "{args}");
     }
@@ -703,6 +708,31 @@ fn ignored_events_return_none() {
         .unwrap()
         .remove("conversationId");
     assert_eq!(AntigravityConnector.parse(&req, NOW), None);
+}
+
+/// agy는 신뢰하지 않은 폴더에서 신뢰 창에 답하기 전에 `~/.gemini/antigravity-cli/brain/<id>/scratch`를
+/// cwd로 hook을 보낸다(실측). 이 payload는 펫을 만들지 않게 무시한다.
+#[test]
+fn pre_trust_scratch_cwd_is_ignored() {
+    for name in [
+        "SessionStart.scratch.json",
+        "PreToolUse.run_command-scratch.json",
+    ] {
+        let mut req = fixture_request(&fx(name));
+        let cwd = req.payload["cwd"].as_str().unwrap().to_owned();
+        assert!(
+            cwd.contains("/.gemini/antigravity-cli/brain/") && cwd.ends_with("/scratch"),
+            "{cwd}"
+        );
+        assert_eq!(AntigravityConnector.parse(&req, NOW), None, "{name}");
+        // cwd만 작업 폴더로 바꾸면 이벤트가 된다
+        req.payload["cwd"] = json!(CWD);
+        assert!(AntigravityConnector.parse(&req, NOW).is_some(), "{name}");
+    }
+    // 이름만 비슷한 작업 폴더는 무시하지 않는다
+    let mut req = fixture_request(&fx("SessionStart.json"));
+    req.payload["cwd"] = json!("/Users/dev/src/gemini/antigravity-cli/brain-notes");
+    assert!(AntigravityConnector.parse(&req, NOW).is_some());
 }
 
 #[test]

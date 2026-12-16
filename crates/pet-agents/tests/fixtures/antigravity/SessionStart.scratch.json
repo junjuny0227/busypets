@@ -1,0 +1,17 @@
+{
+  "_note": "agy 1.5.31 실측(2026-12-16), 사용자 범위 hook의 대화형 실행(워크스페이스 기록 hook). 신뢰하지 않은 폴더에서 신뢰 창에 답하기 전에 온 이벤트의 cwd(agy의 신뢰 전 작업 폴더 ~/.gemini/antigravity-cli/brain/<conversationId>/scratch, 계획 2 Task 11 Step 5)를 신뢰한 폴더 기록에 넣었다. 그 밖의 필드는 측정값 그대로다. 홈 경로는 /Users/dev로 바꿨다.",
+  "agent": "antigravity",
+  "input": {
+    "artifactDirectoryPath": "/Users/dev/.gemini/antigravity-cli/brain/ed00907c-555b-485e-a2f9-452a0f0386c9",
+    "conversationId": "ed00907c-555b-485e-a2f9-452a0f0386c9",
+    "cwd": "/Users/dev/.gemini/antigravity-cli/brain/ed00907c-555b-485e-a2f9-452a0f0386c9/scratch",
+    "hookEventName": "SessionStart",
+    "lastUserInput": "Run the shell command: sleep 60 && echo finished. Then reply done.",
+    "modelName": "gemini-4-hydrogen-medium",
+    "rootConversationId": "ed00907c-555b-485e-a2f9-452a0f0386c9",
+    "transcriptPath": "/Users/dev/.gemini/antigravity-cli/brain/ed00907c-555b-485e-a2f9-452a0f0386c9/.system_generated/logs/transcript_full.jsonl",
+    "workspacePaths": [
+      "/Users/dev/Developer/junjuny0227/busypets/target/e2e/user-scope/wt-b"
+    ]
+  }
+}

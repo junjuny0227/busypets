@@ -170,8 +170,10 @@ fn tool_info(payload: &Value, cwd: &Path) -> Option<ToolInfo> {
     Some(info)
 }
 
-/// 세션 기록 첫 줄에서 `source`·`originator`를 읽는다. 맨 위와 `payload` 아래를 모두 본다
-/// (Step 0 실측 전이라 키 위치는 추정이다).
+/// 세션 기록 첫 줄에서 `source`·`originator`를 읽는다. 첫 줄은 `{"type":"session_meta","payload":{…}}`이고
+/// 두 키는 `payload` 아래에 있다(Step 0 실측, 2026-12-16). 맨 위도 함께 본다. 대화형 TUI는 app-server
+/// 데몬을 거쳐 `source`가 "vscode"로 남으므로(실측) `source`로 못 정하면 `originator`("codex-tui",
+/// "codex_exec")로 정한다.
 fn transcript_interactive(path: &Path) -> Option<bool> {
     let file = File::open(path).ok()?;
     let mut line = Vec::new();
@@ -328,7 +330,8 @@ impl Connector for CodexConnector {
     }
 
     /// 세션 기록 첫 줄의 `source`(보조 `originator`), 못 읽으면 부모 명령줄의 `exec`(질문 3).
-    /// hook 환경 변수로는 구별할 수 없다.
+    /// hook 환경 변수로는 구별할 수 없다. 대화형 TUI(0.178)에서 hook의 부모는 TUI가 아니라 여러 세션이
+    /// 함께 쓰는 `codex app-server` 데몬이라 부모 명령줄로는 모른다(실측 2026-12-16).
     fn interactive(&self, req: &HookRequest, parent_args: Option<&str>) -> Option<bool> {
         str_field(&req.payload, "transcript_path")
             .and_then(|t| transcript_interactive(Path::new(t)))
