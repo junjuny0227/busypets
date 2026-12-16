@@ -50,4 +50,12 @@ SOFTWARE.
 
 ## Galmuri 글꼴
 
-계획 4가 `assets/fonts/`에 Galmuri 글꼴을 넣는다. SIL Open Font License 1.1을 따르며, 저작권 줄과 라이선스 전문은 그때 넣는 `assets/fonts/OFL.txt`를 따른다. 글꼴이 들어오면 이 절에 그 파일의 저작권 줄을 옮겨 적는다.
+`assets/fonts/Galmuri11.ttf`는 Galmuri11 Regular **v2.40.4**다(https://github.com/quiple/galmuri, 내려받은 곳 https://github.com/quiple/galmuri/releases/download/v2.40.4/Galmuri-v2.40.4.zip). 고치지 않고 그대로 넣었으며 출처와 해시는 `assets/fonts/SOURCE.md`에 있다.
+
+```
+Copyright (c) 2019–2025 Lee Minseo (quiple@quiple.dev)
+
+This font software is licensed under the SIL Open Font License, Version 1.1.
+```
+
+라이선스 전문은 `assets/fonts/OFL.txt`(SIL Open Font License 1.1, https://openfontlicense.org)에 있다. 글꼴은 이 저장소의 MIT 라이선스가 아니라 OFL을 따르며, 배포본에도 `OFL.txt`를 함께 넣는다.
