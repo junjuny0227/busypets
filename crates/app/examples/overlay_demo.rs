@@ -156,6 +156,7 @@ mod app {
             // 세션의 GUI 앱(Task 7a)을 알아야 펫 클릭이 그 터미널을 앞으로 가져온다.
             let engine = with_session_watch(
                 Engine::new(cfg, pet_agents::all_connectors()).with_gui_app(gui_app),
+                busypets::paths::home_dir().as_deref(),
             );
             let handle = match pet_engine::start_with(engine) {
                 Ok(h) => h,

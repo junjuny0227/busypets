@@ -818,11 +818,13 @@ impl Engine {
                 if st.track.contains_key(&key) {
                     continue;
                 }
-                let pid = st
-                    .agent_pid
-                    .iter()
-                    .find(|(k, _)| st.canonical(k) == key)
-                    .map(|(_, p)| *p);
+                // 세션 자신의 키를 먼저 본다(별칭은 다른 프로세스의 서브에이전트일 수 있다).
+                let pid = st.agent_pid.get(&key).copied().or_else(|| {
+                    st.agent_pid
+                        .iter()
+                        .find(|(k, _)| st.canonical(k) == key)
+                        .map(|(_, p)| *p)
+                });
                 let Some(pid) = pid else {
                     continue;
                 };
@@ -874,7 +876,9 @@ impl Engine {
         }
     }
 
-    /// 감시가 찾은 세션을 Tracker에 넣는다(이벤트 큐에서). 같은 키의 펫이 이미 있으면 두지 않는다.
+    /// 감시가 찾은 세션을 Tracker에 넣는다(이벤트 큐에서). 같은 키의 펫이 이미 있으면 두지 않고, 그 펫의
+    /// 생존 확인이 아직 없으면(hook이 먼저 와 Codex 데몬 pid만 안다) 감시가 찾은 pid로 본다. 같은 에이전트
+    /// 프로세스(pid와 시작 시각)를 보는 펫이 이미 있으면 새 키를 그 펫에 이어 붙인다(Codex `/new`·`/resume`).
     fn apply_open(&self, o: Opened, now_ms: u64) {
         let ev = CommonEvent {
             key: o.key.clone(),
@@ -890,7 +894,35 @@ impl Engine {
         };
         {
             let mut st = lock(&self.state);
-            if st.is_live(&st.canonical(&o.key)) {
+            let canonical = st.canonical(&o.key);
+            if st.is_live(&canonical) {
+                if self.alive.is_some() && !st.track.contains_key(&canonical) {
+                    st.agent_pid.insert(o.key.clone(), o.pid);
+                    st.track.insert(
+                        canonical,
+                        Track {
+                            pid: o.pid,
+                            start: Some(o.start_us),
+                            misses: 0,
+                        },
+                    );
+                }
+                return;
+            }
+            let same_process = st
+                .track
+                .iter()
+                .filter(|(k, t)| {
+                    k.agent == o.key.agent && t.pid == o.pid && t.start == Some(o.start_us)
+                })
+                .map(|(k, _)| k.clone())
+                .find(|k| st.is_live(k));
+            if let Some(target) = same_process
+                && st.tracker.rekey(&o.key, &target)
+            {
+                st.aliases.insert(o.key.clone(), target);
+                st.agent_pid.insert(o.key.clone(), o.pid);
+                st.interactive.insert(o.key.clone(), Some(true));
                 return;
             }
             // hook이 같은 키로 오면 이 pid(Codex는 데몬이 아니라 TUI)를 쓴다.

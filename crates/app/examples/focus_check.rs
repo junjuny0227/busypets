@@ -23,7 +23,8 @@ mod app {
     use winit::platform::macos::{ActivationPolicy, EventLoopBuilderExtMacOS};
     use winit::window::WindowId;
 
-    /// 띠 높이(pt).
+    /// 띠 높이(pt). 앱의 띠(`band_height_pt`, 펫·글자 크기에 따라 바뀐다)와 따로, 아래 사각형이 들어갈
+    /// 고정 높이를 쓴다. 이 예제는 클릭 통과와 포커스만 본다.
     const BAND_HEIGHT: f64 = 200.0;
     /// 사각형(띠 왼쪽 위 원점 pt): x, y, 폭, 높이. 세로로 띠 가운데라 y 방향이 뒤집혀도 같은 자리다.
     const RECTS: [(f64, f64, f64, f64); 3] = [

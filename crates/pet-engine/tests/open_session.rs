@@ -490,3 +490,45 @@ fn watcher_skips_app_data_cwd() {
     }
     assert!(keys(&e).is_empty());
 }
+
+#[test]
+fn codex_new_in_same_tui_keeps_one_pet_that_leaves_with_tui() {
+    // `/new`·`/resume`: 감시가 같은 TUI pid로 새 키를 낸다. 펫은 하나로 이어지고 TUI가 끝나면 나간다.
+    let t = table(&[(200, 11, "codex"), (7000, 5, "codex app-server --listen")]);
+    let e = engine(&t);
+    let new_id = "5aefb692-18ca-49fe-bd66-d4e62fcd62c5";
+    e.open_session(
+        opened(AgentId::Codex, CODEX_ID, Path::new("/r"), 200, 11),
+        T0,
+    );
+    e.open_session(
+        opened(AgentId::Codex, new_id, Path::new("/r"), 200, 11),
+        T0 + 10_000,
+    );
+    assert_eq!(keys(&e), vec![key(AgentId::Codex, CODEX_ID)]);
+    // 새 대화의 첫 hook(부모는 공유 데몬)도 같은 펫으로 간다.
+    e.handle(codex_prompt(Path::new("/r"), new_id, 7000), T0 + 12_000);
+    let snap = e.snapshot();
+    assert_eq!(snap.sessions.len(), 1);
+    assert_eq!(snap.sessions[0].info.state, PetState::Thinking);
+    t.lock().unwrap().remove(&200);
+    ticks(&e, T0 + 12_000, 2);
+    assert!(keys(&e).is_empty());
+}
+
+#[test]
+fn codex_hook_before_open_still_tracks_tui() {
+    // 첫 프롬프트 hook(데몬 pid)이 감시보다 먼저 왔다. 감시가 찾은 TUI pid로 생존을 본다.
+    let t = table(&[(200, 11, "codex"), (7000, 5, "codex app-server --listen")]);
+    let e = engine(&t);
+    e.handle(codex_prompt(Path::new("/r"), CODEX_ID, 7000), T0);
+    e.tick(T0 + 1_000);
+    e.open_session(
+        opened(AgentId::Codex, CODEX_ID, Path::new("/r"), 200, 11),
+        T0 + 2_000,
+    );
+    assert_eq!(keys(&e).len(), 1);
+    t.lock().unwrap().remove(&200);
+    ticks(&e, T0 + 2_000, 2);
+    assert!(keys(&e).is_empty());
+}

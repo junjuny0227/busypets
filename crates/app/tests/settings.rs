@@ -4,7 +4,8 @@ use std::path::Path;
 use std::time::{Duration, SystemTime};
 
 use busypets::app::{
-    DEFAULT_PET, Step, assets_dir_from, duplicate_launch_message, overlay_pet, startup_order,
+    DEFAULT_PET, Step, assets_dir_from, broken_config_fallback, duplicate_launch_message,
+    engine_config_changed, menu_dot_colors, overlay_pet, startup_order,
 };
 use busypets::l10n::Lang;
 use busypets::settings_watch::reload_if_changed;
@@ -209,4 +210,95 @@ fn assets_dir_prefers_bundle_resources() {
     // 번들 밖 실행 파일(개발 빌드)은 개발 폴더.
     let bare = dir.path().join("target/debug/busypets");
     assert_eq!(assets_dir_from(None, &bare, &dev), dev);
+}
+
+/// 메뉴바 세션 점 색은 지금 펫 팩의 본체 색이다. 펫을 바꾸면 다시 읽고, 모르는 펫은 슬라임 색이다.
+#[test]
+fn menu_dots_follow_the_chosen_pack() {
+    let assets = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets");
+    let colors = |pet: &str| {
+        let pack = pet_render::load_pack(&assets.join("pets").join(pet)).unwrap();
+        (0..pack.agent_palettes.len())
+            .filter_map(|i| pack.body_color(i as u8))
+            .collect::<Vec<u32>>()
+    };
+    for pet in ["slime", "cat", "dog", "hello-kitty", "kuromi"] {
+        let dots = menu_dot_colors(&assets, pet);
+        assert_eq!(dots.len(), 8, "{pet}");
+        assert_eq!(dots, colors(pet), "{pet}");
+    }
+    assert_eq!(menu_dot_colors(&assets, "../x"), colors("slime"));
+    assert_eq!(menu_dot_colors(&assets, "hamster"), colors("slime"));
+}
+
+/// 엔진에 설정을 다시 넣는 것은 엔진이 쓰는 값(충돌 경고, 무시 목록, Building 패턴)이 바뀐 때뿐이다.
+#[test]
+fn engine_config_pushed_only_for_engine_fields() {
+    let base = AppConfig::default();
+    for other in [
+        AppConfig {
+            pet: "cat".into(),
+            ..base.clone()
+        },
+        AppConfig {
+            name_tags: false,
+            ..base.clone()
+        },
+        AppConfig {
+            dnd_until_ms: Some(5),
+            ..base.clone()
+        },
+        AppConfig {
+            pet_size: SizeStep::Large,
+            ..base.clone()
+        },
+        base.clone(),
+    ] {
+        assert!(!engine_config_changed(&base, &other), "{other:?}");
+    }
+    for other in [
+        AppConfig {
+            conflict_warnings: false,
+            ..base.clone()
+        },
+        AppConfig {
+            ignore: Some(vec!["*.snap".into()]),
+            ..base.clone()
+        },
+        AppConfig {
+            build_patterns: Some(vec!["nox".into()]),
+            ..base.clone()
+        },
+    ] {
+        assert!(engine_config_changed(&base, &other), "{other:?}");
+    }
+}
+
+/// 설정 파일이 틀려 기본값으로 돌 때 저장해도 첫 실행으로 돌아가지 않는다(`onboarded`를 잃지 않는다).
+#[test]
+fn broken_config_keeps_onboarded() {
+    // 시작할 때 틀렸다: 파일이 있었으니 첫 실행이 아니다.
+    let cfg = broken_config_fallback(None);
+    assert!(cfg.onboarded);
+    assert_eq!(
+        AppConfig {
+            onboarded: false,
+            ..cfg
+        },
+        AppConfig::default()
+    );
+    // 돌던 중 틀렸다: 마지막으로 읽은 값을 따른다.
+    let last = AppConfig {
+        onboarded: false,
+        ..AppConfig::default()
+    };
+    assert!(!broken_config_fallback(Some(&last)).onboarded);
+    let last = AppConfig {
+        onboarded: true,
+        pet: "cat".into(),
+        ..AppConfig::default()
+    };
+    let cfg = broken_config_fallback(Some(&last));
+    assert!(cfg.onboarded);
+    assert_eq!(cfg.pet, "slime", "other keys are defaults");
 }

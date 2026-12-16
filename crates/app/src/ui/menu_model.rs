@@ -12,9 +12,6 @@ use pet_engine::AppConfig;
 
 use crate::l10n::{Lang, Msg, fill, state_msg, tr};
 
-/// 펫 종류(설정 창 목록 순서). 폴더는 `assets/pets/<id>/`. 슬라임 밖의 넷은 초안 그림이다(사용자 승인 전).
-pub const PET_TYPES: [&str; 5] = ["slime", "cat", "dog", "hello-kitty", "kuromi"];
-
 /// 메뉴에 필요한 화면 상태 중 설정 파일에 없는 것.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct UiState {

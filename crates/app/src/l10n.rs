@@ -91,7 +91,6 @@ pub enum Msg {
     NameTags,
     ConflictWarnings,
     LoginItem,
-    LoginItemNeedsApproval,
     UpdateAvailable,
     Settings,
     Quit,
@@ -135,7 +134,7 @@ pub enum Msg {
 
 impl Msg {
     /// 모든 문구(테스트가 두 언어를 함께 확인한다).
-    pub const ALL: [Msg; 81] = [
+    pub const ALL: [Msg; 80] = [
         Msg::ConfigError,
         Msg::WarnedAgo,
         Msg::WarnedJustNow,
@@ -177,7 +176,6 @@ impl Msg {
         Msg::NameTags,
         Msg::ConflictWarnings,
         Msg::LoginItem,
-        Msg::LoginItemNeedsApproval,
         Msg::UpdateAvailable,
         Msg::Settings,
         Msg::Quit,
@@ -276,10 +274,6 @@ pub fn tr(msg: Msg, lang: Lang) -> &'static str {
             "Send conflict warnings to agents",
         ),
         Msg::LoginItem => ("로그인 시 실행", "Open at login"),
-        Msg::LoginItemNeedsApproval => (
-            "로그인 시 실행 — 시스템 설정에서 허용 필요",
-            "Open at login — allow it in System Settings",
-        ),
         Msg::UpdateAvailable => ("새 버전 {version} 있음", "New version {version} available"),
         Msg::Settings => ("설정…", "Settings…"),
         Msg::Quit => ("종료", "Quit"),
@@ -439,18 +433,6 @@ pub fn size_label(step: SizeStep, lang: Lang) -> &'static str {
         },
         lang,
     )
-}
-
-/// 펫 종류 이름. 모르는 펫은 설정 값 그대로.
-pub fn pet_label(pet: &str, lang: Lang) -> String {
-    match pet {
-        "slime" => tr(Msg::PetSlime, lang).to_string(),
-        "cat" => tr(Msg::PetCat, lang).to_string(),
-        "dog" => tr(Msg::PetDog, lang).to_string(),
-        "hello-kitty" => tr(Msg::PetHelloKitty, lang).to_string(),
-        "kuromi" => tr(Msg::PetKuromi, lang).to_string(),
-        other => other.to_string(),
-    }
 }
 
 /// 상태 이름 문구(메뉴와 말풍선이 같이 쓴다).

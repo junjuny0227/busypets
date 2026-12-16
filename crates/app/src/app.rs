@@ -10,6 +10,8 @@
 
 use std::path::{Path, PathBuf};
 
+use pet_engine::AppConfig;
+
 use crate::brand::APP_NAME;
 use crate::l10n::{Lang, Msg, fill, tr};
 
@@ -18,6 +20,7 @@ pub const ASSETS_DIR_ENV: &str = "BUSYPETS_ASSETS_DIR";
 
 /// 화면 확인용: 시작하자마자 설정 창을 연다. 값은 탭(`general`, `agents`, `advanced`)이고, `advanced`면
 /// Building 패턴 칸에 키 입력을 준다. 메뉴바 아이콘을 누르는 전역 마우스 이벤트 없이 창을 찍기 위해 둔다.
+/// 디버그 빌드에서만 읽는다(릴리스 앱은 이 변수를 보지 않는다).
 pub const OPEN_SETTINGS_ENV: &str = "BUSYPETS_OPEN_SETTINGS";
 
 /// 시작 단계. [`startup_order`]가 차례를 정하고 앱은 그 차례대로 한다.
@@ -101,6 +104,37 @@ pub fn overlay_pet<'a>(assets: &Path, pet: &'a str) -> &'a str {
     DEFAULT_PET
 }
 
+/// 메뉴바 세션 점 색: 오버레이에 쓰는 펫([`overlay_pet`]) 팩의 에이전트 색마다 본체 색(이름표 점과 같은
+/// `BODY_SHADE`). 팩을 읽지 못하면 빈 목록(점은 기본 색).
+pub fn menu_dot_colors(assets: &Path, pet: &str) -> Vec<u32> {
+    let pet = overlay_pet(assets, pet);
+    pet_render::load_pack(&assets.join("pets").join(pet))
+        .map(|pack| {
+            (0..pack.agent_palettes.len())
+                .filter_map(|i| pack.body_color(i as u8))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// 엔진이 쓰는 설정 값(`conflict_warnings`, `ignore`, `build_patterns`)이 바뀌었는가. 바뀐 때만 엔진에
+/// 다시 넣는다(무시 목록 glob을 다시 만들고 충돌을 다시 계산하므로 메뉴 동작마다 하지 않는다).
+pub fn engine_config_changed(old: &AppConfig, new: &AppConfig) -> bool {
+    old.conflict_warnings != new.conflict_warnings
+        || old.ignore != new.ignore
+        || old.build_patterns != new.build_patterns
+}
+
+/// 설정 파일이 틀렸을 때 쓰는 값: 기본값이되 `onboarded`는 지킨다. 시작할 때(`last` None) 틀렸으면
+/// 파일이 있었으므로 첫 실행이 아니다(`first_run`도 그렇게 본다). 그러지 않으면 틀린 동안 설정을 하나만
+/// 바꿔도 `onboarded = false`가 저장되어 다음 실행에 첫 실행 알림창이 다시 뜬다.
+pub fn broken_config_fallback(last: Option<&AppConfig>) -> AppConfig {
+    AppConfig {
+        onboarded: last.is_none_or(|c| c.onboarded),
+        ..AppConfig::default()
+    }
+}
+
 #[cfg(target_os = "macos")]
 pub use macos::run;
 
@@ -123,7 +157,8 @@ mod macos {
     use winit::window::WindowId;
 
     use super::{
-        OPEN_SETTINGS_ENV, Step, assets_dir, duplicate_launch_message, overlay_pet, startup_order,
+        OPEN_SETTINGS_ENV, Step, assets_dir, broken_config_fallback, duplicate_launch_message,
+        engine_config_changed, menu_dot_colors, overlay_pet, startup_order,
     };
     use crate::brand::{APP_NAME, REPO};
     use crate::hotkey::{HideHotkey, expire_dnd, pets_hidden, toggle_dnd};
@@ -148,8 +183,8 @@ mod macos {
     use crate::ui::menubar::MenuBar;
     use crate::ui::overlay_view::{OverlayView, Wake};
     use crate::ui::settings_model::{
-        Applied, ListField, SettingsAction, SettingsUi, SettingsView, apply as apply_settings,
-        list_error_text, settings_view,
+        Applied, ListErrors, ListField, SettingsAction, SettingsUi, SettingsView,
+        apply as apply_settings, settings_view,
     };
     use crate::update::{check_now, download_page, spawn_checker};
 
@@ -212,6 +247,8 @@ mod macos {
         agents: Vec<AgentRow>,
         /// 설정 창. 처음 열 때 만들고 닫아도 다시 쓴다.
         settings: Option<SettingsWindow>,
+        /// 설정 창 목록 칸의 저장하지 못한 글의 오류.
+        list_errors: ListErrors,
         update: Option<UpdateInfo>,
         update_enabled: Arc<AtomicBool>,
         next_menu: u64,
@@ -248,7 +285,7 @@ mod macos {
             Some(Ok(cfg)) => (cfg, false),
             Some(Err(e)) => {
                 eprintln!("{APP_NAME}: {e}; using defaults");
-                (AppConfig::default(), true)
+                (broken_config_fallback(None), true)
             }
         };
 
@@ -260,7 +297,10 @@ mod macos {
         )
         .with_gui_app(gui_app);
         // 에이전트 프로세스 생존 확인과 세션 열림 감시(첫 프롬프트 전 펫).
-        let engine = crate::platform::macos::sessions::with_session_watch(engine);
+        let engine = crate::platform::macos::sessions::with_session_watch(
+            engine,
+            paths::home_dir().as_deref(),
+        );
         let (engine, duplicate) = match pet_engine::start_with(engine) {
             Ok(h) => {
                 eprintln!("{APP_NAME}: listening on {}", h.socket_path().display());
@@ -326,6 +366,7 @@ mod macos {
             hidden: false,
             login: LoginState::Off,
             settings: None,
+            list_errors: ListErrors::default(),
             update: None,
             next_menu: now,
             next_config: now + settings_watch::CHECK_MS,
@@ -367,7 +408,9 @@ mod macos {
                 self.app_switch = Some(ack_on_app_switch(mtm, h.engine()));
             }
             self.refresh_menu(now_ms());
-            if let Some(tab) = std::env::var_os(OPEN_SETTINGS_ENV) {
+            if cfg!(debug_assertions)
+                && let Some(tab) = std::env::var_os(OPEN_SETTINGS_ENV)
+            {
                 self.open_settings_for_check(&tab.to_string_lossy());
             }
         }
@@ -390,14 +433,7 @@ mod macos {
         }
 
         fn start_menubar(&mut self) {
-            let dot_colors = pet_render::load_pack(&self.assets.join("pets").join(&self.cfg.pet))
-                .map(|pack| {
-                    // 이름표 점과 같은 본체 색(`BODY_SHADE`).
-                    (0..pack.agent_palettes.len())
-                        .filter_map(|i| pack.body_color(i as u8))
-                        .collect()
-                })
-                .unwrap_or_default();
+            let dot_colors = menu_dot_colors(&self.assets, &self.cfg.pet);
             let icon = self.assets.join("icons/menubar-template@2x.png");
             let title = menubar_title(&self.snap);
             let model = self.menu_model(now_ms());
@@ -571,17 +607,24 @@ mod macos {
             }
         }
 
-        /// 설정이 바뀐 뒤: 엔진, 새 버전 확인, 오버레이에 반영한다.
-        fn apply_config(&mut self, now: u64, old_pet: &str) {
-            if let Some(h) = &self.engine {
+        /// 설정이 바뀐 뒤: 엔진(엔진이 쓰는 값이 바뀐 때만), 새 버전 확인, 오버레이, 메뉴 점 색에 반영한다.
+        fn apply_config(&mut self, now: u64, old: &AppConfig) {
+            if let Some(h) = &self.engine
+                && engine_config_changed(old, &self.cfg)
+            {
                 h.engine().set_app_config(self.cfg.clone());
             }
             self.update_enabled
                 .store(self.cfg.update_check, Ordering::Relaxed);
-            if self.cfg.pet != old_pet && self.view.is_some() {
-                // 펫 종류가 바뀌면 오버레이를 새 펫 팩으로 다시 만든다.
-                self.view = None;
-                self.start_overlay();
+            if self.cfg.pet != old.pet {
+                // 펫 종류가 바뀌면 오버레이를 새 펫 팩으로 다시 만들고 메뉴 점도 새 팩 색으로 바꾼다.
+                if self.view.is_some() {
+                    self.view = None;
+                    self.start_overlay();
+                }
+                if let Some(bar) = &mut self.menubar {
+                    bar.set_dot_colors(&menu_dot_colors(&self.assets, &self.cfg.pet));
+                }
             }
             self.apply_view(now);
             self.refresh_menu(now);
@@ -594,6 +637,7 @@ mod macos {
                 &SettingsUi {
                     can_connect: self.place.can_connect(),
                     login: self.login,
+                    list_errors: self.list_errors.clone(),
                 },
                 &self.agents,
                 self.lang,
@@ -624,7 +668,7 @@ mod macos {
             let Some(result) = reload_if_changed(&self.config_path, &mut self.config_mtime) else {
                 return;
             };
-            let old_pet = self.cfg.pet.clone();
+            let old = self.cfg.clone();
             match result {
                 Ok(cfg) => {
                     self.cfg = cfg;
@@ -632,11 +676,12 @@ mod macos {
                 }
                 Err(e) => {
                     eprintln!("{APP_NAME}: {e}; using defaults");
-                    self.cfg = AppConfig::default();
+                    self.cfg = broken_config_fallback(Some(&old));
                     self.config_error = true;
                 }
             }
-            self.apply_config(now, &old_pet);
+            self.list_errors.config_changed(&old, &self.cfg);
+            self.apply_config(now, &old);
         }
 
         /// 1초마다: 방해 금지 만료, 설정 파일(2초), 메뉴.
@@ -660,7 +705,7 @@ mod macos {
 
         fn on_menu(&mut self, el: &ActiveEventLoop, id: MenuId) {
             let now = now_ms();
-            let old_pet = self.cfg.pet.clone();
+            let old = self.cfg.clone();
             match id {
                 MenuId::HidePets => self.hidden = !self.hidden,
                 MenuId::Dnd30 => {
@@ -674,7 +719,7 @@ mod macos {
                     return;
                 }
             }
-            self.apply_config(now, &old_pet);
+            self.apply_config(now, &old);
             // 동작이 아무것도 바꾸지 못했으면 모델이 그대로라 `refresh_menu`가 메뉴를 건드리지 않는다.
             // muda가 뒤집은 체크를 모델 값으로 되돌린다.
             if let Some(bar) = &self.menubar {
@@ -685,26 +730,16 @@ mod macos {
         /// 설정 창의 조작. 설정 값은 `apply_settings`가 정하고 여기서 저장·반영한다(메뉴 동작과 같은 길).
         fn on_settings(&mut self, action: SettingsAction) {
             let now = now_ms();
-            let old_pet = self.cfg.pet.clone();
-            let list = match &action {
-                SettingsAction::SetList(field, _) | SettingsAction::ResetList(field) => {
-                    Some(*field)
-                }
-                _ => None,
-            };
-            match apply_settings(&self.cfg, &action) {
+            let old = self.cfg.clone();
+            let applied = apply_settings(&self.cfg, &action);
+            // 틀린 목록은 저장하지 않고 앞 값을 둔다. 고치던 글은 창에 그대로 남고 오류는 화면 값으로 간다.
+            self.list_errors.record(&action, &applied);
+            match applied {
                 Applied::Config(cfg) => {
                     self.cfg = cfg;
                     self.save_config();
-                    self.clear_list_error(list);
                 }
-                Applied::Unchanged => self.clear_list_error(list),
-                Applied::Invalid(field, errors) => {
-                    // 저장하지 않고 앞 값을 둔다. 고치던 글은 창에 그대로 남는다.
-                    if let Some(w) = &self.settings {
-                        w.show_list_error(field, Some(&list_error_text(&errors, self.lang)));
-                    }
-                }
+                Applied::Unchanged | Applied::Invalid(..) => {}
                 Applied::External => match action {
                     SettingsAction::LoginItem(on) => self.set_login_item(on),
                     SettingsAction::ToggleAgent(agent) => self.toggle_agent(agent),
@@ -715,13 +750,7 @@ mod macos {
                 },
             }
             // 실패한 동작(로그인 항목 등)에서 AppKit이 먼저 뒤집은 체크도 여기서 실제 값으로 돌아간다.
-            self.apply_config(now, &old_pet);
-        }
-
-        fn clear_list_error(&self, field: Option<ListField>) {
-            if let (Some(field), Some(w)) = (field, &self.settings) {
-                w.show_list_error(field, None);
-            }
+            self.apply_config(now, &old);
         }
 
         /// 로그인 시 실행. 응용 프로그램 폴더 밖(dmg, 개발 빌드)에서는 등록하지 않는다.

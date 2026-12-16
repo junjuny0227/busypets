@@ -4,6 +4,9 @@
 //! [`apply`]는 창이 보낸 [`SettingsAction`]을 설정에 적용해 새 설정(저장하고 반영할 값)이나 검사 오류를
 //! 돌려준다. 실제 창은 `platform::macos::settings_window`가 그리고, 동작은 앱 이벤트 루프 한 곳에서
 //! 처리한다(메뉴 동작과 같은 길).
+//!
+//! 창이 보여 줄 것과 창 조작을 동작으로 바꾸는 규칙(팝업 순번, 목록 칸을 다시 채울 때, 목록 오류)도 여기
+//! 둔다. 그래야 Windows·Linux 창은 그리기만 새로 만든다.
 
 use pet_agents::Capability;
 use pet_core::classify::{BuildPatterns, DEFAULT_BUILD_PATTERNS};
@@ -11,8 +14,55 @@ use pet_core::conflict::DEFAULT_IGNORE;
 use pet_core::event::AgentId;
 use pet_engine::{AppConfig, SizeStep};
 
-use crate::l10n::{Lang, Msg, fill, pet_label, tr};
-use crate::ui::menu_model::{AgentRow, LoginState, PET_TYPES};
+use crate::l10n::{Lang, Msg, fill, size_label, tr};
+use crate::ui::menu_model::{AgentRow, LoginState};
+
+/// 펫 종류 하나. 팩 폴더는 `assets/pets/<id>/`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PetKind {
+    pub id: &'static str,
+    pub label: Msg,
+}
+
+/// 고를 수 있는 펫(설정 창 목록 순서). 펫 목록은 이것 하나다: 팩을 더하면 여기 한 줄과 이름 문구(`Msg`)를
+/// 더한다(`assets/pets/`의 폴더와 같은지 테스트가 본다). 슬라임 밖의 넷은 초안 그림이다(사용자 승인 전).
+pub const PETS: [PetKind; 5] = [
+    PetKind {
+        id: "slime",
+        label: Msg::PetSlime,
+    },
+    PetKind {
+        id: "cat",
+        label: Msg::PetCat,
+    },
+    PetKind {
+        id: "dog",
+        label: Msg::PetDog,
+    },
+    PetKind {
+        id: "hello-kitty",
+        label: Msg::PetHelloKitty,
+    },
+    PetKind {
+        id: "kuromi",
+        label: Msg::PetKuromi,
+    },
+];
+
+/// 펫 종류 이름. 목록에 없는 펫은 설정 값 그대로.
+pub fn pet_label(pet: &str, lang: Lang) -> String {
+    PETS.iter()
+        .find(|p| p.id == pet)
+        .map_or_else(|| pet.to_string(), |p| tr(p.label, lang).to_string())
+}
+
+/// 일반 탭의 팝업.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Popup {
+    Pet,
+    PetSize,
+    TextSize,
+}
 
 /// 여러 줄 목록 칸(고급 탭).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -69,12 +119,61 @@ pub enum Applied {
     External,
 }
 
+/// 저장하지 못한 목록 칸의 오류(칸마다 마지막 것). 조립 쪽이 들고 있다가 [`SettingsUi`]로 넘긴다.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ListErrors {
+    build: Option<Vec<LineError>>,
+    ignore: Option<Vec<LineError>>,
+}
+
+impl ListErrors {
+    fn slot(&mut self, field: ListField) -> &mut Option<Vec<LineError>> {
+        match field {
+            ListField::BuildPatterns => &mut self.build,
+            ListField::Ignore => &mut self.ignore,
+        }
+    }
+
+    pub fn get(&self, field: ListField) -> Option<&[LineError]> {
+        match field {
+            ListField::BuildPatterns => self.build.as_deref(),
+            ListField::Ignore => self.ignore.as_deref(),
+        }
+    }
+
+    pub fn set(&mut self, field: ListField, errors: Vec<LineError>) {
+        *self.slot(field) = Some(errors);
+    }
+
+    /// 동작의 결과를 반영한다: 틀린 목록이면 그 칸의 오류를 두고, 그 칸을 저장했거나 그대로이거나
+    /// "기본값으로"를 눌렀으면 지운다. 다른 동작은 두지 않는다(사용자가 고치던 틀린 글은 창에 남는다).
+    pub fn record(&mut self, action: &SettingsAction, applied: &Applied) {
+        match (action, applied) {
+            (_, Applied::Invalid(field, errors)) => self.set(*field, errors.clone()),
+            (SettingsAction::SetList(field, _) | SettingsAction::ResetList(field), _) => {
+                *self.slot(*field) = None;
+            }
+            _ => {}
+        }
+    }
+
+    /// 설정이 밖에서 바뀌었다(손으로 고친 파일). 값이 바뀐 칸은 창이 글을 다시 채우므로 오류를 지운다.
+    pub fn config_changed(&mut self, old: &AppConfig, new: &AppConfig) {
+        for field in [ListField::BuildPatterns, ListField::Ignore] {
+            if list_value(old, field) != list_value(new, field) {
+                *self.slot(field) = None;
+            }
+        }
+    }
+}
+
 /// 설정 파일에 없는 화면 상태.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SettingsUi {
     /// 실행 위치가 응용 프로그램 폴더이고 translocation이 아님(Task 9).
     pub can_connect: bool,
     pub login: LoginState,
+    pub list_errors: ListErrors,
 }
 
 /// 에이전트 탭의 한 줄.
@@ -96,6 +195,8 @@ pub struct SettingsView {
     pub pet: String,
     /// (값, 이름)
     pub pet_options: Vec<(String, String)>,
+    /// 펫 크기·글자 크기 팝업의 (값, 이름).
+    pub size_options: Vec<(SizeStep, String)>,
     pub pet_size: SizeStep,
     pub text_size: SizeStep,
     pub name_tags: bool,
@@ -116,6 +217,73 @@ pub struct SettingsView {
     /// 지금 쓰는 충돌 무시 목록(설정에 없으면 기본값), 한 줄에 하나.
     pub ignore_text: String,
     pub ignore_default: bool,
+    /// 저장하지 못한 목록 칸 글의 오류(한 줄에 하나). 없으면 숨긴다.
+    pub build_error: Option<String>,
+    pub ignore_error: Option<String>,
+}
+
+impl SettingsView {
+    /// 팝업의 항목 이름(순서대로).
+    pub fn popup_items(&self, popup: Popup) -> Vec<String> {
+        match popup {
+            Popup::Pet => self.pet_options.iter().map(|(_, l)| l.clone()).collect(),
+            Popup::PetSize | Popup::TextSize => {
+                self.size_options.iter().map(|(_, l)| l.clone()).collect()
+            }
+        }
+    }
+
+    /// 팝업에서 골라 둘 항목 순번. 설정 값이 목록에 없으면 None(아무것도 고르지 않는다).
+    pub fn popup_index(&self, popup: Popup) -> Option<usize> {
+        let size = |want: SizeStep| self.size_options.iter().position(|(k, _)| *k == want);
+        match popup {
+            Popup::Pet => self.pet_options.iter().position(|(v, _)| *v == self.pet),
+            Popup::PetSize => size(self.pet_size),
+            Popup::TextSize => size(self.text_size),
+        }
+    }
+
+    /// 팝업에서 `index`번째를 골랐을 때의 동작.
+    pub fn popup_action(&self, popup: Popup, index: usize) -> Option<SettingsAction> {
+        match popup {
+            Popup::Pet => self
+                .pet_options
+                .get(index)
+                .map(|(v, _)| SettingsAction::PetType(v.clone())),
+            Popup::PetSize => self
+                .size_options
+                .get(index)
+                .map(|(k, _)| SettingsAction::PetSize(*k)),
+            Popup::TextSize => self
+                .size_options
+                .get(index)
+                .map(|(k, _)| SettingsAction::TextSize(*k)),
+        }
+    }
+
+    /// 목록 칸의 (지금 쓰는 값의 글, 기본값인지, 오류).
+    pub fn list(&self, field: ListField) -> (&str, bool, Option<&str>) {
+        match field {
+            ListField::BuildPatterns => (
+                &self.build_text,
+                self.build_default,
+                self.build_error.as_deref(),
+            ),
+            ListField::Ignore => (
+                &self.ignore_text,
+                self.ignore_default,
+                self.ignore_error.as_deref(),
+            ),
+        }
+    }
+}
+
+/// 목록 칸의 글을 설정 값(`text`)으로 다시 채울지. 사용자가 고치고 있지 않고, 창이 마지막으로 채운 글
+/// (`shown`, 아직 채운 적 없으면 None)과 설정 값이 다를 때만 채운다(저장, "기본값으로", 손으로 고친 파일).
+/// 설정 값이 그대로면 사용자가 고치던 글(틀린 줄 포함)을 그대로 둔다. "기본값으로"는 창이 `shown`을 잊어
+/// 다시 채우게 한다.
+pub fn list_needs_refill(shown: Option<&str>, text: &str, editing: bool) -> bool {
+    !editing && shown != Some(text)
 }
 
 /// 설정 창 값을 만든다. 순수 함수다.
@@ -129,9 +297,13 @@ pub fn settings_view(
     let (ignore_text, ignore_default) = list_text(cfg, ListField::Ignore);
     SettingsView {
         pet: cfg.pet.clone(),
-        pet_options: PET_TYPES
+        pet_options: PETS
             .iter()
-            .map(|p| (p.to_string(), pet_label(p, lang)))
+            .map(|p| (p.id.to_string(), tr(p.label, lang).to_string()))
+            .collect(),
+        size_options: SizeStep::ALL
+            .iter()
+            .map(|&k| (k, size_label(k, lang).to_string()))
             .collect(),
         pet_size: cfg.pet_size,
         text_size: cfg.text_size,
@@ -149,6 +321,14 @@ pub fn settings_view(
         build_default,
         ignore_text,
         ignore_default,
+        build_error: ui
+            .list_errors
+            .get(ListField::BuildPatterns)
+            .map(|e| list_error_text(e, lang)),
+        ignore_error: ui
+            .list_errors
+            .get(ListField::Ignore)
+            .map(|e| list_error_text(e, lang)),
     }
 }
 
@@ -286,7 +466,7 @@ pub fn apply(cfg: &AppConfig, action: &SettingsAction) -> Applied {
     let mut new = cfg.clone();
     match action {
         SettingsAction::PetType(pet) => {
-            if !PET_TYPES.contains(&pet.as_str()) {
+            if !PETS.iter().any(|p| p.id == pet) {
                 return Applied::Unchanged;
             }
             new.pet = pet.clone();

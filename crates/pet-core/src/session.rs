@@ -462,6 +462,17 @@ impl Tracker {
         }
     }
 
+    /// 새 키를 살아 있는 `target` 펫의 별칭으로 둔다(같은 에이전트 프로세스에서 이어지는 새 대화: Codex
+    /// `/new`·`/resume`). `target`이 없거나 `new`가 이미 펫이면 붙이지 않고 false.
+    pub fn rekey(&mut self, new: &SessionKey, target: &SessionKey) -> bool {
+        if new == target || self.sessions.contains_key(new) || !self.sessions.contains_key(target) {
+            return false;
+        }
+        self.aliases
+            .insert(new.clone(), (target.clone(), AliasKind::Rekey));
+        true
+    }
+
     /// 세션을 곧바로 지운다(에이전트 프로세스가 끝난 것을 엔진이 확인했을 때). 있었으면 true.
     pub fn end_session(&mut self, key: &SessionKey) -> bool {
         let had = self.sessions.contains_key(key);

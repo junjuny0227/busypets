@@ -6,8 +6,12 @@
 //! - Codex: 세션을 열면 곧바로 `~/.codex/tui-thread-reference-capabilities/<세션 id>`(빈 파일)가 생긴다.
 //!   대화형 TUI 세션만 만들고 `codex exec`는 만들지 않는다(기존 기록 TUI 14개 중 13개에 있고 exec 20개에는
 //!   없다). 이름이 hook `session_id`다. 세션 기록(`sessions/…/rollout-*.jsonl`)은 첫 프롬프트나 TUI 종료 때
-//!   써지므로 쓰지 않는다. cwd와 pid는 파일에 없어서, 파일보다 먼저 시작한 `codex` TUI 중 가장 늦게
-//!   시작한 것을 고른다.
+//!   써지므로 쓰지 않는다. cwd와 pid는 파일에 없어서 TUI 프로세스로 짝을 짓는다(`resolve_codex`):
+//!   파일은 생긴 차례로 풀고, 파일 직전 `CODEX_OPEN_WINDOW_US` 안에 시작해 아직 세션을 받지 않은 TUI 중
+//!   가장 먼저 시작한 것(함께 뜬 TUI는 시작한 차례로 파일을 만든다), 없으면 앱을 켠 뒤 시작해 세션을 받지
+//!   않은 TUI 중 가장 늦게 시작한 것, 없으면 세션을 받은 TUI가 없을 때 앱을 켜기 전 TUI 중 가장 늦게 시작한
+//!   것, 그것도 없고 세션을 받은 TUI가 하나뿐이면 그 TUI의 `/new`·`/resume`(같은 pid로 낸다. 엔진이
+//!   그 펫에 이어 붙인다). 어느 TUI인지 가릴 수 없으면 내지 않고 첫 hook에 맡긴다.
 //! - Copilot: 세션을 열면 곧바로 `~/.copilot/session-state/<세션 id>/`에 `workspace.yaml`(`cwd:` 줄)과
 //!   `inuse.<copilot pid>.lock`이 생긴다(끝나면 lock이 지워진다). `-p`도 같은 파일을 만들므로 그 pid의
 //!   명령줄로 거른다.
@@ -46,6 +50,26 @@ pub const OPEN_SOURCE: &str = "busypets-open";
 const HEAD_BYTES: usize = 4_096;
 /// Codex: 파일 생성 시각보다 이만큼 늦게 시작한 프로세스까지 후보로 본다(시계 오차).
 const START_SLACK_US: u64 = 1_000_000;
+/// Codex: 파일보다 이만큼 안에 먼저 시작한 TUI를 "방금 띄운 TUI"로 본다(TUI는 시작하고 1초 안팎에 파일을
+/// 만든다). 그 밖의 TUI는 신뢰 확인에 오래 머문 TUI나 앱을 켜기 전 TUI다.
+const CODEX_OPEN_WINDOW_US: u64 = 10_000_000;
+/// TUI가 아닌 `codex` 하위 명령(세션 파일을 만들지 않는다). `resume`·`fork`는 TUI다.
+const CODEX_NON_TUI: [&str; 14] = [
+    "exec",
+    "e",
+    "review",
+    "login",
+    "logout",
+    "mcp",
+    "mcp-server",
+    "app-server",
+    "completion",
+    "apply",
+    "a",
+    "sandbox",
+    "debug",
+    "cloud",
+];
 
 /// 감시할 폴더 하나.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -142,6 +166,17 @@ pub fn is_app_data_dir(cwd: &Path) -> bool {
         .iter()
         .any(|n| d == n)
     })
+}
+
+/// `codex` 명령줄(낱말을 공백으로 이은 것)이 대화형 TUI인가. 실행 파일 다음의 첫 낱말(`-`로 시작하는
+/// 옵션은 건너뛴다)이 TUI가 아닌 하위 명령이면 아니다. 공유 데몬(`app-server`)도 여기서 빠진다.
+/// 값을 받는 옵션(`-m o3 exec`)의 값은 낱말로 보므로 그때는 TUI로 본다(전과 같다).
+pub fn is_codex_tui_args(args: &str) -> bool {
+    let first = args
+        .split_whitespace()
+        .skip(1)
+        .find(|w| !w.starts_with('-'));
+    !first.is_some_and(|w| CODEX_NON_TUI.contains(&w))
 }
 
 /// `8-4-4-4-12` 16진수 uuid인가.
@@ -244,6 +279,8 @@ pub struct OpenWatcher {
     claimed: HashMap<u32, u64>,
     /// 찾았지만 `OPEN_GRACE_MS`를 기다리는 세션과 처음 본 시각.
     held: Vec<(Opened, u64)>,
+    /// 이번 폴더 보기에서 읽은 `codex_tuis`(프로세스 전체를 훑으므로 한 번만 읽는다).
+    tuis: Option<Vec<u32>>,
 }
 
 impl OpenWatcher {
@@ -269,6 +306,7 @@ impl OpenWatcher {
             last_poll_ms: None,
             claimed: HashMap::new(),
             held: Vec::new(),
+            tuis: None,
         }
     }
 
@@ -286,6 +324,7 @@ impl OpenWatcher {
         let procs = &self.procs;
         self.claimed
             .retain(|pid, start| procs.start_us(*pid) == Some(*start));
+        self.tuis = None;
 
         let mut found = Vec::new();
         for i in 0..self.watched.len() {
@@ -303,13 +342,15 @@ impl OpenWatcher {
                     }
                 }
             }
-            let mut names: Vec<(String, u64)> = self.watched[i]
+            // 생긴 차례로 푼다(Codex는 함께 뜬 TUI와 파일을 차례로 짝짓는다).
+            let dir = &self.watched[i].src.dir;
+            let mut names: Vec<(Option<u64>, String, u64)> = self.watched[i]
                 .pending
                 .iter()
-                .map(|(n, t)| (n.clone(), *t))
+                .map(|(n, t)| (born_us(&dir.join(n)), n.clone(), *t))
                 .collect();
             names.sort();
-            for (name, first) in names {
+            for (_, name, first) in names {
                 let res = self.resolve(i, &name);
                 let w = &mut self.watched[i];
                 match res {
@@ -352,10 +393,7 @@ impl OpenWatcher {
         let src = self.watched[i].src.clone();
         let path = src.dir.join(name);
         // 감시보다 먼저 생긴 항목(앱을 켜는 사이에 생긴 것 포함)은 무시한다.
-        let born = std::fs::metadata(&path)
-            .ok()
-            .and_then(|m| m.created().or_else(|_| m.modified()).ok())
-            .map(micros);
+        let born = born_us(&path);
         match born {
             Some(b) if b >= self.started_us => {}
             Some(_) => return Resolve::Skip,
@@ -378,17 +416,50 @@ impl OpenWatcher {
         if !is_uuid(name) {
             return Resolve::Skip;
         }
+        let tuis = match &self.tuis {
+            Some(t) => t.clone(),
+            None => {
+                let t = self.procs.codex_tuis();
+                self.tuis = Some(t.clone());
+                t
+            }
+        };
         let limit = born_us.saturating_add(START_SLACK_US);
-        let best = self
-            .procs
-            .codex_tuis()
+        type Tuis = Vec<(u32, u64)>;
+        let (claimed, unclaimed): (Tuis, Tuis) = tuis
             .into_iter()
-            .filter(|p| !self.claimed.contains_key(p))
             .filter_map(|p| Some((p, self.procs.start_us(p)?)))
             .filter(|(_, s)| *s <= limit)
-            .max_by_key(|(_, s)| *s);
+            .partition(|(p, s)| self.claimed.get(p) == Some(s));
+        let fresh = born_us.saturating_sub(CODEX_OPEN_WINDOW_US);
+        let best = unclaimed
+            .iter()
+            .filter(|(_, s)| *s >= fresh)
+            .min_by_key(|(_, s)| *s)
+            .or_else(|| {
+                // 방금 띄운 TUI가 없다: 앱을 켠 뒤 시작해 아직 세션이 없는 TUI(신뢰 확인에 오래 머묾).
+                let started = self.started_us;
+                unclaimed
+                    .iter()
+                    .filter(|(_, s)| *s >= started)
+                    .max_by_key(|(_, s)| *s)
+            })
+            .or_else(|| {
+                // 앱을 켜기 전 TUI(세션을 받은 TUI가 없을 때만), 아니면 세션을 받은 TUI 하나의
+                // `/new`·`/resume`. 둘 다 있거나 세션을 받은 TUI가 여럿이면 가릴 수 없다.
+                match (unclaimed.is_empty(), claimed.as_slice()) {
+                    (false, []) => unclaimed.iter().max_by_key(|(_, s)| *s),
+                    (true, [one]) => Some(one),
+                    _ => None,
+                }
+            })
+            .copied();
         let Some((pid, start_us)) = best else {
-            return Resolve::Later;
+            return if unclaimed.is_empty() && claimed.is_empty() {
+                Resolve::Later
+            } else {
+                Resolve::Skip
+            };
         };
         let Some(cwd) = self.procs.cwd(pid) else {
             return Resolve::Later;
@@ -466,6 +537,14 @@ impl OpenWatcher {
             start_us,
         })
     }
+}
+
+/// 항목이 생긴 시각(없으면 수정 시각).
+fn born_us(path: &Path) -> Option<u64> {
+    std::fs::metadata(path)
+        .ok()
+        .and_then(|m| m.created().or_else(|_| m.modified()).ok())
+        .map(micros)
 }
 
 fn dir_mtime(dir: &Path) -> Option<SystemTime> {
