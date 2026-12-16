@@ -1,8 +1,8 @@
 //! 앱 조립 (계획 4 Task 11).
 //!
 //! 시작 순서([`startup_order`]): 이벤트 루프(accessory, 앱 활성화 없음, 기본 메뉴 없음) → 설정 읽기 →
-//! 엔진 시작(소켓 서버가 이때부터 hook에 답한다) → `StartCause::Init`에서 메뉴바 → 오버레이 → 첫 실행
-//! 처리(알림창) → 단축키 → 로그인 항목 상태 → 새 버전 확인 예약. 엔진은 알림창보다 먼저 돌아서
+//! 엔진 시작(소켓 서버가 이때부터 hook에 답한다) → `StartCause::Init`에서 메뉴바 → 오버레이 → 첫 `about_to_wait`
+//! 뒤에 첫 실행 처리(알림창) → 단축키 → 로그인 항목 상태 → 새 버전 확인 예약([`after_first_wait`]). 엔진은 알림창보다 먼저 돌아서
 //! 첫 실행 알림창이 떠 있는 동안에도 hook은 기다리지 않는다.
 //!
 //! 메인 스레드는 엔진 잠금을 오래 잡지 않는다: snapshot은 구독 채널을 도우미 스레드가 받아
@@ -49,9 +49,23 @@ const STARTUP: [Step; 9] = [
     Step::UpdateSchedule,
 ];
 
-/// 시작 순서. 앞 셋은 이벤트 루프가 돌기 전에, 나머지는 `StartCause::Init`에서 한다.
+/// 시작 순서. 앞 셋은 이벤트 루프가 돌기 전에, 메뉴바·오버레이는 `StartCause::Init`에서, 나머지
+/// ([`after_first_wait`])는 이벤트 루프가 처음 기다리기 시작한 뒤에 한다.
 pub fn startup_order() -> &'static [Step] {
     &STARTUP
+}
+
+/// 이벤트 루프가 처음 기다리기 시작한 뒤(첫 `about_to_wait` 다음)에 하는 단계: 첫 실행 처리(알림창)부터 끝까지.
+///
+/// winit 0.30(macOS)은 `StartCause::Init`을 부르기 직전에 자기 깨우기 타이머를 "바로, 100ns마다"로 켜고 첫
+/// `about_to_wait` 뒤에야 끈다. `Init` 안에서 모달 알림창을 띄우면 그 타이머가 모달 런루프에서 쉬지 않고 울려 CPU가
+/// 90% 가까이 된다(계획 4 Task 12). 그래서 알림창을 띄울 수 있는 단계는 첫 `about_to_wait`가 끝난 뒤에 한다.
+pub fn after_first_wait() -> &'static [Step] {
+    let at = STARTUP
+        .iter()
+        .position(|&s| s == Step::FirstRun)
+        .unwrap_or(STARTUP.len());
+    &STARTUP[at..]
 }
 
 /// 소켓에 다른 앱이 이미 살아 있을 때의 알림창 (제목, 본문). 본문은 메뉴바 `≪` 안내다.
@@ -157,8 +171,9 @@ mod macos {
     use winit::window::WindowId;
 
     use super::{
-        OPEN_SETTINGS_ENV, Step, assets_dir, broken_config_fallback, duplicate_launch_message,
-        engine_config_changed, menu_dot_colors, overlay_pet, startup_order,
+        OPEN_SETTINGS_ENV, Step, after_first_wait, assets_dir, broken_config_fallback,
+        duplicate_launch_message, engine_config_changed, menu_dot_colors, overlay_pet,
+        startup_order,
     };
     use crate::brand::{APP_NAME, REPO};
     use crate::hotkey::{HideHotkey, expire_dnd, pets_hidden, toggle_dnd};
@@ -203,6 +218,8 @@ mod macos {
         MenuClosed,
         Hotkey,
         Update(UpdateInfo),
+        /// 시작의 남은 단계([`after_first_wait`]). 첫 `about_to_wait`가 보낸다.
+        Startup,
     }
 
     impl From<OverlayEvent> for UserEvent {
@@ -255,6 +272,8 @@ mod macos {
         next_config: u64,
         /// 이벤트 루프를 깨우는 타이머. 만들지 못하면 winit `WaitUntil`을 쓴다.
         timer: Option<WakeTimer>,
+        /// `Init`이 끝났고 남은 시작 단계([`after_first_wait`])를 아직 보내지 않았다.
+        startup_pending: bool,
     }
 
     /// 인자 없이 실행했을 때: 메뉴바 앱. 메뉴 `종료`로 끝나면 소켓 파일을 지운다.
@@ -371,6 +390,7 @@ mod macos {
             next_menu: now,
             next_config: now + settings_watch::CHECK_MS,
             timer: MainThreadMarker::new().and_then(WakeTimer::new),
+            startup_pending: false,
         };
         let result = event_loop.run_app(&mut app);
         app.shutdown();
@@ -384,8 +404,25 @@ mod macos {
     }
 
     impl App {
-        /// `StartCause::Init`: 메뉴바부터 나머지 단계.
-        fn init(&mut self, el: &ActiveEventLoop) {
+        /// `StartCause::Init`: 메뉴바와 오버레이. 알림창을 띄울 수 있는 나머지 단계는 첫 `about_to_wait` 뒤의
+        /// [`UserEvent::Startup`]에서 한다([`after_first_wait`]).
+        fn init(&mut self) {
+            self.startup_pending = true;
+            if self.duplicate {
+                return;
+            }
+            let rest = after_first_wait();
+            for &step in startup_order()
+                .iter()
+                .skip_while(|&&s| s != Step::MenuBar)
+                .take_while(|s| !rest.contains(s))
+            {
+                self.run_step(step);
+            }
+        }
+
+        /// [`after_first_wait`] 단계. 이때는 winit의 깨우기 타이머가 멈춰 있어 모달 알림창이 CPU를 쓰지 않는다.
+        fn finish_startup(&mut self, el: &ActiveEventLoop) {
             if self.duplicate {
                 let (title, body) = duplicate_launch_message(self.lang);
                 eprintln!("{APP_NAME}: {title}");
@@ -393,16 +430,8 @@ mod macos {
                 el.exit();
                 return;
             }
-            for &step in startup_order().iter().skip_while(|&&s| s != Step::MenuBar) {
-                match step {
-                    Step::MenuBar => self.start_menubar(),
-                    Step::Overlay => self.start_overlay(),
-                    Step::FirstRun => self.first_run(),
-                    Step::Hotkey => self.start_hotkey(),
-                    Step::LoginItem => self.login = MainAppLogin.state(),
-                    Step::UpdateSchedule => self.schedule_updates(),
-                    Step::EventLoop | Step::LoadConfig | Step::StartEngine => {}
-                }
+            for &step in after_first_wait() {
+                self.run_step(step);
             }
             if let (Some(mtm), Some(h)) = (MainThreadMarker::new(), &self.engine) {
                 self.app_switch = Some(ack_on_app_switch(mtm, h.engine()));
@@ -412,6 +441,18 @@ mod macos {
                 && let Some(tab) = std::env::var_os(OPEN_SETTINGS_ENV)
             {
                 self.open_settings_for_check(&tab.to_string_lossy());
+            }
+        }
+
+        fn run_step(&mut self, step: Step) {
+            match step {
+                Step::MenuBar => self.start_menubar(),
+                Step::Overlay => self.start_overlay(),
+                Step::FirstRun => self.first_run(),
+                Step::Hotkey => self.start_hotkey(),
+                Step::LoginItem => self.login = MainAppLogin.state(),
+                Step::UpdateSchedule => self.schedule_updates(),
+                Step::EventLoop | Step::LoadConfig | Step::StartEngine => {}
             }
         }
 
@@ -904,9 +945,9 @@ mod macos {
     }
 
     impl ApplicationHandler<UserEvent> for App {
-        fn new_events(&mut self, el: &ActiveEventLoop, cause: StartCause) {
+        fn new_events(&mut self, _el: &ActiveEventLoop, cause: StartCause) {
             if cause == StartCause::Init {
-                self.init(el);
+                self.init();
             }
         }
 
@@ -947,12 +988,17 @@ mod macos {
                     self.update = Some(info);
                     self.refresh_menu(now_ms());
                 }
+                UserEvent::Startup => self.finish_startup(el),
             }
         }
 
         fn window_event(&mut self, _el: &ActiveEventLoop, _id: WindowId, _event: WindowEvent) {}
 
         fn about_to_wait(&mut self, el: &ActiveEventLoop) {
+            if std::mem::take(&mut self.startup_pending) {
+                // 이 `about_to_wait`가 끝나면 winit이 깨우기 타이머를 멈춘다(`ControlFlow::Wait`). 그 뒤에 받는다.
+                let _ = self.proxy.send_event(UserEvent::Startup);
+            }
             let now = now_ms();
             if now >= self.next_menu {
                 self.next_menu = now + MENU_REFRESH_MS;

@@ -72,6 +72,11 @@ pub struct Sprite {
     pub mini_xs: Vec<f64>,
     /// (이름표 글자, 가운데 x, 아래 y). 이름표가 꺼져 있거나 자리가 없으면 None.
     pub tag: Option<(String, f64, f64)>,
+    /// 이 펫이 멈춰 서서 `anim` 시트를 이 시각(ms)부터 재생하고 있고, 무대의 다음 일까지 자리·시트가 그대로다.
+    /// 그동안의 프레임은 `frame_at(시트, now - loop_since)`다: 반복 시트는 돌고, 한 번 재생(idle-hop, done)은 마지막
+    /// 프레임에 머문다. 표시 계층이 재생을 스스로 한다고 했을 때([`Stage::set_loops_offloaded`])만 채운다.
+    /// 이펙트·mini가 있으면 None이다.
+    pub loop_since: Option<u64>,
 }
 
 #[derive(Clone, Debug)]
@@ -153,6 +158,10 @@ pub struct Stage {
     last_step: Option<u64>,
     measure: TagMeasure,
     tag_cache: HashMap<String, TagMetrics>,
+    /// 표시 계층이 멈춘 펫의 반복 시트를 스스로 돌린다([`Stage::set_loops_offloaded`]).
+    loops_offloaded: bool,
+    /// 지난 `step` 뒤 모든 펫이 반복만 돌았다(그동안 프레임마다 `step`하지 않았다).
+    all_looping: bool,
 }
 
 impl Stage {
@@ -174,7 +183,18 @@ impl Stage {
             last_step: None,
             measure: Box::new(estimate_tag_size),
             tag_cache: HashMap::new(),
+            loops_offloaded: false,
+            all_looping: false,
         }
+    }
+
+    /// 표시 계층이 멈춘 펫의 시트 재생(반복, 한 번 재생)을 스스로(예: Core Animation) 하는지. 켜면 그런 펫의
+    /// 스프라이트에 [`Sprite::loop_since`]가 붙고, 모든 펫이 그렇게 돌 때 [`Stage::next_wake_ms`]는 프레임마다가
+    /// 아니라 다음 Idle 행동이나 한 번 재생이 끝나는 시각에만 깨운다. 그림은 같다(같은 프레임을 같은 시각에
+    /// 보인다). 기본은 꺼짐이다.
+    pub fn set_loops_offloaded(&mut self, on: bool) {
+        self.loops_offloaded = on;
+        self.all_looping = false;
     }
 
     /// 이름표 크기를 재는 함수(1배율 픽셀)를 바꾼다. 기본은 `estimate_tag_size`.
@@ -360,7 +380,13 @@ impl Stage {
     /// 시간을 `now_ms`로 진행한다: 한 번 재생 끝, 나간 펫 지우기, 내려앉기, Idle 행동, 이동, 충돌 장면 시작, 이름표.
     pub fn step(&mut self, now_ms: u64) {
         let now = now_ms.max(self.now);
-        let prev = self.last_step.unwrap_or(now).min(now);
+        // 모두 반복만 돌던 동안은 프레임마다 `step`하지 않았다: 그 사이에 걸은 것으로 치지 않고 지금부터 걷는다
+        // (그러지 않으면 Idle 행동이나 새 자리로 가는 첫 `step`에서 펫이 목표로 순간 이동한다).
+        let prev = if self.all_looping {
+            now
+        } else {
+            self.last_step.unwrap_or(now).min(now)
+        };
         self.now = now;
         self.last_step = Some(now);
 
@@ -371,6 +397,11 @@ impl Stage {
         self.start_done(now);
         self.start_scenes(now);
         self.layout_tags();
+        self.all_looping = self.loops_offloaded
+            && self
+                .pets
+                .iter()
+                .all(|(key, pet)| self.sprite(key, pet).loop_since.is_some());
     }
 
     /// 지금 그릴 펫들(세션 키 순).
@@ -387,9 +418,29 @@ impl Stage {
     /// 다음에 그려야 하는 시각. 펫이 없거나 숨김이면 None.
     /// 이동 중이거나 12fps보다 빠른 시트·이펙트가 보이면 다음 30fps 경계, 아니면 다음 12fps 경계다.
     /// 확인 전 완료의 반짝임은 [`HELD_DONE_FPS`]로 돌므로 시트 fps와 상관없이 빠르게 깨우지 않는다.
+    /// 재생을 표시 계층이 하고([`Stage::set_loops_offloaded`]) 모든 펫이 그렇게 돌면 다음 Idle 행동이나 한 번
+    /// 재생이 끝나는 시각이다(둘 다 없으면 None: 다음 `update`나 입력이 깨운다).
     pub fn next_wake_ms(&self) -> Option<u64> {
         if self.hidden || self.pets.is_empty() {
             return None;
+        }
+        if self.loops_offloaded
+            && self
+                .pets
+                .iter()
+                .all(|(key, pet)| self.sprite(key, pet).loop_since.is_some())
+        {
+            let idle = self
+                .pets
+                .values()
+                .filter(|p| p.state == PetState::Idle && p.oneshot.is_none())
+                .map(|p| p.next_idle_ms);
+            let ends = self
+                .pets
+                .values()
+                .filter_map(|p| p.oneshot)
+                .map(|(a, t)| t + duration_ms(self.anims.sheet(a)));
+            return idle.chain(ends).min();
         }
         let targets = self.allowed_targets();
         let moving = self.pets.iter().any(|(key, pet)| {
@@ -824,6 +875,19 @@ impl Stage {
             && self.pair_of(key).is_none()
     }
 
+    /// 멈춰 서서 상태 애니메이션이나 한 번 재생(idle-hop, done)만 하고 있다: 시간만으로 바뀌는 일이 Idle
+    /// 행동([`Stage::idle_events`])과 한 번 재생의 끝뿐이다. 기다리는 펫은 커서를 따라가므로 넣지 않는다.
+    fn steady(&self, key: &SessionKey, pet: &Pet) -> bool {
+        pet.exit_ms.is_none()
+            && pet.enter_ms.is_none()
+            && pet.air.is_none()
+            && pet.walk_ms.is_none()
+            && !pet.pending_done
+            && pet.state != PetState::Waiting
+            && self.pair_of(key).is_none()
+            && (self.target(key, pet) - pet.x).abs() <= ARRIVE_EPS
+    }
+
     /// 보이는 애니메이션과 그 시작 시각.
     fn shown(&self, key: &SessionKey, pet: &Pet) -> (PetAnim, u64) {
         if let Some(t) = pet.exit_ms {
@@ -924,6 +988,12 @@ impl Stage {
             }
             _ => (0, 0, Vec::new()),
         };
+        let loop_since = (self.loops_offloaded
+            && (meta.looped || pet.oneshot.is_some())
+            && overlays.is_empty()
+            && minis == 0
+            && self.steady(key, pet))
+        .then_some(start);
 
         Sprite {
             key: key.clone(),
@@ -942,6 +1012,7 @@ impl Stage {
             } else {
                 None
             },
+            loop_since,
         }
     }
 }
