@@ -3,6 +3,7 @@
 - 작성일: 2026-12-15
 - 상태: 사용자 검토 전 초안. 계획 1(실현 가능성 실험) 결과를 반영했다(2026-12-15). 계획 2–5를 맞춘 뒤 최종 검토(2026-12-15)로 고친 곳도 있다. 바뀐 절 목록은 둘 다 `docs/spikes/01-feasibility.md` 끝의 "스펙 변경" 표에 있다.
 - 2026-12-16 변경: Gemini CLI가 종료되고 Antigravity CLI(`agy`)로 바뀌어, v1 연결부의 Gemini CLI를 Antigravity CLI로 바꿨다(사용자 승인). 고친 절: 2 목표 6, 3, 6.1, 6.2, 6.3, 6.7, 6.8, 8-6, 8-7. 근거는 2026-12-16 실측(agy 1.5.31, `agy -p`, 워크스페이스 `.agents/hooks.json`)과 공식 문서 https://antigravity.google/docs/hooks.md?tab=cli 다. 계획 1의 Gemini 관련 문장(문서 기준)은 당시 기록으로 둔다. 같은 날 리뷰 수정으로 6.3(Antigravity Stop이 남은 서브에이전트 수를 지움), 6.8(수준 "전체(경고는 수정 직후)", IDE·앱 세션, 문서 값 fixture)을 더 고쳤다. 같은 날 사용자 범위 실측(Codex·Copilot·Antigravity, 사용자 동의, 계획 2 Task 10·12 Step 0, Task 11 Step 5)으로 6.3(대화형 Codex의 에이전트 pid, Antigravity Esc 취소), 6.8(Antigravity 표 행과 설치 시점의 세 에이전트), 8-6(Codex·Antigravity 판별)을 더 고쳤다.
+- 2026-12-16 변경(2): 펫을 누르면 그 에이전트가 도는 창을 앞으로 가져오는 기능을 v1에 넣었다(사용자 결정, 전준연). 세션 정보 말풍선은 클릭이 아니라 펫 몸 위에 커서를 올렸을 때 뜬다. 고친 절: 2 목표 7과 비목표, 6.6(클릭·호버 동작, 6.6.1 클릭으로 창 가져오기). 터미널마다 창을 찾는 방법은 아직 재지 않았다(미확인). 계획 4 Task 7a Step 0에서 잰다.
 - 이름: `busypets`(2026-12-15 사용자 결정). 처음 쓰던 임시 이름 `agent-pet`은 같은 이름의 오픈소스(MoraLin/agent-pet, ntd4996/agentpet)와 겹쳐 바꿨다. 사용자는 이름의 중심을 충돌 감지가 아니라 에이전트 상태 표시(바쁨, 기다림, 끝남)에 두기로 했다. 이 문서 파일 이름은 기존 참조를 지키려고 그대로 둔다
 
 ## 1. 의도와 이유
@@ -26,6 +27,7 @@ AI 코딩 에이전트(Claude Code 등) 상태에 반응하는 데스크톱 펫�
 4. 펫 종류를 계속 늘릴 수 있는 구조로 만든다. 첫 펫은 슬라임이다.
 5. 메뉴바 아이콘과 메뉴로 상태를 확인하고 설정한다.
 6. **여러 코딩 에이전트를 지원한다.** v1은 Claude Code, Codex CLI, Antigravity CLI, Copilot CLI다(사용자 결정: B. 처음 고른 Gemini CLI는 2026-12-16 종료되어 그 후속인 Antigravity CLI로 바꿨다). 그 뒤 Clawd on Desk처럼 하나씩 늘린다(§6.8).
+7. 펫을 누르면 그 에이전트가 도는 창(터미널 탭, 편집기 창)을 앞으로 가져온다. 세션 정보 말풍선은 펫 위에 커서를 올리면 보인다(2026-12-16 사용자 결정, §6.6.1).
 
 ### 비목표 (v1에서 하지 않음)
 - Windows와 Linux 지원. 코드 구조만 대비한다 (§6.7).
@@ -33,7 +35,6 @@ AI 코딩 에이전트(Claude Code 등) 상태에 반응하는 데스크톱 펫�
 - 펫에서 권한 요청을 직접 허용하거나 거부하는 기능.
 - 충돌하는 수정을 막는 기능 (사용자가 C안 대신 B안을 고름).
 - 원격 승인, 모바일, 토큰 사용량 대시보드.
-- 펫 클릭으로 해당 터미널 창 앞으로 가져오기.
 
 ### 안티골 (작동은 해도 이렇게 되면 실패)
 - 무거운 앱. 웹뷰를 쓰거나, 가만히 있을 때도 CPU를 계속 잡아먹으면 실패다. 하루 종일 켜두는 앱이다.
@@ -226,11 +227,30 @@ busypets serve        # UI 없이 엔진만 띄우고 snapshot을 JSON 줄로 �
   - 앱 활성화 정책은 accessory다. Dock 아이콘이 없다. winit 0.30은 기본으로 `Regular` 정책과 `activateIgnoringOtherApps(true)`를 걸고, `set_visible(true)`가 `makeKeyAndOrderFront`를 부른다. 그래서 `with_activation_policy(Accessory)`, `with_activate_ignoring_other_apps(false)`, `with_default_menu(false)`를 걸고, 창은 보이지 않게 만든 뒤 `orderFrontRegardless`로 띄운다.
 - **클릭 통과**: 기본은 통과한다. 커서가 펫의 **몸(color 층) 알파**가 0이 아닌 픽셀 위에 있을 때만 클릭을 받는다(창이 클릭을 받을지 토글. winit 창이면 `set_cursor_hittest`, objc2 NSPanel이면 `setIgnoresMouseEvents`). glow는 프레임 사각형의 대부분을 덮으므로 합성 시트 알파로 판정하면 펫 둘레 빈 곳의 클릭까지 가로챈다. 커서 위치는 winit 커서 이벤트에 기대지 않고 `NSEvent.mouseLocation`을 띠 안에서 30Hz, 밖에서 4Hz, 그리고 프레임마다 읽는다.
 - **펫 클릭이 다른 앱의 포커스를 뺏으면 안 된다(계획 4의 차단 문제).** 계획 1에서 기본 창과, 만든 뒤 `object_setClass`로 바꾼 NSPanel 둘 다 펫을 누르면 앞 앱이 되어 사용자가 치던 글자를 잃었다. 계획 4는 다음 후보(모두 미확인)를 같은 시험(타이핑 중 펫 클릭 → 바로 친 글자가 원래 창에 들어가는지)으로 확인해 하나를 쓴다: 처음부터 `nonactivatingPanel` 스타일로 만든 NSPanel, `acceptsFirstMouse`, `becomesKeyOnlyIfNeeded`, 그리고 이들과 accessory 정책의 조합. **`object_setClass`로 창 클래스를 바꾸는 방법은 쓰지 않는다**(winit의 KVO 관찰을 지울 수 없어 종료 때 crash).
-- 펫 클릭 시 v1 동작: 그 세션 정보를 말풍선으로 보여준다. 레포, 브랜치, 상태, 마지막 도구가 들어간다.
+- 펫 클릭과 호버(2026-12-16 사용자 결정): 펫 몸을 한 번 누르면 그 에이전트가 도는 창을 앞으로 가져온다(§6.6.1). 충돌 상태의 펫도 같다. 펫 몸 위에 커서를 올리면 잠시 뒤(약 0.4초) 그 세션 정보 말풍선이 뜨고, 커서가 펫과 말풍선을 떠나면 닫힌다. 말풍선에는 레포, 브랜치, 상태, 마지막 도구가 들어간다. 호버는 클릭 통과에 쓰는 커서 폴링으로 판정한다. 말풍선 클릭은 그 펫 클릭과 같다. 이때도 오버레이 창은 key 창이나 앞 앱이 되지 않는다. 앞으로 오는 것은 에이전트의 앱이다.
 - 펫 배치: 화면 아래에 고르게 퍼진다. Idle일 때는 조금씩 돌아다닌다. 승인 대기 펫은 커서의 x 위치 쪽으로 가고, 충돌한 두 펫은 서로에게 간다.
 - 렌더링: 필요할 때만 다시 그린다. 애니메이션 중일 때만 프레임 타이머를 돌리고, 펫이 하나도 없으면 멈춘다.
   - 방식(계획 1 질문 7): 펫마다 CALayer 하나를 두고, 그 펫의 현재 상태 시트를 IOSurface 하나에 담아 `contents`로 준다. 매 프레임 `contentsRect`와 `frame`만 바꾸고, 모두 한 `CATransaction`에 넣어 암묵 애니메이션을 끈다. 확대 필터는 `kCAFilterNearest`, 위치는 물리 픽셀에 맞춘다. 펫 7마리 12fps에서 CPU 0.42–0.78%였다.
   - 쓰지 않는 방식: `softbuffer` 0.4(macOS에서 알파를 버려 투명 창이 검게 칠해진다), 띠 전체를 매 프레임 그리기(CPU 5.4–19.1%), 시트 CGImage를 `contents`로 주기(CoreAnimation이 시트 사본을 더 가져 메모리 예산 초과).
+
+#### 6.6.1 클릭으로 창 가져오기
+
+2026-12-16 사용자 결정(전준연)으로 v1에 넣었다. 아래에서 "미확인"으로 적은 것은 아직 재지 않은 것이고, 계획 4 Task 7a Step 0에서 잰다.
+
+- **식별값 모으기**: hook은 에이전트가 돌던 터미널의 환경 변수를 물려받는다. `pet-ipc`의 `FORWARDED_ENV`에 터미널 식별 키를 더한다: `TERM_PROGRAM`, `TERM_PROGRAM_VERSION`, `ITERM_SESSION_ID`, `TERM_SESSION_ID`, `CMUX_WORKSPACE_ID`, `CMUX_SURFACE_ID`, Orca 터미널 id 변수(이름 미확인). VS Code 계열은 `TERM_PROGRAM=vscode`만 쓰고 `VSCODE_*`는 넣지 않는다. 엔진은 세션마다 처음 본 식별값, 에이전트 pid의 tty, 에이전트 pid에서 부모를 따라 올라가 처음 만나는 GUI 앱의 pid와 번들 ID를 한 번 정해 둔다. GUI 앱 판정(`NSRunningApplication`)은 앱이 함수로 넘겨 주고, `serve`처럼 화면이 없으면 비워 둔다. `pet-core`는 넘겨받은 값을 저장만 하고 프로세스나 파일을 보지 않는다. 이 조회는 hook에 답한 뒤 이벤트 작업 스레드에서 세션당 한 번 한다(hook 응답을 늦추지 않는다).
+- **창 찾는 방법**(앞에서부터, 식별값이 있는 첫 방법을 쓰고 실패하면 다음으로 간다):
+  1. cmux: `cmux select-workspace --workspace <CMUX_WORKSPACE_ID>` 뒤 `cmux focus-panel --panel <CMUX_SURFACE_ID>`, 그리고 cmux 앱을 앞으로. 인자 이름 미확인.
+  2. iTerm2: AppleScript로 `ITERM_SESSION_ID`의 `:` 뒤 값(`w0t0p0:<UUID>`의 UUID)과 `unique id`가 같은 세션을 찾아 그 탭과 창을 고르고 앱을 활성화한다. 값이 없으면 세션의 `tty`로 찾는다.
+  3. Terminal.app(`TERM_PROGRAM=Apple_Terminal`): AppleScript로 `tty`가 에이전트 tty(`/dev/ttys…`)와 같은 탭을 `selected`로, 그 창을 `index 1`로 두고 활성화한다.
+  4. Orca: `orca terminal switch`에 Step 0에서 잰 id를 준다. 변수 이름과 인자 미확인.
+  5. VS Code·Cursor(`TERM_PROGRAM=vscode`, 둘은 조상 앱의 번들 ID로 가른다): 편집기 CLI로 세션의 worktree 루트를 열어 그 폴더의 창을 앞으로 가져온다(`code`·`cursor`, 열린 창을 찾는 인자 미확인). 창 단위까지만 가고, 터미널 패널은 고르지 못한다. 새 창이 열리는 경우가 있으면 이 방법을 쓰지 않는다.
+  6. 그 밖: 조상 GUI 앱을 활성화한다(`NSRunningApplication`).
+  - 아무것도 모르면 아무것도 하지 않고 말풍선만 잠깐(약 3초) 보여 준다.
+- **알려진 한계**:
+  - AppleScript는 대상 앱마다 macOS 자동화(Automation) 권한이 한 번 필요하다. 첫 클릭에 시스템 창이 뜨고, 거부하면 앱 활성화로 내려간다. `Info.plist`에 `NSAppleEventsUsageDescription`을 넣는다.
+  - 비활성 앱(accessory, 창이 key가 되지 않음)이 다른 앱을 활성화할 수 있는지는 미확인이다(macOS 14부터 협조적 활성화). 계획 4 Task 7a Step 0에서 `NSRunningApplication.activate`, AppleScript `activate`, `NSWorkspace` 열기를 비교한다.
+  - 대화형 Codex의 hook은 공유 `codex app-server` 데몬이 띄우므로(§6.3) 환경 변수는 그 데몬을 처음 띄운 터미널의 값이다. Codex는 클릭할 때 cwd가 세션 cwd와 같은 `codex` 프로세스(TUI)를 찾아 그 tty와 조상 앱으로 고르고, 환경 변수 식별값은 그 조상 앱과 같은 터미널일 때만 힌트로 쓴다. TUI가 여럿이거나 없으면 앱 활성화로 내려간다.
+  - VS Code·Cursor의 터미널 패널은 고르지 못한다(창까지만).
 
 ### 6.7 공통 코드와 플랫폼 코드 분리
 ```

@@ -15,6 +15,7 @@
 - 계획 3(아트, `feat/art`)은 끝났다. 슬라임 시트 25개(상태 17, 이펙트 8), 8색 팔레트, 아이콘을 사용자가 승인했고(2026-12-16, `art/APPROVALS.md`) `main`에 합쳤다. PNG를 다시 구울 때는 `/opt/homebrew/bin/node`를 쓴다(`art/README.md`).
 - 다음은 계획 4(App, 브랜치 `feat/app`)다. 계획 3이 남긴 렌더러 조건은 계획 4 "변경 기록"의 2026-12-16 행에 있다. 계획 5는 4 뒤다.
 - 계획 4는 펫 클릭이 포커스를 뺏는 문제를 푸는 Task 6(차단)을 통과해야 이어 갈 수 있다.
+- 펫 클릭은 그 펫의 에이전트 창(cmux, iTerm2, Terminal.app, Orca, VS Code 등)을 앞으로 띄우고, 세션 말풍선은 마우스를 올렸을 때 보인다(2026-12-16 사용자 결정, 계획 4 Task 7a, 스펙 6.6.1).
 - 정식 이름은 `busypets`다(2026-12-15 결정): 실행 파일·패키지 `busypets`, 번들 ID `io.github.junjuny0227.busypets`, 저장소 `junjuny0227/busypets`, 환경 변수 접두사 `BUSYPETS_`. 저장소는 `junjuny0227/busypets`(로컬 `~/Developer/junjuny0227/busypets`)이고, 이전 로컬 저장소 `agent-pet`의 기록을 합쳐 가져왔다. 스펙 파일 이름 `2026-12-15-agent-pet-design.md`는 기존 참조 때문에 그대로 둔다. 계획 1 결과 문서와 샘플의 `agent-pet`은 당시 기록이라 바꾸지 않는다.
 - 저장소 라이선스는 MIT다(루트 `LICENSE`, 2026-12-15). 사용자가 정할 것으로 남은 항목은 없다.
 - 각 계획을 시작하기 전에 그 계획의 Global Constraints, Review Focus, 끝의 "변경 기록"을 읽는다.
