@@ -13,10 +13,11 @@
 - 계획 1(실현 가능성 실험)은 끝났다. 결과는 `docs/spikes/01-feasibility.md`, 스펙은 그 결과로 고쳤다.
 - 계획 2(Core)는 브랜치 `feat/core`에서 코드 Task 1–14와 리뷰 수정까지 끝났다(2026-12-16). Task 14 Step 5(Claude·Codex 대화형 실측)는 통과했다(2026-12-16, 계획 2 "변경 기록"). Gemini CLI가 종료되어 Gemini 연결부는 브랜치 `feat/antigravity`에서 Antigravity CLI 연결부로 바꿨다(2026-12-16, 계획 2 Task 11). 사용자 범위 실측(Task 10·12 Step 0, Task 11 Step 5)도 2026-12-16에 끝나 계획 2에 남은 "(사용자)" 단계는 없다. Codex `transcript-head`와 Copilot 사용자 범위 값은 실측값이다. 대화형 Codex의 에이전트 pid는 TUI가 아니라 공유 `codex app-server` 데몬이라 프로세스 정리 규칙이 듣지 않는다(SessionEnd·조용한 시간 규칙이 맡는다). 밖에서 되돌린 수정은 주기 재계산 때 충돌을 푼다(파일 단위, 기록 때와 HEAD가 같을 때만). 계획 2와 Antigravity 연결부는 `main`에 합쳤다(2026-12-16).
 - 계획 3(아트, `feat/art`)은 끝났다. 슬라임 시트 25개(상태 17, 이펙트 8), 8색 팔레트, 아이콘을 사용자가 승인했고(2026-12-16, `art/APPROVALS.md`) `main`에 합쳤다. PNG를 다시 구울 때는 `/opt/homebrew/bin/node`를 쓴다(`art/README.md`).
-- 계획 4(App, 브랜치 `feat/app`)는 진행 중이다. 계획 3이 남긴 렌더러 조건은 계획 4 "변경 기록"의 2026-12-16 행에 있다. 계획 5는 4 뒤다. 펫 클릭이 포커스를 뺏는 문제(Task 6)는 처음부터 `NonactivatingPanel`로 만든 NSPanel + `acceptsFirstMouse` + accessory 정책으로 풀었다.
-- 계획 4 Task 1–11의 코드와 테스트는 끝났다(2026-12-16). 남은 것은 Task 7 Step 5의 화면 확인 일부(Space 전환, 해상도·모니터, Dock, 배율 2), Task 10 Step 5, Task 12(`.app` 재측정, 실제 사용 점검, AGENTS.md 갱신)이고 사용자가 나중으로 미뤘다. `feat/app`은 아직 push하지 않았고 `main`에 합치지 않았다.
-- 계획 밖으로 사용자 결정에 따라 더한 기능(2026-12-16, 모두 계획 4 "변경 기록"과 스펙에 있다): 완료(Done)는 사용자가 확인할 때까지 남는다. Codex·Copilot·Antigravity 대화형 세션은 첫 프롬프트 전, 세션을 연 순간 펫이 뜬다(`pet_engine::opened`가 각 에이전트의 세션 파일을 본다). 에이전트 프로세스가 끝나면 SessionEnd 없이도 펫이 나간다(`Engine::with_alive`). 펫 크기·글자 크기(작게·보통·크게). 호버 말풍선은 이름표에 없는 것만 보인다. "설정…"은 네이티브 설정 창(일반·에이전트·고급, `ui/settings_model.rs` + `platform/macos/settings_window.rs`)을 띄우고 메뉴에는 자주 쓰는 항목만 남긴다.
-- 정해지지 않은 것: 자동 업데이트 방식(계획 5에서 정한다. Repot 방식인 서명된 `latest.json`을 추천했다). Windows·Linux 설정 창은 그 OS를 시작할 때 OS별 네이티브와 크로스플랫폼 UI 중에서 고른다(설정 규칙은 `settings_model`에 모아 둔다).
+- 계획 4(App, 브랜치 `feat/app`)의 코드는 끝났고 로컬 `main`에 합쳤다(2026-12-17, push 안 함). 펫 클릭이 포커스를 뺏는 문제(Task 6)는 처음부터 `NonactivatingPanel`로 만든 NSPanel + `acceptsFirstMouse` + accessory 정책으로 풀었다.
+- 계획 4에 남은 것: Task 12 Step 1은 배율 2 화면에서 펫 7마리 CPU가 1% 예산을 넘어(이전 빌드도 비슷) 체크하지 않았다. Step 2의 클릭이 필요한 항목(드래그, 설정 창 컨트롤, 메뉴, 펫 클릭 포커스)과 사용자 항목(로그아웃·로그인, 모니터, 배율 1)은 `docs/qa/app-checklist.md`에 남았다. 알림창이 떠 있는 동안 CPU가 86–95%인 버그가 있다(계획 4 "확인 기록").
+- 계획 밖으로 사용자 결정에 따라 더한 기능(2026-12-16, 모두 계획 4 "변경 기록"과 스펙에 있다): 완료(Done)는 확인할 때까지 남는다. Codex·Copilot·Antigravity 대화형 세션은 연 순간 펫이 뜨고(`pet_engine::opened`), 에이전트 프로세스가 끝나면 펫이 나간다(`Engine::with_alive`). 앱 데이터 폴더(`~/Library/...`)의 세션은 백그라운드로 보고, 감시로만 찾은 세션은 3초 뒤에 띄운다. 펫 크기·글자 크기, 호버 말풍선, 네이티브 설정 창(`ui/settings_model.rs` + `platform/macos/settings_window.rs`), 짧은 메뉴, 펫 드래그, Building 패턴 즉시 반영, 펫 5종(slime, cat, dog, hello-kitty, kuromi; slime 외는 승인 전 초안).
+- 계획 5(배포)는 브랜치 `ci/release`(작업 폴더 `../busypets-release`)에서 Task 1–5를 로컬로 끝냈다(2026-12-17). push, 태그, 릴리스와 Task 6(사용자)은 남았다.
+- 정해지지 않은 것: 자동 업데이트 방식(Repot 방식인 서명된 `latest.json`을 추천했다). 헬로키티·쿠로미(© Sanrio, MIT 아님)를 공개 릴리스에 넣을지. 놓은 Idle 펫이 제자리에 남을지(지금은 집으로 걸어간다). Windows·Linux 설정 창은 그 OS를 시작할 때 고른다(설정 규칙은 `settings_model`에 모아 둔다).
 - 펫 클릭은 그 펫의 에이전트 창(cmux, iTerm2, Terminal.app, Orca, VS Code 등)을 앞으로 띄우고, 세션 말풍선은 마우스를 올렸을 때 보인다(2026-12-16 사용자 결정, 계획 4 Task 7a, 스펙 6.6.1).
 - 정식 이름은 `busypets`다(2026-12-15 결정): 실행 파일·패키지 `busypets`, 번들 ID `io.github.junjuny0227.busypets`, 저장소 `junjuny0227/busypets`, 환경 변수 접두사 `BUSYPETS_`. 저장소는 `junjuny0227/busypets`(로컬 `~/Developer/junjuny0227/busypets`)이고, 이전 로컬 저장소 `agent-pet`의 기록을 합쳐 가져왔다. 스펙 파일 이름 `2026-12-15-agent-pet-design.md`는 기존 참조 때문에 그대로 둔다. 계획 1 결과 문서와 샘플의 `agent-pet`은 당시 기록이라 바꾸지 않는다.
 - 저장소 라이선스는 MIT다(루트 `LICENSE`, 2026-12-15). 사용자가 정할 것으로 남은 항목은 없다.
@@ -35,7 +36,7 @@
 | `cargo fmt --check` | verified (exit 0, 2026-12-15) | 계획 2 Task 1 |
 | `sh scripts/check-core-deps.sh` (`pet-core` 직접 의존성 검사) | verified (exit 0, 2026-12-15) | 계획 2 Task 1 |
 | `sh scripts/dev-app.sh --release` (ad-hoc 서명 `target/dev-app/busypets.app`) | verified (exit 0, 2026-12-16) | 계획 4 |
-| `BUSYPETS_DATA_DIR=$PWD/target/<폴더> cargo run --release -p busypets --example overlay_demo -- --scene` (메뉴 없이 오버레이만. 옵션 `--pet-size`, `--text-size`, `--no-tags`, `--bubble <id>`) | verified (2026-12-16, 실행 뒤 `kill -TERM`으로 끝냄) | 계획 4 Task 7 |
+| `BUSYPETS_DATA_DIR=$PWD/target/<폴더> cargo run --release -p busypets --example overlay_demo -- --scene` (메뉴 없이 오버레이만. 옵션 `--pet <id>`, `--pet-size`, `--text-size`, `--no-tags`, `--bubble <id>`) | verified (2026-12-16, 실행 뒤 `kill -TERM`으로 끝냄) | 계획 4 Task 7 |
 | `sh scripts/measure.sh <pid> [초]` (CPU 평균·최대, footprint), `sh scripts/measure.sh --hook <실행 파일> <fixture> [횟수]` (hook 지연) | verified (exit 0, 2026-12-16) | 계획 4 Task 12 |
 
 아래는 모두 **계획 1에서만 사용**한 명령이다. `spikes/`는 계획 1 마지막 Task에서 지웠으므로 지금은 실행할 수 없다. 원본은 `git show eff3f4f:spikes/<경로>`로 본다(`docs/spikes/01-feasibility.md` "실험 환경").
@@ -94,6 +95,9 @@
 - 한글 입력기에서는 ⌘A·⌘W의 문자가 `ㅁ`·`ㅈ`로 온다. 단축키는 문자 대신 물리 키 위치로도 맞춘다.
 - winit `ControlFlow::WaitUntil`은 100ns 반복 타이머를 남겨 CPU를 먹었다(펫 7마리 최대 2%대). 이벤트 루프는 `ControlFlow::Wait`와 앱의 CFRunLoopTimer로 깨운다.
 - 같은 바이너리도 시스템 부하에 따라 CPU가 두 배까지 달랐다. 비교 측정은 이전 빌드와 같은 시간대에 번갈아 잰다.
+- `BUSYPETS_OPEN_SETTINGS=general|agents|advanced`(설정 창을 바로 여는 확인용 변수)는 debug 빌드에서만 듣는다. release 빌드로 확인할 때는 메뉴바에서 연다.
+- 사용자가 자리를 비우면 화면이 잠겨 전역 클릭으로 하는 화면 확인이 모두 막힌다(2026-12-17 밤에 드래그·설정 창 클릭 확인을 못 함). 클릭 확인은 사용자가 있을 때 잠금이 풀린 상태에서 한다.
+- Orca는 사용자가 맥을 쓰는 동안 약 5–7분마다 `~/Library/Application Support/orca/rate-limit-pty-cwd`에서 agy를 몇 초 띄운다. 자리를 비우면 멈추므로 밤에는 관찰되지 않는다.
 
 ## 규칙
 
