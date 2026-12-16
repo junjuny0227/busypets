@@ -389,8 +389,8 @@ in System Settings › Privacy & Security.",
         ),
         Msg::BuildPatterns => ("Building 패턴", "Building patterns"),
         Msg::BuildPatternsHint => (
-            "한 줄에 정규식 하나. 비우면 기본값. 앱을 다시 열면 적용됩니다.",
-            "One regex per line. Leave empty for the defaults. Applies after you reopen the app.",
+            "한 줄에 정규식 하나. 비우면 기본값.",
+            "One regex per line. Leave empty for the defaults.",
         ),
         Msg::IgnoreList => ("충돌 무시 목록", "Conflict ignore list"),
         Msg::IgnoreListHint => (

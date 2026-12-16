@@ -1116,11 +1116,23 @@ impl Engine {
         rx
     }
 
-    /// 앱 설정을 바꾼다. 엔진은 `conflict_warnings`와 `ignore`를 곧바로 쓴다.
-    /// `build_patterns`는 Tracker를 만들 때만 정해지므로 엔진을 다시 만들 때 적용된다.
+    /// 앱 설정을 바꾼다. 엔진은 `conflict_warnings`, `ignore`, `build_patterns`를 곧바로 쓴다.
+    /// `build_patterns`에 틀린 정규식이 있으면 앞의 패턴을 그대로 둔다. 비우면(None) 기본값이다.
     pub fn set_app_config(&self, app: AppConfig) {
         {
             let mut st = lock(&self.state);
+            if app.build_patterns != st.app.build_patterns {
+                match &app.build_patterns {
+                    None => st.tracker.set_build_patterns(BuildPatterns::default()),
+                    Some(p) => match BuildPatterns::from_strings(p) {
+                        Ok(b) => st.tracker.set_build_patterns(b),
+                        Err(e) => eprintln!(
+                            "{}: build_patterns: {e}; keeping the previous patterns",
+                            self.app_name
+                        ),
+                    },
+                }
+            }
             st.ignore = ignore_rules(&app);
             st.app = app;
             st.refresh_conflicts();

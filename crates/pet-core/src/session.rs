@@ -264,6 +264,11 @@ impl Tracker {
         }
     }
 
+    /// Building 패턴을 바꾼다. 다음 이벤트부터 쓰고, 지금 상태는 그대로 둔다(스펙 6.3).
+    pub fn set_build_patterns(&mut self, build: BuildPatterns) {
+        self.config.build = build;
+    }
+
     /// 이벤트를 넣고, 넣은 세션의 키(별칭·`/clear` 이어 붙이기를 거친 뒤 화면에 보이는 키)를
     /// 돌려준다. 이 이벤트로 세션이 지워져도 그 키를 돌려준다. 버린 이벤트면 None.
     pub fn apply(&mut self, ev: &CommonEvent) -> Option<SessionKey> {

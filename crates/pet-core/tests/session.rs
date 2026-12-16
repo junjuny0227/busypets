@@ -1,6 +1,7 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
 
+use pet_core::classify::BuildPatterns;
 use pet_core::event::{AgentId, CommonEvent, EventKind, SessionKey, ToolInfo, ToolKind};
 use pet_core::session::{ENDED_COLOR_MEMORY, PetState, SessionInfo, Tracker, TrackerConfig};
 
@@ -120,6 +121,18 @@ fn build_command_is_building() {
     let s = only(&t);
     assert_eq!(s.state, PetState::Building);
     assert_eq!(s.last_command.as_deref(), Some("cargo test"));
+}
+
+#[test]
+fn set_build_patterns_changes_next_classification() {
+    let mut t = run(&[c("A", 0, exec("nox -s tests"))]);
+    assert_eq!(state(&t), PetState::Thinking);
+    t.set_build_patterns(BuildPatterns::from_strings(&["nox".to_string()]).unwrap());
+    assert_eq!(state(&t), PetState::Thinking, "only the next event changes");
+    t.apply(&c("A", 1, exec("nox -s tests")));
+    assert_eq!(state(&t), PetState::Building);
+    t.apply(&c("A", 2, exec("cargo test")));
+    assert_eq!(state(&t), PetState::Thinking, "defaults replaced");
 }
 
 #[test]
