@@ -93,6 +93,27 @@ impl Default for TrackerConfig {
     }
 }
 
+/// 에이전트가 도는 GUI 앱(터미널·편집기). 앱이 판정해 엔진에 넘긴다.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GuiApp {
+    pub pid: u32,
+    pub bundle_id: String,
+}
+
+/// 펫 클릭으로 에이전트 창을 찾는 데 쓰는 식별값(계획 4 Task 7a, 스펙 6.6.1).
+/// 엔진이 모은 값을 담기만 한다. 대화형 Codex는 이 값이 공유 `codex app-server` 데몬의 것이라
+/// 앱이 TUI 기준으로 고쳐 쓴다(힌트일 뿐이다).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WindowHint {
+    /// 터미널 식별 키 중 그 세션에서 처음 키가 하나라도 있던 이벤트의 값.
+    pub env: BTreeMap<String, String>,
+    pub agent_pid: Option<u32>,
+    /// 에이전트 pid의 tty(`ttys003`).
+    pub tty: Option<String>,
+    /// 에이전트 pid에서 부모를 따라 올라가 처음 만난 GUI 앱.
+    pub gui_app: Option<GuiApp>,
+}
+
 /// 화면과 엔진에 넘기는 세션 요약.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SessionInfo {
@@ -106,6 +127,9 @@ pub struct SessionInfo {
     pub waiting_since_ms: Option<u64>,
     pub visible: bool,
     pub last_event_ms: u64,
+    /// 창 식별값. 엔진이 아직 모으지 않았으면 None.
+    #[serde(default)]
+    pub window: Option<WindowHint>,
 }
 
 /// 기본 활동 상태.
@@ -141,6 +165,7 @@ struct Session {
     last_command: Option<String>,
     /// SessionEnd(`clear`)를 받은 시각. 이어 붙일 새 키를 기다리는 중이다.
     cleared_at_ms: Option<u64>,
+    window: Option<WindowHint>,
 }
 
 impl Session {
@@ -432,8 +457,21 @@ impl Tracker {
                 waiting_since_ms: s.waiting_since_ms,
                 visible: s.visible(),
                 last_event_ms: s.last_event_ms,
+                window: s.window.clone(),
             })
             .collect()
+    }
+
+    /// 세션의 창 식별값. 세션이 없거나 아직 두지 않았으면 None.
+    pub fn window(&self, key: &SessionKey) -> Option<&WindowHint> {
+        self.sessions.get(key)?.window.as_ref()
+    }
+
+    /// 세션의 창 식별값을 둔다. 세션이 없으면 아무것도 하지 않는다.
+    pub fn set_window(&mut self, key: &SessionKey, hint: WindowHint) {
+        if let Some(s) = self.sessions.get_mut(key) {
+            s.window = Some(hint);
+        }
     }
 
     /// 이벤트를 넣을 세션 키를 정한다. 필요하면 펫이나 별칭을 만든다. None이면 버린다.
@@ -527,6 +565,7 @@ impl Tracker {
                 last_tool: None,
                 last_command: None,
                 cleared_at_ms: None,
+                window: None,
             },
         );
     }

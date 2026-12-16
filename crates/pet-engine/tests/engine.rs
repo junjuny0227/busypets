@@ -684,6 +684,7 @@ fn interactive_checked_once_per_session() {
         *seen.lock().unwrap().entry(pid).or_default() += 1;
         Some(ProcInfo {
             ppid: 1,
+            tty: None,
             args: "/opt/homebrew/bin/copilot".into(),
         })
     });
@@ -732,10 +733,12 @@ fn shell_wrapped_hook_resolves_agent_pid() {
         // 100은 hook을 띄운 셸이다. 요청이 끝나면 사라진다.
         100 => Some(ProcInfo {
             ppid: 50,
+            tty: None,
             args: "/bin/bash -c \"/x/busypets\" hook --agent copilot --event sessionStart 2>/dev/null || true # busypets-hook".into(),
         }),
         50 if alive.load(Ordering::SeqCst) => Some(ProcInfo {
             ppid: 1,
+            tty: None,
             args: "/opt/homebrew/bin/copilot -p hi".into(),
         }),
         _ => None,
@@ -775,6 +778,7 @@ fn claude_clear_across_shell_wrappers() {
     .with_proc_info(|pid| {
         (100..=102).contains(&pid).then(|| ProcInfo {
             ppid: 7,
+            tty: None,
             args: "/bin/sh -c busypets hook --agent claude".into(),
         })
     });

@@ -7,7 +7,7 @@
 //!   그 밖의 요청은 에이전트 pid만 정하고(hook을 띄운 셸이 살아 있을 때 `ps`) 이벤트 큐에 넣은 뒤
 //!   빈 응답을 곧바로 준다. 수정 직전 요청의 상태 반영도 같은 큐에 넣는다.
 //! - 이벤트 스레드 하나: 큐를 도착 순서(FIFO)로 처리한다. 헤드리스 판별, 레포 정보(git),
-//!   Tracker 반영, Touch, tree-sitter 미리 계산. 한 세션의 이벤트는 도착 순서대로 반영된다.
+//!   Tracker 반영, 창 식별값(`WindowHint`), Touch, tree-sitter 미리 계산. 한 세션의 이벤트는 도착 순서대로 반영된다.
 //! - tick 스레드, 재계산 스레드(머지 확인).
 //!
 //! `start_with` 없이 `Engine`을 직접 쓰면(테스트) `handle`이 큐를 부른 스레드에서 바로 비운다.
@@ -29,14 +29,14 @@ use pet_agents::{Capability, Connector};
 use pet_core::classify::BuildPatterns;
 use pet_core::conflict::{Conflict, IgnoreRules, Touch, detect, levels_by_session};
 use pet_core::event::{AgentId, CommonEvent, EventKind, SessionKey, ToolInfo, ToolKind};
-use pet_core::session::{SessionInfo, Tracker, TrackerConfig};
+use pet_core::session::{GuiApp, SessionInfo, Tracker, TrackerConfig};
 use pet_core::view::{RepoLabel, SessionView, Snapshot, name_tags};
 use pet_core::warning::{ConflictView, WarnPolicy, warning_text};
 use pet_git::{
     GitError, RepoInfo, file_matches_head, function_spans, innermost_function, locate_lines,
     merge_conflict_files, merge_supported, relative_path, repo_info,
 };
-use pet_ipc::{HookReply, HookRequest};
+use pet_ipc::{HookReply, HookRequest, TERMINAL_ENV};
 
 use crate::config::AppConfig;
 use crate::touches::{FileFunctions, FunctionCache, TouchStore, repo_info_from_files};
@@ -66,14 +66,17 @@ impl EngineConfig {
     }
 }
 
-/// 프로세스 하나의 부모 pid와 명령줄(`ps -o ppid=,args=`).
+/// 프로세스 하나의 부모 pid, 제어 터미널, 명령줄(`ps -o ppid=,tty=,args=`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ProcInfo {
     pub ppid: u32,
+    /// `ttys003`. 터미널이 없으면(`??`) None.
+    pub tty: Option<String>,
     pub args: String,
 }
 
 type ProcFn = Box<dyn Fn(u32) -> Option<ProcInfo> + Send + Sync>;
+type GuiFn = Box<dyn Fn(u32) -> Option<GuiApp> + Send + Sync>;
 type MergeFn = Box<dyn Fn(&Path, &Path) -> Result<Vec<String>, GitError> + Send + Sync>;
 type RepoFn = Box<dyn Fn(&Path) -> Option<RepoInfo> + Send + Sync>;
 type PairFile = (SessionKey, SessionKey, String);
@@ -93,6 +96,9 @@ fn touch_id(t: &Touch) -> TouchId {
 
 /// hook 명령을 띄우는 셸. hook의 부모가 이것이면 한 단계 위가 에이전트다.
 const SHELLS: [&str; 5] = ["sh", "bash", "zsh", "dash", "fish"];
+
+/// GUI 앱을 찾아 부모를 따라 올라가는 최대 단계.
+const MAX_ANCESTORS: usize = 32;
 
 /// cwd별 레포 정보를 다시 조회하는 간격(`pet_git::RepoCache`와 같다).
 const REPO_CACHE_MS: u64 = 5_000;
@@ -126,10 +132,10 @@ struct Events {
     stop: bool,
 }
 
-/// 기본 프로세스 조회: `ps -o ppid=,args= -p <pid>`(macOS와 Linux에서 같다). 없으면 None.
+/// 기본 프로세스 조회: `ps -o ppid=,tty=,args= -p <pid>`(macOS와 Linux에서 같다). 없으면 None.
 pub fn default_proc_info(pid: u32) -> Option<ProcInfo> {
     let out = Command::new("ps")
-        .args(["-o", "ppid=,args=", "-p", &pid.to_string()])
+        .args(["-o", "ppid=,tty=,args=", "-p", &pid.to_string()])
         .stdin(Stdio::null())
         .stderr(Stdio::null())
         .output()
@@ -138,10 +144,18 @@ pub fn default_proc_info(pid: u32) -> Option<ProcInfo> {
         return None;
     }
     let text = String::from_utf8_lossy(&out.stdout);
-    let line = text.lines().find(|l| !l.trim().is_empty())?.trim();
-    let (ppid, args) = line.split_once(char::is_whitespace).unwrap_or((line, ""));
+    parse_ps_line(text.lines().find(|l| !l.trim().is_empty())?)
+}
+
+/// `ps -o ppid=,tty=,args=`의 한 줄. 터미널 없음(macOS `??`, Linux `?`)은 None.
+fn parse_ps_line(line: &str) -> Option<ProcInfo> {
+    let line = line.trim();
+    let (ppid, rest) = line.split_once(char::is_whitespace).unwrap_or((line, ""));
+    let rest = rest.trim_start();
+    let (tty, args) = rest.split_once(char::is_whitespace).unwrap_or((rest, ""));
     Some(ProcInfo {
         ppid: ppid.parse().ok()?,
+        tty: (!tty.is_empty() && !tty.chars().all(|c| c == '?')).then(|| tty.to_string()),
         args: args.trim().to_string(),
     })
 }
@@ -410,6 +424,8 @@ pub struct Engine {
     merge_slow_ms: u64,
     connectors: Vec<Box<dyn Connector>>,
     proc_info: ProcFn,
+    /// pid가 GUI 앱이면 그 앱(앱이 `with_gui_app`으로 넘긴다). None이면 찾지 않는다.
+    gui_app: Option<GuiFn>,
     merge_check: MergeFn,
     repo_info: RepoFn,
     /// 머지 확인을 쓸 수 있는가(git 2.40 이상, 또는 테스트가 바꿔 끼움).
@@ -452,6 +468,7 @@ impl Engine {
             merge_slow_ms: cfg.merge_slow_ms,
             connectors,
             proc_info: Box::new(default_proc_info),
+            gui_app: None,
             merge_check: Box::new(merge_conflict_files),
             repo_info: Box::new(repo_info),
             merge_available: merge_supported(),
@@ -509,13 +526,22 @@ impl Engine {
         }
     }
 
-    /// 프로세스 조회를 바꾼다(테스트용). 기본은 `ps -o ppid=,args= -p <pid>`.
+    /// 프로세스 조회를 바꾼다(테스트용). 기본은 `ps -o ppid=,tty=,args= -p <pid>`.
     pub fn with_proc_info(
         self,
         f: impl Fn(u32) -> Option<ProcInfo> + Send + Sync + 'static,
     ) -> Engine {
         Engine {
             proc_info: Box::new(f),
+            ..self
+        }
+    }
+
+    /// pid가 GUI 앱(터미널·편집기)인지 판정하는 함수를 둔다. 앱이 `NSRunningApplication`으로 판정해 넘긴다.
+    /// 두지 않으면(`serve`) 부모를 따라 올라가지 않고 `WindowHint.gui_app`은 늘 None이다.
+    pub fn with_gui_app(self, f: impl Fn(u32) -> Option<GuiApp> + Send + Sync + 'static) -> Engine {
+        Engine {
+            gui_app: Some(Box::new(f)),
             ..self
         }
     }
@@ -980,6 +1006,54 @@ impl Engine {
         )
     }
 
+    /// 세션의 창 식별값을 채운다(이벤트 큐에서, hook 응답 뒤). 터미널 식별 키는 처음 키가 하나라도 있던
+    /// 이벤트의 값을 두고 바꾸지 않는다. tty와 GUI 앱은 에이전트 pid를 처음 알았을 때 한 번 정한다.
+    /// `ps`와 GUI 앱 판정은 잠금 밖에서 한다. 대화형 Codex의 값은 공유 데몬의 것이라 앱이 고쳐 쓴다.
+    fn note_window(&self, key: &SessionKey, req: &HookRequest, pid: Option<u32>) {
+        let current = lock(&self.state).tracker.window(key).cloned();
+        let mut hint = current.clone().unwrap_or_default();
+        if hint.env.is_empty() {
+            hint.env = req
+                .env
+                .iter()
+                .filter(|(k, _)| TERMINAL_ENV.contains(&k.as_str()))
+                .map(|(k, v)| (k.clone(), v.clone()))
+                .collect();
+        }
+        if hint.agent_pid.is_none()
+            && let Some(p) = pid
+        {
+            hint.agent_pid = Some(p);
+            hint.tty = self.proc(p).and_then(|i| i.tty);
+            hint.gui_app = self.gui_ancestor(p);
+        }
+        if current.as_ref() != Some(&hint) {
+            lock(&self.state).tracker.set_window(key, hint);
+        }
+    }
+
+    /// 에이전트 pid에서 부모를 따라 올라가며(최대 `MAX_ANCESTORS`단계, pid 1에서 멈춤) 처음 만난 GUI 앱.
+    fn gui_ancestor(&self, agent: u32) -> Option<GuiApp> {
+        let gui = self.gui_app.as_ref()?;
+        let mut pid = agent;
+        for _ in 0..MAX_ANCESTORS {
+            if pid <= 1 {
+                return None;
+            }
+            if let Some(app) = gui(pid) {
+                return Some(app);
+            }
+            // 에이전트 pid는 캐시를 쓰고, 조상은 캐시에 남기지 않는다.
+            let info = if pid == agent {
+                self.proc(pid)
+            } else {
+                (self.proc_info)(pid)
+            };
+            pid = info?.ppid;
+        }
+        None
+    }
+
     /// cwd의 레포 정보. 5초 캐시이고, git은 캐시 잠금 밖에서 실행한다(같은 cwd를 겹쳐 조회할 수는 있다).
     fn repo_lookup(&self, cwd: &Path, now_ms: u64) -> Option<RepoInfo> {
         if let Some((at, info)) = lock(&self.repos).get(cwd)
@@ -1083,6 +1157,9 @@ impl Engine {
                 st.worktrees_by_repo(),
             )
         };
+        if let Some(k) = &canonical {
+            self.note_window(k, req, pid);
+        }
 
         let mut warm = own_warm;
         let mut new_touches = Vec::new();
@@ -1355,5 +1432,22 @@ impl Engine {
             };
         }
         HookReply::empty()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ps_line_reads_tty() {
+        let p = parse_ps_line("  1795 ttys000  -/bin/zsh -l").unwrap();
+        assert_eq!(p.ppid, 1795);
+        assert_eq!(p.tty.as_deref(), Some("ttys000"));
+        assert_eq!(p.args, "-/bin/zsh -l");
+        let none = parse_ps_line("    0 ??       /sbin/launchd").unwrap();
+        assert_eq!(none.tty, None);
+        assert_eq!(none.args, "/sbin/launchd");
+        assert_eq!(parse_ps_line("12 ? init").unwrap().tty, None);
     }
 }
