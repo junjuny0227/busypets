@@ -67,6 +67,10 @@ pub enum Msg {
     StateConflictLevel,
     PetType,
     PetSlime,
+    PetCat,
+    PetDog,
+    PetHelloKitty,
+    PetKuromi,
     PetSize,
     TextSize,
     SizeSmall,
@@ -131,7 +135,7 @@ pub enum Msg {
 
 impl Msg {
     /// 모든 문구(테스트가 두 언어를 함께 확인한다).
-    pub const ALL: [Msg; 77] = [
+    pub const ALL: [Msg; 81] = [
         Msg::ConfigError,
         Msg::WarnedAgo,
         Msg::WarnedJustNow,
@@ -149,6 +153,10 @@ impl Msg {
         Msg::StateConflictLevel,
         Msg::PetType,
         Msg::PetSlime,
+        Msg::PetCat,
+        Msg::PetDog,
+        Msg::PetHelloKitty,
+        Msg::PetKuromi,
         Msg::PetSize,
         Msg::TextSize,
         Msg::SizeSmall,
@@ -235,6 +243,10 @@ pub fn tr(msg: Msg, lang: Lang) -> &'static str {
         Msg::StateConflictLevel => ("충돌 ({level}단계)", "Conflict (level {level})"),
         Msg::PetType => ("펫 종류", "Pet type"),
         Msg::PetSlime => ("슬라임", "Slime"),
+        Msg::PetCat => ("고양이", "Cat"),
+        Msg::PetDog => ("강아지", "Dog"),
+        Msg::PetHelloKitty => ("헬로키티", "Hello Kitty"),
+        Msg::PetKuromi => ("쿠로미", "Kuromi"),
         Msg::PetSize => ("펫 크기", "Pet size"),
         Msg::TextSize => ("글자 크기", "Text size"),
         Msg::SizeSmall => ("작게", "Small"),
@@ -433,6 +445,10 @@ pub fn size_label(step: SizeStep, lang: Lang) -> &'static str {
 pub fn pet_label(pet: &str, lang: Lang) -> String {
     match pet {
         "slime" => tr(Msg::PetSlime, lang).to_string(),
+        "cat" => tr(Msg::PetCat, lang).to_string(),
+        "dog" => tr(Msg::PetDog, lang).to_string(),
+        "hello-kitty" => tr(Msg::PetHelloKitty, lang).to_string(),
+        "kuromi" => tr(Msg::PetKuromi, lang).to_string(),
         other => other.to_string(),
     }
 }

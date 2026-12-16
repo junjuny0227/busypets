@@ -17,6 +17,7 @@
 | `art/fx/pets/<pet>/<state>.js` | 펫 상태 소스. `bake.mjs`가 `art/.pixelfx/src/fx/busypets-<pet>/<state>.js`에 복사한다(pixelfx id `busypets-<pet>/<state>`) |
 | `art/fx/effects/<name>.js` | 공용 이펙트 소스. `art/.pixelfx/src/fx/busypets/<name>.js`에 복사한다(pixelfx id `busypets/<name>`) |
 | `art/fx/…/_*.js` | 같은 폴더의 도우미. 소스와 함께 복사된다 |
+| `art/fx/pets/_*.js` | 펫끼리 같이 쓰는 도우미(`_animal.js` 네 발·두 발 몸 그리기, `_states.js` 17개 상태 연출). `bake.mjs`가 모든 펫 폴더에 함께 복사한다(펫 폴더의 같은 이름 파일이 이긴다). 고양이·강아지·헬로키티·쿠로미의 상태 파일은 `_species.js`(종 설정)와 이 둘로 만든다 |
 | `art/lib/common.mjs` | 세 스크립트가 같이 쓰는 것(toml·PNG 읽기, 앱과 같은 층 합성 `compositeLayers`, premultiplied 얹기) |
 | `art/fixtures/composite/` | 층 합성 fixture(계획 4 Task 2). `make.mjs`가 만들고 비교한다 |
 | `assets/pets/<pet>/pet.toml` | 펫 목록: 팔레트, 소품 색, `[states]`, `[fallback]` |

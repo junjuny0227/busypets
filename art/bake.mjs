@@ -44,13 +44,17 @@ for (const id of ids) {
 }
 process.exit(failed ? 1 : 0);
 
-/** 소스와 같은 폴더의 `_*.js` 도우미를 pixelfx 안에 복사하고 pixelfx id를 돌려준다. */
-function install(srcDir, file, category) {
+/**
+ * 소스와 같은 폴더의 `_*.js` 도우미를 pixelfx 안에 복사하고 pixelfx id를 돌려준다. shared가 있으면 그 폴더의
+ * `_*.js`(펫끼리 같이 쓰는 art/fx/pets/_*.js)도 같은 자리에 복사한다(펫 폴더의 같은 이름 파일이 이긴다).
+ */
+function install(srcDir, file, category, shared = null) {
   const src = join(srcDir, file);
   if (!existsSync(src)) throw new Error(`소스가 없다: ${src.slice(ART.length - 3)}`);
   const dst = join(PFX, "src", "fx", category);
   mkdirSync(dst, { recursive: true });
-  for (const f of readdirSync(srcDir)) if (f.startsWith("_") && f.endsWith(".js")) copyFileSync(join(srcDir, f), join(dst, f));
+  for (const dir of shared ? [shared, srcDir] : [srcDir])
+    for (const f of readdirSync(dir)) if (f.startsWith("_") && f.endsWith(".js")) copyFileSync(join(dir, f), join(dst, f));
   copyFileSync(src, join(dst, file));
   return `${category}/${file.slice(0, -3)}`;
 }
@@ -58,7 +62,7 @@ function install(srcDir, file, category) {
 async function bakePet({ pet, state }) {
   const toml = readPet(pet), pals = toml.agent_palettes;
   if (!Array.isArray(pals) || pals.length !== N_PALETTES) throw new Error(`pet.toml agent_palettes가 ${N_PALETTES}개가 아니다`);
-  const fx = await L.loadEffect(install(join(ART, "fx", "pets", pet), `${state}.js`, `busypets-${pet}`));
+  const fx = await L.loadEffect(install(join(ART, "fx", "pets", pet), `${state}.js`, `busypets-${pet}`, join(ART, "fx", "pets")));
   const head = fx.meta.anchors?.head;
   if (!Array.isArray(head) || head.length !== 2) throw new Error("소스 meta.anchors.head([x, y], pivot 기준)가 없다");
   const renders = pals.map((palette) => L.renderFrames(fx, { options: { palette } }));

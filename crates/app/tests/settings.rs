@@ -179,8 +179,10 @@ fn duplicate_launch_message_mentions_overflow() {
 #[test]
 fn unknown_pet_falls_back_to_slime() {
     let assets = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets");
-    assert_eq!(overlay_pet(&assets, "slime"), "slime");
-    for bad in ["cat", "", "..", "../pets/slime", "slime/../slime"] {
+    for pet in ["slime", "cat", "dog", "hello-kitty", "kuromi"] {
+        assert_eq!(overlay_pet(&assets, pet), pet);
+    }
+    for bad in ["hamster", "", "..", "../pets/slime", "slime/../slime"] {
         assert_eq!(overlay_pet(&assets, bad), DEFAULT_PET, "{bad:?}");
     }
     assert_eq!(DEFAULT_PET, "slime");

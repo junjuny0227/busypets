@@ -67,7 +67,21 @@ fn general_values_come_from_config() {
     };
     let v = ko(&cfg);
     assert_eq!(v.pet, "slime");
-    assert_eq!(v.pet_options, [("slime".to_string(), "슬라임".to_string())]);
+    let names: Vec<(&str, &str)> = v
+        .pet_options
+        .iter()
+        .map(|(id, l)| (id.as_str(), l.as_str()))
+        .collect();
+    assert_eq!(
+        names,
+        [
+            ("slime", "슬라임"),
+            ("cat", "고양이"),
+            ("dog", "강아지"),
+            ("hello-kitty", "헬로키티"),
+            ("kuromi", "쿠로미"),
+        ]
+    );
     assert_eq!(v.pet_size, SizeStep::Large);
     assert_eq!(v.text_size, SizeStep::Small);
     assert!(!v.name_tags);
@@ -407,5 +421,35 @@ fn english_view_has_no_hangul() {
     texts.extend(v.pet_options.iter().map(|(_, l)| l.clone()));
     for t in texts {
         assert!(!t.chars().any(|c| ('가'..='힣').contains(&c)), "{t}");
+    }
+}
+
+#[test]
+fn pet_list_has_english_names_and_switches_pet() {
+    let v = settings_view(&AppConfig::default(), &ui(), &agents(), Lang::En);
+    let labels: Vec<&str> = v.pet_options.iter().map(|(_, l)| l.as_str()).collect();
+    assert_eq!(labels, ["Slime", "Cat", "Dog", "Hello Kitty", "Kuromi"]);
+    let base = AppConfig::default();
+    for pet in ["cat", "dog", "hello-kitty", "kuromi", "slime"] {
+        let from = if pet == "slime" {
+            config(apply(&base, &SettingsAction::PetType("cat".into())))
+        } else {
+            base.clone()
+        };
+        let new = config(apply(&from, &SettingsAction::PetType(pet.into())));
+        assert_eq!(new.pet, pet);
+    }
+}
+
+/// 목록의 펫마다 `assets/pets/<id>/`에 17개 상태 시트가 모두 있고 읽힌다.
+#[test]
+fn every_listed_pet_has_a_full_pack() {
+    let assets = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/pets");
+    for pet in busypets::ui::menu_model::PET_TYPES {
+        let pack =
+            pet_render::load_pack(&assets.join(pet)).unwrap_or_else(|e| panic!("{pet}: {e}"));
+        assert_eq!(pack.id, pet);
+        assert_eq!(pack.sheets.len(), 17, "{pet}");
+        assert_eq!(pack.agent_palettes.len(), 8, "{pet}");
     }
 }
