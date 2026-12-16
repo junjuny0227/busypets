@@ -132,23 +132,28 @@ mod macos {
     use crate::platform::macos::alert;
     use crate::platform::macos::focus::procs::gui_app;
     use crate::platform::macos::login::MainAppLogin;
+    use crate::platform::macos::overlay::WakeTimer;
     use crate::settings_watch::{self, reload_if_changed};
     use crate::ui::menu_model::{
         AgentRow, LoginState, MenuId, UiState, UpdateInfo, build_menu, menubar_title,
     };
     use crate::ui::menubar::MenuBar;
-    use crate::ui::overlay_view::OverlayView;
+    use crate::ui::overlay_view::{OverlayView, Wake};
     use crate::update::{check_now, download_page, spawn_checker};
 
     /// 메뉴(경과 시간, 방해 금지 남은 시간)와 방해 금지 만료를 보는 간격.
     const MENU_REFRESH_MS: u64 = 1_000;
-    /// 연결부 `is_installed`와 로그인 항목 상태를 다시 보는 간격(사용자가 밖에서 바꿀 수 있다).
+    /// 메뉴가 열려 있는 동안 연결부 `is_installed`와 로그인 항목 상태를 다시 보는 간격(사용자가 밖에서 바꿀 수
+    /// 있다). 둘은 메뉴에만 보이므로 닫혀 있는 동안은 읽지 않고 메뉴가 열릴 때 바로 읽는다(로그인 항목 상태는
+    /// `SMAppService` XPC라 무겁다, 계획 4 Task 12 CPU 측정).
     const AGENTS_REFRESH_MS: u64 = 5_000;
 
     enum UserEvent {
         Overlay(OverlayEvent),
         Snapshot(Snapshot),
         Menu(MenuId),
+        /// 메뉴가 열렸다. 메뉴에만 보이는 연결 상태와 로그인 항목을 다시 읽는다.
+        MenuOpened,
         /// 메뉴가 닫혔다. 열려 있는 동안 미룬 구조 변경을 넣는다.
         MenuClosed,
         Hotkey,
@@ -193,6 +198,8 @@ mod macos {
         next_menu: u64,
         next_config: u64,
         next_agents: u64,
+        /// 이벤트 루프를 깨우는 타이머. 만들지 못하면 winit `WaitUntil`을 쓴다.
+        timer: Option<WakeTimer>,
     }
 
     /// 인자 없이 실행했을 때: 메뉴바 앱. 메뉴 `종료`로 끝나면 소켓 파일을 지운다.
@@ -300,6 +307,7 @@ mod macos {
             next_menu: now,
             next_config: now + settings_watch::CHECK_MS,
             next_agents: now + AGENTS_REFRESH_MS,
+            timer: MainThreadMarker::new().and_then(WakeTimer::new),
         };
         let result = event_loop.run_app(&mut app);
         app.shutdown();
@@ -353,6 +361,10 @@ mod macos {
                     let proxy = self.proxy.clone();
                     MenuBar::set_handler(move |id| {
                         let _ = proxy.send_event(UserEvent::Menu(id));
+                    });
+                    let proxy = self.proxy.clone();
+                    bar.set_open_handler(move || {
+                        let _ = proxy.send_event(UserEvent::MenuOpened);
                     });
                     let proxy = self.proxy.clone();
                     bar.set_close_handler(move || {
@@ -559,7 +571,7 @@ mod macos {
             self.apply_config(now, &old_pet);
         }
 
-        /// 1초마다: 방해 금지 만료, 설정 파일(2초), 연결 상태(5초), 메뉴.
+        /// 1초마다: 방해 금지 만료, 설정 파일(2초), 연결 상태(메뉴가 열려 있을 때 5초), 메뉴.
         fn housekeeping(&mut self, now: u64) {
             if expire_dnd(&mut self.cfg, now) {
                 self.save_config();
@@ -568,13 +580,18 @@ mod macos {
                 self.next_config = now + settings_watch::CHECK_MS;
                 self.reload_config(now);
             }
-            if now >= self.next_agents {
-                self.next_agents = now + AGENTS_REFRESH_MS;
-                self.agents = agent_rows(&self.home, &self.exe);
-                self.login = MainAppLogin.state();
+            if now >= self.next_agents && self.menubar.as_ref().is_some_and(MenuBar::is_open) {
+                self.refresh_agents(now);
             }
             self.apply_view(now);
             self.refresh_menu(now);
+        }
+
+        /// 연결 상태와 로그인 항목 상태를 다시 읽는다.
+        fn refresh_agents(&mut self, now: u64) {
+            self.next_agents = now + AGENTS_REFRESH_MS;
+            self.agents = agent_rows(&self.home, &self.exe);
+            self.login = MainAppLogin.state();
         }
 
         fn on_menu(&mut self, el: &ActiveEventLoop, id: MenuId) {
@@ -765,6 +782,11 @@ mod macos {
                     }
                 }
                 UserEvent::Menu(id) => self.on_menu(el, id),
+                UserEvent::MenuOpened => {
+                    let now = now_ms();
+                    self.refresh_agents(now);
+                    self.refresh_menu(now);
+                }
                 UserEvent::MenuClosed => self.refresh_menu(now_ms()),
                 UserEvent::Hotkey => {
                     self.hidden = !self.hidden;
@@ -787,12 +809,23 @@ mod macos {
                 self.next_menu = now + MENU_REFRESH_MS;
                 self.housekeeping(now);
             }
-            // 오버레이는 펫이 없거나 숨김이면 None(프레임 타이머 정지). 메뉴 갱신만 1초마다 깨운다.
-            let view_wake = self.view.as_mut().and_then(|v| v.tick(now));
-            let wake = view_wake.map_or(self.next_menu, |t| t.min(self.next_menu));
-            el.set_control_flow(ControlFlow::WaitUntil(
-                Instant::now() + Duration::from_millis(wake.saturating_sub(now)),
-            ));
+            // 오버레이는 펫이 없거나 숨김이면 None(프레임 타이머 정지). 메뉴 갱신(1초)은 늦어도 되는 일이라
+            // 펫이 그려지는 동안은 프레임에 같이 하고, 아니면 1초마다 깨운다.
+            let wake = self
+                .view
+                .as_mut()
+                .and_then(|v| v.tick(now))
+                .unwrap_or_default()
+                .merge(Wake::lazy(self.next_menu));
+            let at = wake.at().unwrap_or(self.next_menu);
+            // winit의 `WaitUntil` 타이머 대신 우리 타이머로 깨운다(`WakeTimer` 설명).
+            el.set_control_flow(ControlFlow::Wait);
+            match &mut self.timer {
+                Some(timer) => timer.set(Some(at), now),
+                None => el.set_control_flow(ControlFlow::WaitUntil(
+                    Instant::now() + Duration::from_millis(at.saturating_sub(now)),
+                )),
+            }
         }
     }
 

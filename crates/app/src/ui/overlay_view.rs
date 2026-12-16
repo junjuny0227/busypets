@@ -11,7 +11,9 @@ use std::collections::HashMap;
 use pet_core::event::SessionKey;
 use pet_core::session::PetState;
 use pet_core::view::{SessionView, TAG_SEPARATOR};
-use pet_render::{Placed, Rect, SheetMeta, frame_origin, hit_test, place_bubble, snap_to_pixel};
+use pet_render::{
+    PetAnim, Placed, Rect, SheetMeta, frame_origin, hit_test, place_bubble, snap_to_pixel,
+};
 
 use crate::focus::{FocusOutcome, FocusTarget};
 use crate::l10n::{Lang, Msg, fill, state_msg, tr};
@@ -265,10 +267,13 @@ pub enum LayerId {
     Image(ImageId),
 }
 
-/// 올린 시트(IOSurface 하나). 펫 시트는 펫마다 하나(상태가 바뀌면 바꿔 올린다), 이펙트는 이름별로 하나다.
+/// 올린 시트(IOSurface 하나). 펫 시트는 펫마다 상태 시트와 잠깐 시트 둘(바뀌면 바꿔 올린다), 이펙트는 이름별로 하나다.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum SheetId {
+    /// 펫의 상태 시트([`SheetSlot::Base`]).
     Pet(SessionKey),
+    /// 펫의 잠깐 시트([`SheetSlot::Extra`]: enter, walk, idle-hop 등).
+    PetExtra(SessionKey),
     Mini(SessionKey),
     Effect(String),
     Image(ImageId),
@@ -403,6 +408,105 @@ fn truncate(s: &str, max: usize) -> String {
     out
 }
 
+// ---- 깨우기 ----
+
+/// 늦어도 되는 일(띠 확인, 띠 밖 커서 폴링, 메뉴 갱신)을 따로 깨우지 않고 기다려 주는 시간(ms). 펫을 그리는 동안은
+/// 프레임마다(12fps면 84ms) 깨므로 이 일들은 그 프레임에 같이 한다(계획 4 Task 12 CPU).
+pub const WAKE_SLACK_MS: u64 = 100;
+
+/// 다음에 할 일의 기한. `exact`는 그 시각에 해야 하는 일(그리기, 띠 안 커서 폴링, hover), `lazy`는 [`WAKE_SLACK_MS`]만큼
+/// 늦어도 되는 일이다. 깨면 기한이 지난 일을 모두 한다.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Wake {
+    pub exact: Option<u64>,
+    pub lazy: Option<u64>,
+}
+
+impl Wake {
+    pub fn exact(t: u64) -> Wake {
+        Wake {
+            exact: Some(t),
+            lazy: None,
+        }
+    }
+
+    pub fn lazy(t: u64) -> Wake {
+        Wake {
+            exact: None,
+            lazy: Some(t),
+        }
+    }
+
+    /// 두 기한 묶음을 합친다(각각 이른 쪽).
+    pub fn merge(self, other: Wake) -> Wake {
+        let min = |a: Option<u64>, b: Option<u64>| match (a, b) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (a, b) => a.or(b),
+        };
+        Wake {
+            exact: min(self.exact, other.exact),
+            lazy: min(self.lazy, other.lazy),
+        }
+    }
+
+    /// 깨울 시각: 정확한 기한과 (늦어도 되는 기한 + 여유) 중 이른 쪽. 할 일이 없으면 None.
+    pub fn at(self) -> Option<u64> {
+        Wake {
+            exact: self.exact,
+            lazy: None,
+        }
+        .merge(Wake {
+            exact: self.lazy.map(|t| t + WAKE_SLACK_MS),
+            lazy: None,
+        })
+        .exact
+    }
+}
+
+// ---- 펫 시트 자리 ----
+
+/// 펫 하나의 시트 자리 둘. `Base`는 상태 애니메이션 시트(상태가 이어지는 동안 쓴다), `Extra`는 잠깐 쓰는 시트
+/// (enter, walk, idle-hop, done 등)다. idle-hop이 끝나 idle로 돌아올 때 idle 시트를 다시 합성하지 않으려고 나눈다.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SheetSlot {
+    Base,
+    Extra,
+}
+
+/// [`pet_sheet_plan`]의 결과.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SheetPlan {
+    /// 보일 자리.
+    pub show: SheetSlot,
+    /// 그 자리에 `want` 시트를 (다시) 올린다.
+    pub upload: bool,
+    /// 잠깐 시트를 놓는다(상태 시트로 돌아왔다). 메모리는 자리를 나누기 전과 같다.
+    pub release_extra: bool,
+}
+
+/// 지금 보일 (시트 애니메이션, 색) `want`를 어느 자리에서 보일지. `base_anim`은 그 펫 상태의 시트 애니메이션이고
+/// `base`·`extra`는 두 자리에 올라 있는 (애니메이션, 색)이다.
+pub fn pet_sheet_plan(
+    want: (PetAnim, u8),
+    base_anim: PetAnim,
+    base: Option<(PetAnim, u8)>,
+    extra: Option<(PetAnim, u8)>,
+) -> SheetPlan {
+    if want.0 == base_anim {
+        SheetPlan {
+            show: SheetSlot::Base,
+            upload: base != Some(want),
+            release_extra: extra.is_some(),
+        }
+    } else {
+        SheetPlan {
+            show: SheetSlot::Extra,
+            upload: extra != Some(want),
+            release_extra: false,
+        }
+    }
+}
+
 #[cfg(target_os = "macos")]
 pub use view::OverlayView;
 
@@ -417,6 +521,7 @@ mod view {
     use pet_core::event::SessionKey;
     use pet_core::session::PetState;
     use pet_core::view::{SessionView, Snapshot};
+    use pet_render::stage::state_anim;
     use pet_render::{
         AnimSet, BodyMask, Effects, GALMURI11_PX, PaletteMap, PetAnim, PetPack, Placed, Rect, Rgba,
         SheetMeta, Sprite, Stage, TextRenderer, compose_into, decode_into, load_effects, load_pack,
@@ -426,8 +531,8 @@ mod view {
 
     use super::{
         BAND_CHECK_MS, BAND_HEIGHT_PT, HoverChange, ImageId, LayerId, POLL_FAR_MS, POLL_NEAR_MS,
-        Pointer, Quad, ScreenInfo, SheetId, bottom_band, bubble_lines, bubble_place, on_focus_done,
-        on_pet_click, sheet_rect,
+        Pointer, Quad, ScreenInfo, SheetId, SheetSlot, Wake, bottom_band, bubble_lines,
+        bubble_place, on_focus_done, on_pet_click, pet_sheet_plan, sheet_rect,
     };
     use crate::brand::APP_NAME;
     use crate::focus::{FocusOutcome, FocusWorker};
@@ -438,18 +543,52 @@ mod view {
     use crate::platform::macos::overlay::OverlayWindow;
     use crate::platform::{BandGeometry, OverlayEvent};
 
-    /// 펫 하나의 올린 시트와 이름표.
-    struct PetSlot {
+    /// 한 자리에 올린 시트.
+    struct Loaded {
         /// 올린 시트의 애니메이션(fallback이면 base). `sheet_anim(Sprite::anim)`과 비교한다.
         anim: PetAnim,
         color: u8,
         meta: SheetMeta,
         /// 올린 시트의 몸 마스크(클릭 판정). 시트 전체 1비트/픽셀이다.
         mask: BodyMask,
+    }
+
+    /// 펫 하나의 올린 시트(상태 시트와 잠깐 시트)와 이름표.
+    struct PetSlot {
+        base: Option<Loaded>,
+        extra: Option<Loaded>,
+        /// 보이는 자리.
+        show: SheetSlot,
         mini_color: Option<u8>,
         /// 올린 이름표의 (글자, 색)과 크기(이미지 픽셀).
         tag: Option<(String, u8)>,
         tag_size: (u32, u32),
+    }
+
+    impl PetSlot {
+        /// 보이는 시트와 그 자리. 보일 자리가 비었으면(올리다 실패) 다른 자리다.
+        fn shown(&self) -> Option<(SheetSlot, &Loaded)> {
+            let base = self.base.as_ref().map(|l| (SheetSlot::Base, l));
+            let extra = self.extra.as_ref().map(|l| (SheetSlot::Extra, l));
+            match self.show {
+                SheetSlot::Base => base.or(extra),
+                SheetSlot::Extra => extra.or(base),
+            }
+        }
+
+        fn loaded_mut(&mut self, at: SheetSlot) -> &mut Option<Loaded> {
+            match at {
+                SheetSlot::Base => &mut self.base,
+                SheetSlot::Extra => &mut self.extra,
+            }
+        }
+    }
+
+    fn pet_sheet_id(key: &SessionKey, at: SheetSlot) -> SheetId {
+        match at {
+            SheetSlot::Base => SheetId::Pet(key.clone()),
+            SheetSlot::Extra => SheetId::PetExtra(key.clone()),
+        }
     }
 
     struct BubbleImage {
@@ -492,6 +631,8 @@ mod view {
         accepts: bool,
         next_draw: Option<u64>,
         next_poll: u64,
+        /// 다음 커서 폴링이 30Hz(띠 안·기다리는 펫)인지. 아니면 늦어도 되는 일이다([`Wake::lazy`]).
+        poll_near: bool,
         next_band: u64,
     }
 
@@ -554,6 +695,7 @@ mod view {
                 accepts: false,
                 next_draw: None,
                 next_poll: 0,
+                poll_near: false,
                 next_band: 0,
             })
         }
@@ -604,9 +746,10 @@ mod view {
             self.next_draw = Some(0);
         }
 
-        /// 할 때가 된 일(띠 확인, 그리기, 커서 폴링)을 하고 다음에 깨울 시각을 돌려준다.
-        /// 펫이 없거나 숨김이면 None이다: 프레임 타이머와 커서 폴링이 멈추고 다음 `update`가 다시 깨운다.
-        pub fn tick(&mut self, now_ms: u64) -> Option<u64> {
+        /// 할 때가 된 일(띠 확인, 그리기, 커서 폴링)을 하고 다음 기한을 돌려준다. 띠 확인과 띠 밖 커서 폴링은
+        /// 늦어도 되는 일이라 프레임에 같이 한다([`Wake`]). 펫이 없거나 숨김이면 None이다: 프레임 타이머와 커서
+        /// 폴링이 멈추고 다음 `update`가 다시 깨운다.
+        pub fn tick(&mut self, now_ms: u64) -> Option<Wake> {
             self.activations.serve(self.mtm);
             while let Some((key, out)) = self.focus.try_done() {
                 eprintln!(
@@ -641,15 +784,16 @@ mod view {
             if self.idle() {
                 return None;
             }
-            [
-                self.next_draw,
-                Some(self.next_poll),
-                Some(self.next_band),
-                self.pointer.hover_deadline(),
-            ]
-            .into_iter()
-            .flatten()
-            .min()
+            let poll = if self.poll_near {
+                Wake::exact(self.next_poll)
+            } else {
+                Wake::lazy(self.next_poll)
+            };
+            let exact = [self.next_draw, self.pointer.hover_deadline()]
+                .into_iter()
+                .flatten()
+                .fold(Wake::default(), |w, t| w.merge(Wake::exact(t)));
+            Some(exact.merge(poll).merge(Wake::lazy(self.next_band)))
         }
 
         /// 클릭한 펫(말풍선 위 클릭은 그 말풍선의 펫). 그 세션의 창 가져오기를 작업 스레드에 맡기고 기다리지
@@ -718,6 +862,7 @@ mod view {
                 self.on_cursor(inside, now_ms);
             }
             let near = inside.is_some() || self.any_waiting;
+            self.poll_near = near;
             self.next_poll = now_ms + if near { POLL_NEAR_MS } else { POLL_FAR_MS };
         }
 
@@ -769,6 +914,7 @@ mod view {
             for k in gone {
                 self.slots.remove(&k);
                 self.presenter.release(&SheetId::Pet(k.clone()));
+                self.presenter.release(&SheetId::PetExtra(k.clone()));
                 self.presenter.release(&SheetId::Mini(k.clone()));
                 self.presenter.release(&SheetId::Image(ImageId::Tag(k)));
             }
@@ -787,56 +933,82 @@ mod view {
             self.sprites = sprites;
         }
 
+        /// 그 펫 시트를 맞춘다. 상태 시트는 잠깐 시트(idle-hop, walk 등)가 도는 동안에도 두어 상태 애니메이션으로
+        /// 돌아올 때 다시 합성하지 않는다([`pet_sheet_plan`]). 돌아오면 잠깐 시트는 놓는다.
         fn sync_pet(&mut self, sp: &Sprite) {
             let anim = sheet_anim(&self.pack, sp.anim);
             let want = (anim, sp.color);
-            let have = self.slots.get(&sp.key).map(|s| (s.anim, s.color));
-            if have == Some(want) || self.failed.get(&sp.key) == Some(&want) {
-                return;
-            }
-            let sheet = &self.pack.sheets[&anim];
-            let map = PaletteMap::for_color(&self.pack, sp.color);
-            let glow = sheet.glow_png.get(sp.color as usize).cloned().flatten();
-            let result = self
-                .presenter
-                .upload_pet(&sp.key, sheet.meta.size, |dst, stride| {
+            let state = self
+                .views
+                .get(&sp.key)
+                .map_or(PetState::Idle, |v| v.info.state);
+            let base_anim = sheet_anim(&self.pack, state_anim(state));
+            let (base, extra) = self.slots.get(&sp.key).map_or((None, None), |s| {
+                let have = |l: &Option<Loaded>| l.as_ref().map(|l| (l.anim, l.color));
+                (have(&s.base), have(&s.extra))
+            });
+            let plan = pet_sheet_plan(want, base_anim, base, extra);
+            if plan.upload {
+                if self.failed.get(&sp.key) == Some(&want) {
+                    return;
+                }
+                let sheet = &self.pack.sheets[&anim];
+                let map = PaletteMap::for_color(&self.pack, sp.color);
+                let glow = sheet.glow_png.get(sp.color as usize).cloned().flatten();
+                let fill = |dst: &mut [u8], stride: usize| {
                     compose_into(&sheet.color_png, glow.as_deref(), &map, dst, stride)
-                });
-            match result {
-                Ok(mask) => {
-                    self.failed.remove(&sp.key);
-                    let meta = sheet.meta.clone();
-                    match self.slots.get_mut(&sp.key) {
-                        Some(slot) => {
-                            slot.anim = anim;
-                            slot.color = sp.color;
-                            slot.meta = meta;
-                            slot.mask = mask;
+                };
+                let result = match plan.show {
+                    SheetSlot::Base => self.presenter.upload_pet(&sp.key, sheet.meta.size, fill),
+                    SheetSlot::Extra => {
+                        self.presenter
+                            .upload_pet_extra(&sp.key, sheet.meta.size, fill)
+                    }
+                };
+                match result {
+                    Ok(mask) => {
+                        self.failed.remove(&sp.key);
+                        let loaded = Loaded {
+                            anim,
+                            color: sp.color,
+                            meta: sheet.meta.clone(),
+                            mask,
+                        };
+                        let slot = self.slots.entry(sp.key.clone()).or_insert(PetSlot {
+                            base: None,
+                            extra: None,
+                            show: plan.show,
+                            mini_color: None,
+                            tag: None,
+                            tag_size: (0, 0),
+                        });
+                        *slot.loaded_mut(plan.show) = Some(loaded);
+                    }
+                    Err(e) => {
+                        eprintln!("{APP_NAME}: sheet {} for {:?}: {e}", anim.name(), sp.key);
+                        self.failed.insert(sp.key.clone(), want);
+                        // 잠그지 못했으면 이전 시트가 그대로 남는다(보이는 자리도 그대로). 시트가 없어진 자리는
+                        // 비우고, 두 자리가 다 비면 슬롯도 지운다.
+                        if let Some(slot) = self.slots.get_mut(&sp.key) {
+                            for at in [SheetSlot::Base, SheetSlot::Extra] {
+                                if !self.presenter.has_sheet(&pet_sheet_id(&sp.key, at)) {
+                                    *slot.loaded_mut(at) = None;
+                                }
+                            }
+                            if slot.shown().is_none() {
+                                self.slots.remove(&sp.key);
+                            }
                         }
-                        None => {
-                            self.slots.insert(
-                                sp.key.clone(),
-                                PetSlot {
-                                    anim,
-                                    color: sp.color,
-                                    meta,
-                                    mask,
-                                    mini_color: None,
-                                    tag: None,
-                                    tag_size: (0, 0),
-                                },
-                            );
-                        }
+                        return;
                     }
                 }
-                Err(e) => {
-                    eprintln!("{APP_NAME}: sheet {} for {:?}: {e}", anim.name(), sp.key);
-                    self.failed.insert(sp.key.clone(), want);
-                    // 잠그지 못했으면 이전 시트가 그대로 남는다. 시트가 없어졌으면 슬롯도 지운다.
-                    if !self.presenter.has_sheet(&SheetId::Pet(sp.key.clone())) {
-                        self.slots.remove(&sp.key);
-                    }
-                }
+            }
+            let Some(slot) = self.slots.get_mut(&sp.key) else {
+                return;
+            };
+            slot.show = plan.show;
+            if plan.release_extra && slot.extra.take().is_some() {
+                self.presenter.release(&SheetId::PetExtra(sp.key.clone()));
             }
         }
 
@@ -919,13 +1091,16 @@ mod view {
                 let Some(slot) = self.slots.get(&sp.key) else {
                     continue;
                 };
-                let frame = pet_frame(&self.pack, sp, slot);
+                let Some((at, shown)) = slot.shown() else {
+                    continue;
+                };
+                let frame = pet_frame(&self.pack, sp, shown);
                 if let Some((src, origin, size)) =
-                    sheet_rect(&slot.meta, frame, sp.x, sp.y, sp.flip, s, sf)
+                    sheet_rect(&shown.meta, frame, sp.x, sp.y, sp.flip, s, sf)
                 {
                     quads.push(Quad {
                         layer: LayerId::Pet(sp.key.clone()),
-                        sheet: SheetId::Pet(sp.key.clone()),
+                        sheet: pet_sheet_id(&sp.key, at),
                         src,
                         origin_pt: origin,
                         size_pt: size,
@@ -993,11 +1168,11 @@ mod view {
                     });
                 }
                 if self.bubble.as_ref().is_some_and(|b| b.key == sp.key) {
-                    let head = slot
+                    let head = shown
                         .meta
                         .anchors
                         .get("head")
-                        .map_or(-(slot.meta.frame_h as i32) / 2, |h| h.1);
+                        .map_or(-(shown.meta.frame_h as i32) / 2, |h| h.1);
                     bubble_at = Some((sp.x, sp.y + head as f64 * s as f64));
                 }
             }
@@ -1075,8 +1250,8 @@ mod view {
     }
 
     /// 올린 시트 기준 프레임. 새 시트를 올리지 못해 이전 시트가 남아 있으면 그 시트의 첫 프레임이다.
-    fn pet_frame(pack: &PetPack, sp: &Sprite, slot: &PetSlot) -> usize {
-        if slot.anim == sheet_anim(pack, sp.anim) {
+    fn pet_frame(pack: &PetPack, sp: &Sprite, shown: &Loaded) -> usize {
+        if shown.anim == sheet_anim(pack, sp.anim) {
             sp.frame
         } else {
             0
@@ -1092,12 +1267,12 @@ mod view {
         sprites
             .iter()
             .filter_map(|sp| {
-                let slot = slots.get(&sp.key)?;
+                let (_, shown) = slots.get(&sp.key)?.shown()?;
                 Some(Placed {
                     key: sp.key.clone(),
-                    mask: &slot.mask,
-                    meta: &slot.meta,
-                    frame: pet_frame(pack, sp, slot),
+                    mask: &shown.mask,
+                    meta: &shown.meta,
+                    frame: pet_frame(pack, sp, shown),
                     x_pt: sp.x,
                     y_pt: sp.y,
                     flip: sp.flip,

@@ -6,12 +6,17 @@
 //! winit은 이벤트 루프와 메뉴바에만 쓴다. 클릭은 content view(`ClickView`)의 `mouseDown:`이
 //! `EventLoopProxy`로 `OverlayEvent::Click`을 보낸다.
 
+use std::ffi::c_void;
+
 use objc2::rc::Retained;
 use objc2::runtime::NSObjectProtocol;
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send};
 use objc2_app_kit::{
     NSBackingStoreType, NSColor, NSEvent, NSPanel, NSResponder, NSScreen, NSScreenSaverWindowLevel,
     NSView, NSWindow, NSWindowCollectionBehavior, NSWindowStyleMask,
+};
+use objc2_core_foundation::{
+    CFAbsoluteTimeGetCurrent, CFRetained, CFRunLoop, CFRunLoopTimer, kCFRunLoopCommonModes,
 };
 use objc2_foundation::{NSObject, NSPoint, NSRect, NSSize};
 use objc2_quartz_core::CALayer;
@@ -188,5 +193,67 @@ impl Drop for OverlayWindow {
     fn drop(&mut self) {
         self.panel.orderOut(None);
         self.panel.close();
+    }
+}
+
+/// 메인 런루프를 정한 때에 깨우는 타이머(계획 4 Task 12 CPU). 울리면 런루프가 한 바퀴 돌고 winit이 `about_to_wait`를
+/// 부른다. 이벤트 루프는 `ControlFlow::Wait`로 두고 이것으로 깨운다.
+///
+/// winit 0.30의 `ControlFlow::WaitUntil` 타이머는 반복 간격이 100ns라, 울릴 때마다 CoreFoundation이 다음 시각을 그
+/// 간격씩 더해 찾느라 메인 스레드가 돈다(늦게 울린 만큼, 12fps에서 CPU 약 0.3%). 이 타이머는 반복 간격이 1년이라
+/// 그 일이 한 번이다.
+pub struct WakeTimer {
+    timer: CFRetained<CFRunLoopTimer>,
+    /// 마지막으로 맞춘 시각(`now_ms`와 같은 ms). 같으면 다시 맞추지 않는다.
+    armed_ms: Option<u64>,
+}
+
+/// 울려도 할 일은 없다(런루프가 깨는 것만 쓴다).
+unsafe extern "C-unwind" fn wake_main_loop(_timer: *mut CFRunLoopTimer, _info: *mut c_void) {}
+
+impl WakeTimer {
+    const FAR_S: f64 = 365.0 * 24.0 * 3600.0;
+
+    /// 메인 런루프(common modes: 메뉴가 열려 있을 때도 돈다)에 멈춘 타이머를 단다.
+    pub fn new(_mtm: MainThreadMarker) -> Option<WakeTimer> {
+        // SAFETY: 콜백은 인자를 쓰지 않는 함수이고 context는 없다(null).
+        let timer = unsafe {
+            CFRunLoopTimer::new(
+                None,
+                CFAbsoluteTimeGetCurrent() + Self::FAR_S,
+                Self::FAR_S,
+                0,
+                0,
+                Some(wake_main_loop),
+                std::ptr::null_mut(),
+            )
+        }?;
+        // SAFETY: kCFRunLoopCommonModes는 CoreFoundation의 상수다.
+        let modes = unsafe { kCFRunLoopCommonModes };
+        CFRunLoop::main()?.add_timer(Some(&timer), modes);
+        Some(WakeTimer {
+            timer,
+            armed_ms: None,
+        })
+    }
+
+    /// `at_ms`(`now_ms` 기준 ms)에 깨운다. 지금이 `now_ms`다. None이면 멈춘다. 이미 지난 시각이면 바로 깨운다.
+    pub fn set(&mut self, at_ms: Option<u64>, now_ms: u64) {
+        let due = at_ms.is_some_and(|t| t <= now_ms);
+        if at_ms == self.armed_ms && !due {
+            return;
+        }
+        self.armed_ms = at_ms;
+        let date = match at_ms {
+            Some(t) => CFAbsoluteTimeGetCurrent() + t.saturating_sub(now_ms) as f64 / 1000.0,
+            None => CFAbsoluteTimeGetCurrent() + Self::FAR_S,
+        };
+        self.timer.set_next_fire_date(date);
+    }
+}
+
+impl Drop for WakeTimer {
+    fn drop(&mut self) {
+        self.timer.invalidate();
     }
 }

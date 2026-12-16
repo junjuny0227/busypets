@@ -32,6 +32,28 @@ fn clamp8(v: f64) -> u8 {
 ///
 /// 반환값은 premultiplied **RGBA**다(`compose_into`는 BGRA로 바꿔 쓴다).
 pub fn compose_pixel(color: [u8; 4], light: Option<[u8; 4]>, map: &PaletteMap) -> [u8; 4] {
+    // 빛이 없는 투명·불투명 픽셀(시트 대부분)과 빛을 받는 불투명 픽셀은 실수 계산 없이 같은 값을 낸다
+    // (`compose_general`과 같음을 테스트가 본다).
+    let lit = light.filter(|&[lr, lg, lb, la]| la != 0 && (lr | lg | lb) != 0);
+    match (color, lit) {
+        ([_, _, _, 0], None) => return [0, 0, 0, 0],
+        ([r, g, b, 255], lit) => {
+            let [_, r, g, b] = map.map(u32::from_be_bytes([0, r, g, b])).to_be_bytes();
+            let [lr, lg, lb, _] = lit.unwrap_or([0; 4]);
+            return [
+                r.saturating_add(lr),
+                g.saturating_add(lg),
+                b.saturating_add(lb),
+                255,
+            ];
+        }
+        _ => {}
+    }
+    compose_general(color, light, map)
+}
+
+/// [`compose_pixel`]의 일반 경로(빠른 경로 없이 정의 그대로).
+fn compose_general(color: [u8; 4], light: Option<[u8; 4]>, map: &PaletteMap) -> [u8; 4] {
     let [mut r, mut g, mut b, a8] = color;
     if a8 != 0 {
         let to = map.map(u32::from_be_bytes([0, r, g, b]));
@@ -66,7 +88,8 @@ type PngReader = png::Reader<BufReader<File>>;
 /// RGBA8, 비인터레이스 PNG만 연다(계획 3이 굽는 형식). 다른 형식은 오류다.
 fn open_rgba8(path: &Path) -> Result<PngReader, RenderError> {
     let file = File::open(path).map_err(|e| RenderError::io(path, e))?;
-    let reader = png::Decoder::new(BufReader::new(file))
+    // 기본 8KiB 버퍼면 glow 층(수십 KiB)을 읽는 데 read를 여러 번 부른다. 시트 크기보다 훨씬 작은 64KiB로 한 번에 읽는다.
+    let reader = png::Decoder::new(BufReader::with_capacity(64 * 1024, file))
         .read_info()
         .map_err(|e| RenderError::format(path, e))?;
     let info = reader.info();
@@ -188,4 +211,51 @@ pub fn decode_into(png: &Path, dst: &mut [u8], dst_stride: usize) -> Result<(), 
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{compose_general, compose_pixel};
+    use crate::palette::PaletteMap;
+
+    /// 빠른 경로는 일반 경로와 모든 알파·빛 경우에서 같은 값을 낸다(그림이 바뀌지 않는다).
+    #[test]
+    fn fast_path_matches_general_path() {
+        let map = PaletteMap {
+            from: [
+                0x102030, 0x405060, 0x708090, 0xa0b0c0, 0xd0e0f0, 0x000000, 0xffffff,
+            ],
+            to: [
+                0x112233, 0x445566, 0x778899, 0xaabbcc, 0xddeeff, 0x010203, 0xfefdfc,
+            ],
+        };
+        let lights = [
+            None,
+            Some([0, 0, 0, 0]),
+            Some([0, 0, 0, 255]),
+            Some([9, 0, 0, 0]),
+            Some([40, 80, 120, 255]),
+            Some([255, 255, 255, 255]),
+        ];
+        let rgbs = [
+            [0x10, 0x20, 0x30],
+            [0x40, 0x50, 0x60],
+            [0, 0, 0],
+            [255, 255, 255],
+            [1, 2, 3],
+            [200, 17, 99],
+        ];
+        for a in 0..=255u8 {
+            for [r, g, b] in rgbs {
+                for light in lights {
+                    let c = [r, g, b, a];
+                    assert_eq!(
+                        compose_pixel(c, light, &map),
+                        compose_general(c, light, &map),
+                        "color {c:?} light {light:?}"
+                    );
+                }
+            }
+        }
+    }
 }

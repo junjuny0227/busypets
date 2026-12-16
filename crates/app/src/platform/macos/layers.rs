@@ -5,6 +5,7 @@
 //! `contents`가 시트 IOSurface다. 매 프레임 `contentsRect`와 자리만 바꾸고, 모든 변경을 한 `CATransaction`에서
 //! `setDisableActions(true)`로 한다. 확대는 `kCAFilterNearest`다(픽셀 아트).
 
+use std::collections::hash_map::Entry;
 use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::ptr;
@@ -63,7 +64,12 @@ struct LayerEntry {
     layer: Retained<CALayer>,
     sheet: Option<SheetId>,
     generation: u64,
+    /// 마지막으로 넣은 자리(`contentsRect`, 크기, 가운데, 뒤집기, z). 같으면 setter를 부르지 않는다.
+    geometry: Option<Geometry>,
 }
+
+/// 레이어에 넣는 값: (contentsRect x, y, w, h, 폭, 높이, 가운데 x, y, 뒤집기, z).
+type Geometry = [f64; 10];
 
 /// 오버레이 창 루트 CALayer 아래의 펫·mini·이펙트·이름표·말풍선 레이어.
 pub struct LayerPresenter {
@@ -92,6 +98,16 @@ impl LayerPresenter {
         fill: impl FnOnce(&mut [u8], usize) -> Result<BodyMask, RenderError>,
     ) -> Result<BodyMask, PlatformError> {
         self.write(SheetId::Pet(key.clone()), size, fill)
+    }
+
+    /// 그 펫의 잠깐 시트(enter, walk, idle-hop 등). 상태 시트([`LayerPresenter::upload_pet`])와 따로 둔다.
+    pub fn upload_pet_extra(
+        &mut self,
+        key: &SessionKey,
+        size: (u32, u32),
+        fill: impl FnOnce(&mut [u8], usize) -> Result<BodyMask, RenderError>,
+    ) -> Result<BodyMask, PlatformError> {
+        self.write(SheetId::PetExtra(key.clone()), size, fill)
     }
 
     /// 그 지휘자의 mini 시트(지휘자와 같은 색). mini 레이어 여럿이 같이 쓴다.
@@ -160,59 +176,86 @@ impl LayerPresenter {
         // 루트가 뒤집혀 있지 않으면(y가 위로) 띠 좌표(y가 아래로)와 contentsRect를 뒤집는다(계획 1 `PetLayers`).
         let from_bottom = !self.root.isGeometryFlipped();
         let mut used: HashSet<&LayerId> = HashSet::new();
-        CATransaction::begin();
-        CATransaction::setDisableActions(true);
+        // 바뀐 레이어가 하나도 없으면 CATransaction을 열지 않는다(멈춘 이름표·펫은 매 프레임 일이 없다).
+        let mut open = false;
+        let mut begin = || {
+            if !open {
+                open = true;
+                CATransaction::begin();
+                CATransaction::setDisableActions(true);
+            }
+        };
         for q in quads {
             let Some(surface) = self.surfaces.get(&q.sheet) else {
                 continue;
             };
-            let root = &self.root;
-            let entry = self
-                .layers
-                .entry(q.layer.clone())
-                .or_insert_with(|| LayerEntry {
-                    layer: new_layer(root),
-                    sheet: None,
-                    generation: 0,
-                });
+            let entry = match self.layers.entry(q.layer.clone()) {
+                Entry::Occupied(e) => e.into_mut(),
+                Entry::Vacant(e) => {
+                    begin();
+                    e.insert(LayerEntry {
+                        layer: new_layer(&self.root),
+                        sheet: None,
+                        generation: 0,
+                        geometry: None,
+                    })
+                }
+            };
             let l = &entry.layer;
             if entry.sheet.as_ref() != Some(&q.sheet) || entry.generation != surface.generation {
+                begin();
                 let obj: &AnyObject = (*surface.surf).as_ref();
                 // SAFETY: CALayer `contents`에는 IOSurface를 넣을 수 있다(CALayer 문서).
                 unsafe { l.setContents(Some(obj)) };
                 entry.sheet = Some(q.sheet.clone());
                 entry.generation = surface.generation;
             }
-            let (sw, sh) = (surface.w as f64, surface.h as f64);
-            let (fw, fh) = (q.src.w as f64 / sw, q.src.h as f64 / sh);
-            let fx = q.src.x as f64 / sw;
-            let fy = q.src.y as f64 / sh;
-            let fy = if from_bottom { 1.0 - fy - fh } else { fy };
-            l.setContentsRect(CGRect::new(CGPoint::new(fx, fy), CGSize::new(fw, fh)));
-            let (x, y) = q.origin_pt;
-            let (w, h) = q.size_pt;
-            let y = if from_bottom { root_h - y - h } else { y };
-            l.setBounds(CGRect::new(CGPoint::new(0.0, 0.0), CGSize::new(w, h)));
-            l.setPosition(CGPoint::new(x + w / 2.0, y + h / 2.0));
-            l.setAffineTransform(CGAffineTransform {
-                a: if q.flip { -1.0 } else { 1.0 },
-                b: 0.0,
-                c: 0.0,
-                d: 1.0,
-                tx: 0.0,
-                ty: 0.0,
-            });
-            l.setZPosition(q.z);
+            let g = geometry(q, (surface.w, surface.h), root_h, from_bottom);
+            // 바뀐 속성만 넣는다(멈춘 펫은 프레임마다 contentsRect 하나만 바뀐다).
+            let old = entry.geometry;
+            let changed = |r: std::ops::Range<usize>| old.is_none_or(|o| o[r.clone()] != g[r]);
+            let [fx, fy, fw, fh, w, h, cx, cy, a, z] = g;
+            if changed(0..4) {
+                begin();
+                l.setContentsRect(CGRect::new(CGPoint::new(fx, fy), CGSize::new(fw, fh)));
+            }
+            if changed(4..6) {
+                begin();
+                l.setBounds(CGRect::new(CGPoint::new(0.0, 0.0), CGSize::new(w, h)));
+            }
+            if changed(6..8) {
+                begin();
+                l.setPosition(CGPoint::new(cx, cy));
+            }
+            if changed(8..9) {
+                begin();
+                l.setAffineTransform(CGAffineTransform {
+                    a,
+                    b: 0.0,
+                    c: 0.0,
+                    d: 1.0,
+                    tx: 0.0,
+                    ty: 0.0,
+                });
+            }
+            if changed(9..10) {
+                begin();
+                l.setZPosition(z);
+            }
+            entry.geometry = Some(g);
             used.insert(&q.layer);
         }
         self.layers.retain(|id, e| {
             let keep = used.contains(id);
             if !keep {
+                begin();
                 e.layer.removeFromSuperlayer();
             }
             keep
         });
-        CATransaction::commit();
+        if open {
+            CATransaction::commit();
+        }
         let effects: HashSet<&SheetId> = quads
             .iter()
             .map(|q| &q.sheet)
@@ -278,6 +321,20 @@ impl Drop for LayerPresenter {
             e.layer.removeFromSuperlayer();
         }
     }
+}
+
+/// 사각형 하나를 `(sw, sh)` 시트, 높이 `root_h` 루트에 놓는 값.
+fn geometry(q: &Quad, (sw, sh): (u32, u32), root_h: f64, from_bottom: bool) -> Geometry {
+    let (sw, sh) = (sw as f64, sh as f64);
+    let (fw, fh) = (q.src.w as f64 / sw, q.src.h as f64 / sh);
+    let fx = q.src.x as f64 / sw;
+    let fy = q.src.y as f64 / sh;
+    let fy = if from_bottom { 1.0 - fy - fh } else { fy };
+    let (x, y) = q.origin_pt;
+    let (w, h) = q.size_pt;
+    let y = if from_bottom { root_h - y - h } else { y };
+    let flip = if q.flip { -1.0 } else { 1.0 };
+    [fx, fy, fw, fh, w, h, x + w / 2.0, y + h / 2.0, flip, q.z]
 }
 
 fn new_layer(root: &CALayer) -> Retained<CALayer> {

@@ -68,6 +68,7 @@ struct TrackingIvars {
     /// 지금 메뉴바 아이템에 달린 NSMenu. 다른 메뉴의 알림은 무시한다.
     menu: Cell<*const c_void>,
     open: Cell<bool>,
+    on_open: RefCell<Option<Box<dyn Fn()>>>,
     on_close: RefCell<Option<Box<dyn Fn()>>>,
 }
 
@@ -87,6 +88,9 @@ define_class!(
         fn did_begin(&self, note: &NSNotification) {
             if self.is_ours(note) {
                 self.ivars().open.set(true);
+                if let Some(f) = &*self.ivars().on_open.borrow() {
+                    f();
+                }
             }
         }
 
@@ -107,6 +111,7 @@ impl TrackingObserver {
         let this = Self::alloc(mtm).set_ivars(TrackingIvars {
             menu: Cell::new(std::ptr::null()),
             open: Cell::new(false),
+            on_open: RefCell::new(None),
             on_close: RefCell::new(None),
         });
         // SAFETY: NSObject의 지정 초기화 메서드다.
@@ -197,6 +202,12 @@ impl MenuBar {
         };
         bar.sync_dots();
         Ok(bar)
+    }
+
+    /// 메뉴가 열릴 때 부를 함수. 조립 쪽은 여기서 메인 루프를 깨워 메뉴에만 보이는 값(연결 상태, 로그인 항목)을
+    /// 다시 읽는다. 알림 안에서 바로 메뉴를 바꾸지 않는다.
+    pub fn set_open_handler(&self, f: impl Fn() + 'static) {
+        *self.tracking.ivars().on_open.borrow_mut() = Some(Box::new(f));
     }
 
     /// 메뉴가 닫힐 때 부를 함수. 조립 쪽은 여기서 메인 루프를 깨워 미룬 갱신([`MenuBar::needs_flush`])을

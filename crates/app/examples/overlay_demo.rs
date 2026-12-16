@@ -19,6 +19,7 @@ mod app {
     use busypets::l10n::Lang;
     use busypets::platform::OverlayEvent;
     use busypets::platform::macos::focus::procs::gui_app;
+    use busypets::platform::macos::overlay::WakeTimer;
     use busypets::ui::overlay_view::OverlayView;
     use objc2::MainThreadMarker;
     use pet_core::event::{AgentId, SessionKey};
@@ -48,6 +49,7 @@ mod app {
         view: Option<OverlayView>,
         scene: bool,
         engine: Option<EngineHandle>,
+        timer: Option<WakeTimer>,
     }
 
     impl App {
@@ -116,11 +118,18 @@ mod app {
                 return;
             };
             let now = now_ms();
-            match view.tick(now) {
-                Some(t) => el.set_control_flow(ControlFlow::WaitUntil(
-                    Instant::now() + Duration::from_millis(t.saturating_sub(now)),
-                )),
-                None => el.set_control_flow(ControlFlow::Wait),
+            let at = view.tick(now).and_then(|w| w.at());
+            // winit의 `WaitUntil` 타이머 대신 `WakeTimer`로 깨운다(앱과 같다).
+            el.set_control_flow(ControlFlow::Wait);
+            match &mut self.timer {
+                Some(timer) => timer.set(at, now),
+                None => {
+                    if let Some(t) = at {
+                        el.set_control_flow(ControlFlow::WaitUntil(
+                            Instant::now() + Duration::from_millis(t.saturating_sub(now)),
+                        ));
+                    }
+                }
             }
         }
     }
@@ -230,6 +239,7 @@ mod app {
             view: None,
             scene,
             engine: None,
+            timer: MainThreadMarker::new().and_then(WakeTimer::new),
         };
         event_loop.run_app(&mut app).expect("run");
         drop(app.view.take());

@@ -3,11 +3,12 @@
 use busypets::l10n::{Lang, state_msg, tr};
 use busypets::platform::BandGeometry;
 use busypets::ui::overlay_view::{
-    BAND_HEIGHT_PT, HOVER_DELAY_MS, HoverChange, Pointer, ScreenInfo, bottom_band, state_label,
+    BAND_HEIGHT_PT, HOVER_DELAY_MS, HoverChange, Pointer, ScreenInfo, SheetPlan, SheetSlot,
+    WAKE_SLACK_MS, Wake, bottom_band, pet_sheet_plan, state_label,
 };
 use pet_core::event::{AgentId, SessionKey};
 use pet_core::session::PetState;
-use pet_render::{BodyMask, Placed, Rect, SheetMeta};
+use pet_render::{BodyMask, PetAnim, Placed, Rect, SheetMeta};
 
 const SF: f64 = 2.0;
 
@@ -272,5 +273,97 @@ fn bubble_state_uses_menu_wording() {
     assert_eq!(
         state_label(PetState::Conflict { level: 2 }, Lang::En),
         "Conflict (level 2)"
+    );
+}
+
+// ---- 깨우기와 펫 시트 자리 (계획 4 Task 12 CPU) ----
+
+#[test]
+fn lazy_work_rides_on_the_next_frame() {
+    // 그리기(정확)만 있으면 그 시각, 늦어도 되는 일만 있으면 기한 + 여유.
+    assert_eq!(Wake::exact(1_083).at(), Some(1_083));
+    assert_eq!(Wake::lazy(1_000).at(), Some(1_000 + WAKE_SLACK_MS));
+    assert_eq!(Wake::default().at(), None);
+    // 여유 안에 프레임이 있으면 따로 깨우지 않고 그 프레임에 같이 한다(띠 확인·메뉴가 12fps 프레임에 붙는다).
+    let frame = Wake::exact(1_083).merge(Wake::lazy(1_000));
+    assert_eq!(frame.at(), Some(1_083));
+    // 프레임이 여유보다 멀면 기한 + 여유에 깬다.
+    let far = Wake::exact(1_000 + WAKE_SLACK_MS + 50).merge(Wake::lazy(1_000));
+    assert_eq!(far.at(), Some(1_000 + WAKE_SLACK_MS));
+    // 합치면 정확한 일과 늦어도 되는 일 각각의 가장 이른 기한을 쓴다.
+    let merged = Wake {
+        exact: Some(500),
+        lazy: Some(900),
+    }
+    .merge(Wake {
+        exact: Some(700),
+        lazy: Some(800),
+    });
+    assert_eq!(
+        merged,
+        Wake {
+            exact: Some(500),
+            lazy: Some(800)
+        }
+    );
+}
+
+#[test]
+fn one_shot_sheet_keeps_the_state_sheet() {
+    let idle = (PetAnim::Idle, 3);
+    let hop = (PetAnim::IdleHop, 3);
+    // 상태 시트가 있고 idle-hop이 오면: 잠깐 쓰는 자리에 올리고 상태 시트는 둔다.
+    assert_eq!(
+        pet_sheet_plan(hop, PetAnim::Idle, Some(idle), None),
+        SheetPlan {
+            show: SheetSlot::Extra,
+            upload: true,
+            release_extra: false
+        }
+    );
+    // 이미 올린 잠깐 시트면 다시 올리지 않는다.
+    assert_eq!(
+        pet_sheet_plan(hop, PetAnim::Idle, Some(idle), Some(hop)),
+        SheetPlan {
+            show: SheetSlot::Extra,
+            upload: false,
+            release_extra: false
+        }
+    );
+    // 상태 애니메이션으로 돌아오면 올리지 않고 상태 시트를 보이며 잠깐 시트는 놓는다(메모리는 전과 같다).
+    assert_eq!(
+        pet_sheet_plan(idle, PetAnim::Idle, Some(idle), Some(hop)),
+        SheetPlan {
+            show: SheetSlot::Base,
+            upload: false,
+            release_extra: true
+        }
+    );
+    // 상태가 바뀌면(Idle → Typing) 상태 자리에 새 시트를 올린다.
+    assert_eq!(
+        pet_sheet_plan((PetAnim::Typing, 3), PetAnim::Typing, Some(idle), None),
+        SheetPlan {
+            show: SheetSlot::Base,
+            upload: true,
+            release_extra: false
+        }
+    );
+    // 색이 바뀌어도 다시 올린다.
+    assert_eq!(
+        pet_sheet_plan((PetAnim::Idle, 4), PetAnim::Idle, Some(idle), None),
+        SheetPlan {
+            show: SheetSlot::Base,
+            upload: true,
+            release_extra: false
+        }
+    );
+    // 처음(enter): 상태 시트가 아직 없어도 잠깐 자리에 올린다.
+    assert_eq!(
+        pet_sheet_plan((PetAnim::Enter, 3), PetAnim::Idle, None, None),
+        SheetPlan {
+            show: SheetSlot::Extra,
+            upload: true,
+            release_extra: false
+        }
     );
 }
