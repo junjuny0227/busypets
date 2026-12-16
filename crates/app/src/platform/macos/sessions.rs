@@ -5,7 +5,7 @@ use std::ffi::{c_int, c_void};
 use std::path::{Path, PathBuf};
 
 use pet_engine::Engine;
-use pet_engine::opened::{OpenProcs, OpenWatcher, default_sources};
+use pet_engine::opened::{OpenProcs, OpenWatcher, default_sources, is_codex_tui_args};
 
 use super::focus::procs::proc_cwd;
 
@@ -184,24 +184,25 @@ impl OpenProcs for MacProcs {
         proc_args(pid)
     }
 
-    /// 이름이 `codex`이고 명령줄에 `app-server`(공유 데몬)가 없는 프로세스.
+    /// 이름이 `codex`이고 명령줄이 대화형 TUI인 프로세스(공유 데몬 `app-server`, `exec` 등은 뺀다).
     fn codex_tuis(&self) -> Vec<u32> {
         all_pids()
             .into_iter()
             .filter(|&p| proc_comm(p).is_some_and(|c| c == "codex"))
-            .filter(|&p| proc_args(p).is_some_and(|a| !a.split(' ').any(|w| w == "app-server")))
+            .filter(|&p| proc_args(p).is_some_and(|a| is_codex_tui_args(&a)))
             .collect()
     }
 }
 
 /// 엔진에 에이전트 프로세스 생존 확인과 세션 열림 감시를 붙인다(앱과 `overlay_demo`가 같은 것을 쓴다).
-/// 감시 폴더는 `pet_engine::opened::default_sources`가 정한다(`OPEN_WATCH_ENABLED`로 끈다).
-pub fn with_session_watch(engine: Engine) -> Engine {
+/// 감시 폴더는 `pet_engine::opened::default_sources`가 정한다(`OPEN_WATCH_ENABLED`로 끈다). `home`은
+/// 조립 쪽의 홈 폴더(`paths::home_dir`)다. 없으면 생존 확인만 둔다.
+pub fn with_session_watch(engine: Engine, home: Option<&Path>) -> Engine {
     let engine = engine.with_alive(proc_start_us);
-    let Some(home) = std::env::var_os("HOME").filter(|h| !h.is_empty()) else {
+    let Some(home) = home else {
         return engine;
     };
-    let sources = default_sources(Path::new(&home), &|k| std::env::var(k).ok());
+    let sources = default_sources(home, &|k| std::env::var(k).ok());
     if sources.is_empty() {
         return engine;
     }

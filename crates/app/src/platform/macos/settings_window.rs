@@ -2,7 +2,8 @@
 //!
 //! 탭 셋(일반·에이전트·고급)을 둔 보통 NSWindow 하나를 만들어 다시 쓴다(닫아도 앱은 끝나지 않는다).
 //! 값은 `ui::settings_model::SettingsView`로 받고, 조작은 `SettingsAction`으로 `sink`에 넘긴다(앱이
-//! 이벤트 루프 한 곳에서 설정을 바꾼다). 앱은 accessory 정책이라 창을 띄울 때 앱을 활성화하고, 닫히면
+//! 이벤트 루프 한 곳에서 설정을 바꾼다). 팝업 항목·순번, 목록 칸을 다시 채울 때, 목록 오류 글은 모델이
+//! 정하고(`SettingsView::popup_action`, `list_needs_refill`) 이 파일은 그리기만 한다. 앱은 accessory 정책이라 창을 띄울 때 앱을 활성화하고, 닫히면
 //! 그 전에 앞에 있던 앱을 다시 앞으로 돌린다(알림창과 같은 방식). 기본 메뉴가 없어 ⌘W와 편집 단축키
 //! (⌘X·⌘C·⌘V·⌘A·⌘Z·⇧⌘Z)는 창이 직접 받는다. 오버레이 패널은 그대로 key 창이 될 수 없다.
 
@@ -20,11 +21,11 @@ use objc2_app_kit::{
 };
 use objc2_foundation::{NSNotification, NSObject, NSPoint, NSRect, NSSize, NSString};
 use pet_core::event::AgentId;
-use pet_engine::SizeStep;
 
-use crate::l10n::{Lang, Msg, size_label, tr};
-use crate::ui::menu_model::PET_TYPES;
-use crate::ui::settings_model::{ListField, SettingsAction, SettingsView};
+use crate::l10n::{Lang, Msg, tr};
+use crate::ui::settings_model::{
+    ListField, Popup, SettingsAction, SettingsView, list_needs_refill,
+};
 
 /// 창 안쪽 크기(pt).
 const WIDTH: f64 = 540.0;
@@ -60,14 +61,26 @@ struct ListControls {
     text: Retained<NSTextView>,
     error: Retained<NSTextField>,
     default_tag: Retained<NSTextField>,
-    /// 마지막으로 설정에서 채운 글. 설정 값이 이것과 같으면 사용자가 고치던 글(틀린 줄 포함)을 그대로 둔다.
+    /// 마지막으로 설정에서 채운 글(`list_needs_refill`의 `shown`).
     shown: RefCell<Option<String>>,
+}
+
+/// 팝업 tag의 팝업.
+fn popup_of(tag: isize) -> Option<Popup> {
+    match tag {
+        TAG_PET => Some(Popup::Pet),
+        TAG_PET_SIZE => Some(Popup::PetSize),
+        TAG_TEXT_SIZE => Some(Popup::TextSize),
+        _ => None,
+    }
 }
 
 struct TargetIvars {
     sink: Box<dyn Fn(SettingsAction)>,
     agents: Vec<AgentId>,
     lists: RefCell<Vec<ListControls>>,
+    /// 마지막으로 받은 화면 값(팝업 순번을 동작으로 바꿀 때 쓴다).
+    view: RefCell<SettingsView>,
     /// 창을 띄우기 전에 앞에 있던 앱(닫을 때 돌려준다).
     before: RefCell<Option<Retained<NSRunningApplication>>>,
 }
@@ -139,12 +152,8 @@ define_class!(
             let Ok(i) = usize::try_from(sender.indexOfSelectedItem()) else {
                 return;
             };
-            let action = match sender.tag() {
-                TAG_PET => PET_TYPES.get(i).map(|p| SettingsAction::PetType(p.to_string())),
-                TAG_PET_SIZE => SizeStep::ALL.get(i).map(|&k| SettingsAction::PetSize(k)),
-                TAG_TEXT_SIZE => SizeStep::ALL.get(i).map(|&k| SettingsAction::TextSize(k)),
-                _ => None,
-            };
+            let action = popup_of(sender.tag())
+                .and_then(|popup| self.ivars().view.borrow().popup_action(popup, i));
             if let Some(action) = action {
                 (self.ivars().sink)(action);
             }
@@ -176,13 +185,12 @@ define_class!(
                     } else {
                         ListField::Ignore
                     };
-                    // 고치던 글을 버리고 설정 값(기본값)으로 다시 채우게 한다.
+                    // 고치던 글을 버리고 설정 값(기본값)으로 다시 채우게 한다. 오류는 앱이 지운다.
                     if let Some(window) = sender.window() {
                         window.makeFirstResponder(None);
                     }
                     for l in self.ivars().lists.borrow().iter().filter(|l| l.field == field) {
                         *l.shown.borrow_mut() = None;
-                        set_error(&l.error, None);
                     }
                     SettingsAction::ResetList(field)
                 }
@@ -314,6 +322,7 @@ impl SettingsWindow {
             sink,
             agents: view.agents.iter().map(|a| a.id).collect(),
             lists: RefCell::new(Vec::new()),
+            view: RefCell::new(view.clone()),
             before: RefCell::new(None),
         });
         // SAFETY: NSObject의 지정 초기화 메서드다.
@@ -362,7 +371,7 @@ impl SettingsWindow {
 
         // 일반
         let mut y = 22.0;
-        let popup_row = |label: Msg, tag: isize, items: &[String], y: f64| {
+        let popup_row = |label: Msg, tag: isize, popup: Popup, y: f64| {
             let l = label_view(mtm, &format!("{}:", t(label)));
             l.setAlignment(objc2_app_kit::NSTextAlignment::Right);
             place(&general, &l, 0.0, y + 3.0, LABEL_W, 20.0);
@@ -371,24 +380,19 @@ impl SettingsWindow {
                 NSRect::ZERO,
                 false,
             );
-            for item in items {
-                p.addItemWithTitle(&NSString::from_str(item));
+            for item in view.popup_items(popup) {
+                p.addItemWithTitle(&NSString::from_str(&item));
             }
             p.setTag(tag);
             set_target(&p, &target, sel!(popupChanged:));
             place(&general, &p, CONTROL_X, y, 180.0, 26.0);
             p
         };
-        let pet_items: Vec<String> = view.pet_options.iter().map(|(_, l)| l.clone()).collect();
-        let size_items: Vec<String> = SizeStep::ALL
-            .iter()
-            .map(|&k| size_label(k, lang).to_string())
-            .collect();
-        let pet = popup_row(Msg::PetType, TAG_PET, &pet_items, y);
+        let pet = popup_row(Msg::PetType, TAG_PET, Popup::Pet, y);
         y += 34.0;
-        let pet_size = popup_row(Msg::PetSize, TAG_PET_SIZE, &size_items, y);
+        let pet_size = popup_row(Msg::PetSize, TAG_PET_SIZE, Popup::PetSize, y);
         y += 34.0;
-        let text_size = popup_row(Msg::TextSize, TAG_TEXT_SIZE, &size_items, y);
+        let text_size = popup_row(Msg::TextSize, TAG_TEXT_SIZE, Popup::TextSize, y);
         y += 48.0;
         let check = |label: Msg, tag: isize, y: f64| {
             // SAFETY: target은 창과 함께 산다(`SettingsWindow`가 들고 있다).
@@ -591,21 +595,14 @@ impl SettingsWindow {
 
     /// 값을 다시 채운다. 사용자가 고치고 있는 목록 칸은 건드리지 않는다.
     pub fn update(&self, view: &SettingsView) {
-        let pick = |p: &NSPopUpButton, i: Option<usize>| {
-            p.selectItemAtIndex(i.map_or(-1, |i| i as isize));
-        };
-        pick(
-            &self.pet,
-            view.pet_options.iter().position(|(v, _)| *v == view.pet),
-        );
-        pick(
-            &self.pet_size,
-            SizeStep::ALL.iter().position(|&k| k == view.pet_size),
-        );
-        pick(
-            &self.text_size,
-            SizeStep::ALL.iter().position(|&k| k == view.text_size),
-        );
+        *self.target.ivars().view.borrow_mut() = view.clone();
+        for (p, popup) in [
+            (&self.pet, Popup::Pet),
+            (&self.pet_size, Popup::PetSize),
+            (&self.text_size, Popup::TextSize),
+        ] {
+            p.selectItemAtIndex(view.popup_index(popup).map_or(-1, |i| i as isize));
+        }
         set_check(&self.name_tags, view.name_tags);
         set_check(&self.conflict, view.conflict_warnings);
         set_check(&self.login, view.login_on);
@@ -627,38 +624,20 @@ impl SettingsWindow {
 
         let editing = self.window.firstResponder();
         for l in self.target.ivars().lists.borrow().iter() {
-            let (text, default) = match l.field {
-                ListField::BuildPatterns => (&view.build_text, view.build_default),
-                ListField::Ignore => (&view.ignore_text, view.ignore_default),
-            };
+            let (text, default, error) = view.list(l.field);
             l.default_tag.setHidden(!default);
+            set_error(&l.error, error);
             let is_editing = editing.as_ref().is_some_and(|r| {
                 std::ptr::eq(
                     Retained::as_ptr(r).cast::<AnyObject>(),
                     Retained::as_ptr(&l.text).cast(),
                 )
             });
-            if is_editing || l.shown.borrow().as_deref() == Some(text.as_str()) {
+            if !list_needs_refill(l.shown.borrow().as_deref(), text, is_editing) {
                 continue;
             }
-            // 설정 값이 바뀌었다(저장, 기본값으로, 손으로 고친 파일): 글을 바꾸고 오류를 지운다.
             l.text.setString(&NSString::from_str(text));
-            *l.shown.borrow_mut() = Some(text.clone());
-            set_error(&l.error, None);
-        }
-    }
-
-    /// 목록 칸 아래 오류 글. None이면 숨긴다.
-    pub fn show_list_error(&self, field: ListField, error: Option<&str>) {
-        for l in self
-            .target
-            .ivars()
-            .lists
-            .borrow()
-            .iter()
-            .filter(|l| l.field == field)
-        {
-            set_error(&l.error, error);
+            *l.shown.borrow_mut() = Some(text.to_string());
         }
     }
 

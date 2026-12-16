@@ -1,6 +1,7 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
 
+use pet_core::classify::BuildPatterns;
 use pet_core::event::{AgentId, CommonEvent, EventKind, SessionKey, ToolInfo, ToolKind};
 use pet_core::session::{ENDED_COLOR_MEMORY, PetState, SessionInfo, Tracker, TrackerConfig};
 
@@ -120,6 +121,18 @@ fn build_command_is_building() {
     let s = only(&t);
     assert_eq!(s.state, PetState::Building);
     assert_eq!(s.last_command.as_deref(), Some("cargo test"));
+}
+
+#[test]
+fn set_build_patterns_changes_next_classification() {
+    let mut t = run(&[c("A", 0, exec("nox -s tests"))]);
+    assert_eq!(state(&t), PetState::Thinking);
+    t.set_build_patterns(BuildPatterns::from_strings(&["nox".to_string()]).unwrap());
+    assert_eq!(state(&t), PetState::Thinking, "only the next event changes");
+    t.apply(&c("A", 1, exec("nox -s tests")));
+    assert_eq!(state(&t), PetState::Building);
+    t.apply(&c("A", 2, exec("cargo test")));
+    assert_eq!(state(&t), PetState::Thinking, "defaults replaced");
 }
 
 #[test]
@@ -858,4 +871,26 @@ fn end_session_removes_pet() {
     assert!(t.end_session(&key(AgentId::Claude, "A")));
     assert!(t.sessions().is_empty());
     assert!(!t.end_session(&key(AgentId::Claude, "A")));
+}
+
+#[test]
+fn rekey_sends_new_key_to_live_session() {
+    // 같은 프로세스에서 이어지는 새 대화(Codex `/new`): 엔진이 새 키를 지금 펫에 이어 붙인다.
+    let mut t = run(&[c("A", 0, session_start("startup"))]);
+    assert!(t.rekey(&key(AgentId::Claude, "B"), &key(AgentId::Claude, "A")));
+    assert_eq!(
+        t.apply(&c("B", 10, exec("ls"))),
+        Some(key(AgentId::Claude, "A"))
+    );
+    assert_eq!(t.sessions().len(), 1);
+    assert_eq!(state(&t), PetState::Thinking);
+    // 없는 세션이나 이미 있는 세션 키로는 붙이지 않는다.
+    assert!(!t.rekey(&key(AgentId::Claude, "C"), &key(AgentId::Claude, "X")));
+    assert!(!t.rekey(&key(AgentId::Claude, "A"), &key(AgentId::Claude, "A")));
+    // 펫이 끝나면 별칭도 지워진다.
+    t.end_session(&key(AgentId::Claude, "A"));
+    assert_eq!(
+        t.apply(&c("B", 20, exec("ls"))),
+        Some(key(AgentId::Claude, "B"))
+    );
 }

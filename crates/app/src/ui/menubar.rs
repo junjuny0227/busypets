@@ -284,6 +284,12 @@ impl MenuBar {
         Ok(())
     }
 
+    /// 세션 점 색(`0xRRGGBB`, 에이전트 색 번호 순)을 바꾼다(펫 종류를 바꿨을 때). 지금 행에 곧바로 넣는다.
+    pub fn set_dot_colors(&mut self, colors: &[u32]) {
+        self.dots = colors.iter().map(|&rgb| dot_image(rgb)).collect();
+        self.sync_dots();
+    }
+
     /// 세션 행마다 지금 보이는 모델의 색 점을 상태 이미지로 넣는다. 세션 행은 최상위에만 있다.
     fn sync_dots(&self) {
         let mut index = 0;

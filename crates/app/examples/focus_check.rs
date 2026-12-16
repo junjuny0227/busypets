@@ -23,7 +23,8 @@ mod app {
     use winit::platform::macos::{ActivationPolicy, EventLoopBuilderExtMacOS};
     use winit::window::WindowId;
 
-    /// 띠 높이(pt).
+    /// 띠 높이(pt). 앱의 띠(`band_height_pt`, 펫·글자 크기에 따라 바뀐다)와 따로, 아래 사각형이 들어갈
+    /// 고정 높이를 쓴다. 이 예제는 클릭 통과와 포커스만 본다.
     const BAND_HEIGHT: f64 = 200.0;
     /// 사각형(띠 왼쪽 위 원점 pt): x, y, 폭, 높이. 세로로 띠 가운데라 y 방향이 뒤집혀도 같은 자리다.
     const RECTS: [(f64, f64, f64, f64); 3] = [
@@ -137,13 +138,15 @@ mod app {
 
         fn user_event(&mut self, el: &ActiveEventLoop, event: UserEvent) {
             match event {
-                UserEvent::Overlay(OverlayEvent::Click { x_pt, y_pt }) => {
+                // 누르는 순간(포커스는 mouseDown에서 갈린다). 끌기·떼기는 이 예제에서 쓰지 않는다.
+                UserEvent::Overlay(OverlayEvent::Press { x_pt, y_pt }) => {
                     match rect_at(x_pt, y_pt) {
                         Some(i) => println!("clicked {}", i + 1),
                         None => println!("click outside ({x_pt:.1}, {y_pt:.1})"),
                     }
                     let _ = std::io::stdout().flush();
                 }
+                UserEvent::Overlay(OverlayEvent::Drag { .. } | OverlayEvent::Release { .. }) => {}
                 UserEvent::Menu(e) => {
                     if self.ui.as_ref().is_some_and(|ui| e.id == *ui.quit.id()) {
                         println!("quit");

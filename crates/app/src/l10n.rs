@@ -67,6 +67,10 @@ pub enum Msg {
     StateConflictLevel,
     PetType,
     PetSlime,
+    PetCat,
+    PetDog,
+    PetHelloKitty,
+    PetKuromi,
     PetSize,
     TextSize,
     SizeSmall,
@@ -87,7 +91,6 @@ pub enum Msg {
     NameTags,
     ConflictWarnings,
     LoginItem,
-    LoginItemNeedsApproval,
     UpdateAvailable,
     Settings,
     Quit,
@@ -131,7 +134,7 @@ pub enum Msg {
 
 impl Msg {
     /// 모든 문구(테스트가 두 언어를 함께 확인한다).
-    pub const ALL: [Msg; 77] = [
+    pub const ALL: [Msg; 80] = [
         Msg::ConfigError,
         Msg::WarnedAgo,
         Msg::WarnedJustNow,
@@ -149,6 +152,10 @@ impl Msg {
         Msg::StateConflictLevel,
         Msg::PetType,
         Msg::PetSlime,
+        Msg::PetCat,
+        Msg::PetDog,
+        Msg::PetHelloKitty,
+        Msg::PetKuromi,
         Msg::PetSize,
         Msg::TextSize,
         Msg::SizeSmall,
@@ -169,7 +176,6 @@ impl Msg {
         Msg::NameTags,
         Msg::ConflictWarnings,
         Msg::LoginItem,
-        Msg::LoginItemNeedsApproval,
         Msg::UpdateAvailable,
         Msg::Settings,
         Msg::Quit,
@@ -235,6 +241,10 @@ pub fn tr(msg: Msg, lang: Lang) -> &'static str {
         Msg::StateConflictLevel => ("충돌 ({level}단계)", "Conflict (level {level})"),
         Msg::PetType => ("펫 종류", "Pet type"),
         Msg::PetSlime => ("슬라임", "Slime"),
+        Msg::PetCat => ("고양이", "Cat"),
+        Msg::PetDog => ("강아지", "Dog"),
+        Msg::PetHelloKitty => ("헬로키티", "Hello Kitty"),
+        Msg::PetKuromi => ("쿠로미", "Kuromi"),
         Msg::PetSize => ("펫 크기", "Pet size"),
         Msg::TextSize => ("글자 크기", "Text size"),
         Msg::SizeSmall => ("작게", "Small"),
@@ -264,10 +274,6 @@ pub fn tr(msg: Msg, lang: Lang) -> &'static str {
             "Send conflict warnings to agents",
         ),
         Msg::LoginItem => ("로그인 시 실행", "Open at login"),
-        Msg::LoginItemNeedsApproval => (
-            "로그인 시 실행 — 시스템 설정에서 허용 필요",
-            "Open at login — allow it in System Settings",
-        ),
         Msg::UpdateAvailable => ("새 버전 {version} 있음", "New version {version} available"),
         Msg::Settings => ("설정…", "Settings…"),
         Msg::Quit => ("종료", "Quit"),
@@ -377,8 +383,8 @@ in System Settings › Privacy & Security.",
         ),
         Msg::BuildPatterns => ("Building 패턴", "Building patterns"),
         Msg::BuildPatternsHint => (
-            "한 줄에 정규식 하나. 비우면 기본값. 앱을 다시 열면 적용됩니다.",
-            "One regex per line. Leave empty for the defaults. Applies after you reopen the app.",
+            "한 줄에 정규식 하나. 비우면 기본값.",
+            "One regex per line. Leave empty for the defaults.",
         ),
         Msg::IgnoreList => ("충돌 무시 목록", "Conflict ignore list"),
         Msg::IgnoreListHint => (
@@ -427,14 +433,6 @@ pub fn size_label(step: SizeStep, lang: Lang) -> &'static str {
         },
         lang,
     )
-}
-
-/// 펫 종류 이름. 모르는 펫은 설정 값 그대로.
-pub fn pet_label(pet: &str, lang: Lang) -> String {
-    match pet {
-        "slime" => tr(Msg::PetSlime, lang).to_string(),
-        other => other.to_string(),
-    }
 }
 
 /// 상태 이름 문구(메뉴와 말풍선이 같이 쓴다).

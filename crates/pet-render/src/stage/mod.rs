@@ -23,10 +23,16 @@ pub use anim::{
 pub use layout::{
     ELLIPSIS, MIN_PET_GAP_PT, PET_W_PX, TAG_GAP_PT, TAG_HEAD_GAP_PT, TAG_MAX_ROWS, TAG_ROW_GAP_PT,
 };
-pub use motion::{SCENE_GAP_PX, WANDER_PT, scene_gap_px, walk_speed};
+pub use motion::{
+    GRAVITY_PX_S2, SCENE_GAP_PX, WANDER_PT, fall_ms, fall_y, gravity_pt_ms2, scene_gap_px,
+    walk_speed,
+};
 
 use layout::{PlacedTag, TagMetrics, clamp_x, home_slots, layout_tags};
 use motion::{ARRIVE_EPS, IDLE_EVENT_MAX_MS, IDLE_EVENT_MIN_MS, Rng, allowed_target};
+
+/// 잡혀 있거나 떨어지는 펫의 애니메이션(2026-12-16 끌어 옮기기, 새 그림 없이 있는 시트를 쓴다).
+pub const HELD_ANIM: PetAnim = PetAnim::Shocked;
 
 /// 확인 전 완료(done 한 번 뒤)에 idle 위로 얹는 이펙트(스펙 6.3 "완료 확인").
 pub const HELD_DONE_FX: &str = "sparkle";
@@ -93,6 +99,21 @@ struct Pet {
     wander: f64,
     next_idle_ms: u64,
     tag: Option<PlacedTag>,
+    /// 사용자가 잡고 있거나 놓아서 떨어지는 중(바닥이 아닌 곳에 있다).
+    air: Option<Air>,
+}
+
+/// 끌어 옮기는 펫(2026-12-16 사용자 결정). 잡으면 커서를 따라가고, 놓으면 그 자리에서 바닥으로 떨어진다.
+#[derive(Clone, Copy, Debug)]
+struct Air {
+    /// 잡은 시각([`HELD_ANIM`]을 이 시각부터 재생한다).
+    since: u64,
+    /// 잡은 점 - pivot(pt). 끄는 동안 잡은 점이 커서 아래에 머문다.
+    grip: (f64, f64),
+    /// 잡고 있는 동안의 pivot y, 떨어지는 중이면 떨어지기 시작한 y.
+    y: f64,
+    /// 놓은 시각. None이면 아직 잡고 있다.
+    fall: Option<u64>,
 }
 
 /// 충돌 장면 한 쌍. `left`가 왼쪽 펫이다.
@@ -217,6 +238,7 @@ impl Stage {
                     wander: 0.0,
                     next_idle_ms,
                     tag: None,
+                    air: None,
                 }
             });
             if pet.exit_ms.take().is_some() {
@@ -248,6 +270,12 @@ impl Stage {
                 pet.oneshot = None;
                 pet.pending_done = false;
                 pet.tag = None;
+                // 잡고 있던 펫의 세션이 끝나면 그 자리에서 떨어지며 나간다.
+                if let Some(air) = &mut pet.air
+                    && air.fall.is_none()
+                {
+                    air.fall = Some(now);
+                }
             }
         }
 
@@ -271,7 +299,65 @@ impl Stage {
         self.name_tags = on;
     }
 
-    /// 시간을 `now_ms`로 진행한다: 한 번 재생 끝, 나간 펫 지우기, Idle 행동, 이동, 충돌 장면 시작, 이름표.
+    /// 펫을 잡는다(끌기 시작). `at`은 잡은 점(띠 기준 pt)이다. 그 펫이 없거나 나가는 중이면 false.
+    /// 잡는 동안 걷기·idle-hop·done 재생은 멈추고(done은 내려앉은 뒤 재생) [`HELD_ANIM`]을 보인다.
+    pub fn grab(&mut self, key: &SessionKey, at: (f64, f64), now_ms: u64) -> bool {
+        let now = now_ms.max(self.now);
+        let ground = self.ground_y();
+        let Some(pet) = self.pets.get_mut(key) else {
+            return false;
+        };
+        if pet.exit_ms.is_some() {
+            return false;
+        }
+        let y = Self::air_y(pet.air, ground, self.scale, now);
+        pet.enter_ms = None;
+        pet.walk_ms = None;
+        if let Some((a, _)) = pet.oneshot.take()
+            && a == PetAnim::Done
+        {
+            pet.pending_done = true;
+        }
+        pet.air = Some(Air {
+            since: now,
+            grip: (at.0 - pet.x, at.1 - y),
+            y,
+            fall: None,
+        });
+        self.layout_tags();
+        true
+    }
+
+    /// 잡은 펫을 커서 `at`(띠 기준 pt, 띠 밖 값도 받는다)으로 옮긴다. 잡은 점이 커서 아래에 오게 하되 몸은 띠
+    /// 안, 발은 바닥 위, 머리 위 이름표는 띠 위 끝 아래에 둔다. 잡지 않은 펫이면 아무것도 하지 않는다.
+    pub fn drag_to(&mut self, key: &SessionKey, at: (f64, f64)) {
+        let (w, half, ground) = (self.band_w, self.half(), self.ground_y());
+        let top = self.lift_top(key);
+        let Some(pet) = self.pets.get_mut(key) else {
+            return;
+        };
+        let Some(air) = &mut pet.air else {
+            return;
+        };
+        if air.fall.is_some() {
+            return;
+        }
+        pet.x = clamp_x(at.0 - air.grip.0, w, half);
+        air.y = (at.1 - air.grip.1).clamp(top.min(ground), ground);
+        self.layout_tags();
+    }
+
+    /// 잡은 펫을 놓는다: 그 자리에서 바닥으로 떨어지고, 내려앉으면 그 x에서 평소대로 지낸다.
+    pub fn release(&mut self, key: &SessionKey, now_ms: u64) {
+        let now = now_ms.max(self.now);
+        if let Some(air) = self.pets.get_mut(key).and_then(|p| p.air.as_mut())
+            && air.fall.is_none()
+        {
+            air.fall = Some(now);
+        }
+    }
+
+    /// 시간을 `now_ms`로 진행한다: 한 번 재생 끝, 나간 펫 지우기, 내려앉기, Idle 행동, 이동, 충돌 장면 시작, 이름표.
     pub fn step(&mut self, now_ms: u64) {
         let now = now_ms.max(self.now);
         let prev = self.last_step.unwrap_or(now).min(now);
@@ -279,6 +365,7 @@ impl Stage {
         self.last_step = Some(now);
 
         self.finish_timed(now);
+        self.land(now);
         self.idle_events(now);
         self.move_pets(prev, now);
         self.start_done(now);
@@ -305,10 +392,11 @@ impl Stage {
             return None;
         }
         let targets = self.allowed_targets();
-        let moving = self
-            .pets
-            .iter()
-            .any(|(key, pet)| pet.walk_ms.is_some() || (targets[key] - pet.x).abs() > ARRIVE_EPS);
+        let moving = self.pets.iter().any(|(key, pet)| {
+            pet.walk_ms.is_some()
+                || pet.air.is_some_and(|a| a.fall.is_some())
+                || (targets[key] - pet.x).abs() > ARRIVE_EPS
+        });
         let fast = moving
             || self.pets.iter().any(|(key, pet)| {
                 let s = self.sprite(key, pet);
@@ -344,6 +432,37 @@ impl Stage {
     fn ground_y(&self) -> f64 {
         let idle = self.anims.sheet(PetAnim::Idle);
         self.band_h - (idle.frame_h as i64 - idle.pivot.1 as i64) as f64 * self.s()
+    }
+
+    /// 공중 펫의 pivot y(지금 시각 `now`). 바닥에 있으면 `ground`.
+    fn air_y(air: Option<Air>, ground: f64, scale: u32, now: u64) -> f64 {
+        match air {
+            None => ground,
+            Some(Air { y, fall: None, .. }) => y.min(ground),
+            Some(Air {
+                y, fall: Some(t), ..
+            }) => fall_y(y, ground, now.saturating_sub(t), gravity_pt_ms2(scale)),
+        }
+    }
+
+    fn pet_y(&self, pet: &Pet) -> f64 {
+        Self::air_y(pet.air, self.ground_y(), self.scale, self.now)
+    }
+
+    /// 잡은 펫을 들어 올릴 수 있는 가장 높은 pivot y: 머리(idle 시트의 `head`)가, 이름표가 있으면 그 위 끝이
+    /// 띠 위 끝(0) 아래에 남는 자리. 프레임 위쪽 빈자리(이펙트 여유)는 띠 밖으로 나가도 된다.
+    fn lift_top(&self, key: &SessionKey) -> f64 {
+        let s = self.s();
+        let head = -(Self::head(self.anims.sheet(PetAnim::Idle)).1 as f64) * s;
+        let tag = self
+            .pets
+            .get(key)
+            .and_then(|p| self.tag_cache.get(&p.tag_text))
+            .filter(|_| self.name_tags)
+            .map_or(0.0, |m| {
+                TAG_HEAD_GAP_PT + m.h as f64 * self.text_scale as f64
+            });
+        head + tag
     }
 
     fn head(meta: &SheetMeta) -> (i32, i32) {
@@ -430,7 +549,7 @@ impl Stage {
         let (w, half) = (self.band_w, self.half());
         // 들어오고 나가는 동안과 done을 재생하는 동안은 그 자리에 선다(done이 끝난 뒤 돌아간다).
         let done = pet.pending_done || matches!(pet.oneshot, Some((PetAnim::Done, _)));
-        if pet.exit_ms.is_some() || pet.enter_ms.is_some() || done {
+        if pet.exit_ms.is_some() || pet.enter_ms.is_some() || done || pet.air.is_some() {
             return pet.x;
         }
         if let Some((pair, left)) = self.pair_of(key) {
@@ -482,7 +601,7 @@ impl Stage {
         let others = xs
             .iter()
             .filter(|(k, _)| **k != key && Some(**k) != partner)
-            .filter(|(k, _)| self.pets[**k].exit_ms.is_none())
+            .filter(|(k, _)| self.pets[**k].exit_ms.is_none() && self.pets[**k].air.is_none())
             .map(|(_, x)| *x);
         allowed_target(x, target, others, self.min_gap())
     }
@@ -520,6 +639,20 @@ impl Stage {
         }
     }
 
+    /// 떨어지던 펫이 바닥에 닿으면 내려앉는다: 그 x에서 상태 애니메이션으로 돌아가 평소대로 지낸다.
+    fn land(&mut self, now: u64) {
+        let (ground, scale) = (self.ground_y(), self.scale);
+        for pet in self.pets.values_mut() {
+            let Some(air) = pet.air else {
+                continue;
+            };
+            if air.fall.is_some() && Self::air_y(Some(air), ground, scale, now) >= ground {
+                pet.air = None;
+                pet.calm = (state_anim(pet.state), now);
+            }
+        }
+    }
+
     /// Idle 펫은 8–20초마다 기본 자리 ±40pt 안으로 걷거나 idle-hop을 한 번 한다.
     fn idle_events(&mut self, now: u64) {
         let paired: Vec<SessionKey> = self
@@ -533,6 +666,7 @@ impl Stage {
                 && pet.exit_ms.is_none()
                 && pet.walk_ms.is_none()
                 && pet.oneshot.is_none()
+                && pet.air.is_none()
                 && !paired.contains(key);
             if !calm || now < pet.next_idle_ms {
                 continue;
@@ -559,6 +693,10 @@ impl Stage {
             self.pets.iter().map(|(k, p)| (k.clone(), p.x)).collect();
         for key in &keys {
             let pet = &self.pets[key];
+            if pet.air.is_some() {
+                // 잡혀 있거나 떨어지는 펫은 걷지 않는다(x는 끌기가 정한다).
+                continue;
+            }
             let x = pet.x;
             let view: BTreeMap<&SessionKey, f64> = xs.iter().map(|(k, v)| (k, *v)).collect();
             let allowed = self.allowed(key, x, targets[key], &view);
@@ -602,6 +740,7 @@ impl Stage {
                 && pet.enter_ms.is_none()
                 && pet.exit_ms.is_none()
                 && pet.walk_ms.is_none()
+                && pet.air.is_none()
             {
                 pet.pending_done = false;
                 pet.oneshot = Some((PetAnim::Done, now));
@@ -613,7 +752,7 @@ impl Stage {
         let pets = &self.pets;
         let stopped = |k: &SessionKey| {
             pets.get(k)
-                .is_some_and(|p| p.walk_ms.is_none() && p.enter_ms.is_none())
+                .is_some_and(|p| p.walk_ms.is_none() && p.enter_ms.is_none() && p.air.is_none())
         };
         for pair in &mut self.pairs {
             if pair.start.is_none() && stopped(&pair.left) && stopped(&pair.right) {
@@ -636,9 +775,12 @@ impl Stage {
             })
             .map(|(k, _)| k.clone())
             .collect();
+        // 공중 펫의 이름표는 줄 배치에 끼지 않고 그 펫 머리 위를 따라간다.
+        let (shown, aloft): (Vec<SessionKey>, Vec<SessionKey>) =
+            shown.into_iter().partition(|k| self.pets[k].air.is_none());
         self.tag_cache
             .retain(|text, _| self.pets.values().any(|p| &p.tag_text == text));
-        for key in &shown {
+        for key in shown.iter().chain(&aloft) {
             let text = &self.pets[key].tag_text;
             if !self.tag_cache.contains_key(text) {
                 let m = TagMetrics::new(text, &*self.measure);
@@ -655,8 +797,16 @@ impl Stage {
             })
             .collect();
         let placed = layout_tags(&items, self.band_w, base_bottom, self.text_scale as f64);
-        let placed: HashMap<SessionKey, Option<PlacedTag>> =
+        let mut placed: HashMap<SessionKey, Option<PlacedTag>> =
             shown.into_iter().zip(placed).collect();
+        let head = Self::head(idle).1 as f64 * self.s() - TAG_HEAD_GAP_PT;
+        for key in aloft {
+            let pet = &self.pets[&key];
+            let w = self.tag_cache[&pet.tag_text].full_w as f64 * self.text_scale as f64;
+            let cx = clamp_x(pet.x, self.band_w, w / 2.0);
+            let bottom = self.pet_y(pet) + head;
+            placed.insert(key, Some((pet.tag_text.clone(), cx, bottom)));
+        }
         for (key, pet) in &mut self.pets {
             pet.tag = placed.get(key).cloned().flatten();
         }
@@ -670,6 +820,7 @@ impl Stage {
             && pet.enter_ms.is_none()
             && pet.exit_ms.is_none()
             && pet.walk_ms.is_none()
+            && pet.air.is_none()
             && self.pair_of(key).is_none()
     }
 
@@ -680,6 +831,9 @@ impl Stage {
         }
         if let Some(t) = pet.enter_ms {
             return (PetAnim::Enter, t);
+        }
+        if let Some(air) = pet.air {
+            return (HELD_ANIM, air.since);
         }
         if let Some(t) = pet.walk_ms {
             return (PetAnim::Walk, t);
@@ -702,7 +856,7 @@ impl Stage {
         let s = self.s();
         let (anim, start) = self.shown(key, pet);
         let meta = self.anims.sheet(anim);
-        let y = self.ground_y();
+        let y = self.pet_y(pet);
         let dir = if pet.flip { -1.0 } else { 1.0 };
         let head = Self::head(meta);
         let head_at = (pet.x + head.0 as f64 * s * dir, y + head.1 as f64 * s);

@@ -12,9 +12,6 @@ use pet_engine::AppConfig;
 
 use crate::l10n::{Lang, Msg, fill, state_msg, tr};
 
-/// v1의 펫 종류.
-pub const PET_TYPES: [&str; 1] = ["slime"];
-
 /// 메뉴에 필요한 화면 상태 중 설정 파일에 없는 것.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct UiState {

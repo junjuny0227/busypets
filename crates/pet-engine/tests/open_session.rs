@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex};
 use pet_agents::all_connectors;
 use pet_core::event::{AgentId, SessionKey};
 use pet_core::session::PetState;
-use pet_engine::opened::{OpenProcs, OpenSource, OpenWatcher, Opened, POLL_MS};
+use pet_engine::opened::{OPEN_GRACE_MS, OpenProcs, OpenSource, OpenWatcher, Opened, POLL_MS};
 use pet_engine::{AppConfig, Engine, EngineConfig, ProcInfo};
 use pet_ipc::HookRequest;
 use serde_json::json;
@@ -365,5 +365,170 @@ fn tick_polls_open_watcher() {
     std::thread::sleep(std::time::Duration::from_millis(20));
     std::fs::write(refs.join(CODEX_ID), "").unwrap();
     e.tick(POLL_MS);
+    assert!(keys(&e).is_empty(), "waits for the grace");
+    e.tick(POLL_MS + OPEN_GRACE_MS);
     assert_eq!(keys(&e), vec![key(AgentId::Codex, CODEX_ID)]);
+}
+
+/// Orca가 사용량을 읽으려고 agy를 띄우는 폴더(2026-12-17 실측).
+const ORCA_PROBE: &str = "/Users/dev/Library/Application Support/orca/rate-limit-pty-cwd";
+
+/// hook 셸 401의 부모가 agy 400인 엔진(표의 pid는 `ps`와 생존 확인에 쓴다).
+fn agy_engine(t: &Table) -> Engine {
+    let ps = t.clone();
+    let alive = t.clone();
+    base()
+        .with_proc_info(move |pid| match pid {
+            401 => Some(ProcInfo {
+                ppid: 400,
+                tty: None,
+                args: "sh -c busypets hook".into(),
+            }),
+            _ => ps.lock().unwrap().get(&pid).map(|(_, a)| ProcInfo {
+                ppid: 1,
+                tty: None,
+                args: a.clone(),
+            }),
+        })
+        .with_alive(move |pid| alive.lock().unwrap().get(&pid).map(|(s, _)| *s))
+}
+
+fn visible(e: &Engine) -> Vec<SessionKey> {
+    e.snapshot()
+        .sessions
+        .into_iter()
+        .filter(|s| s.info.visible)
+        .map(|s| s.info.key)
+        .collect()
+}
+
+#[test]
+fn hooks_from_app_data_cwd_never_show() {
+    let t = table(&[(400, 11, "agy"), (42, 7, "claude")]);
+    let e = agy_engine(&t);
+    let probe = Path::new(ORCA_PROBE);
+    e.handle(agy_start(probe, "conv-1", 401), T0);
+    // 대화형이라고 알려 주는 연결부(Claude `cli`)도 앱 데이터 폴더면 숨긴다.
+    e.handle(claude_start(probe, "A", 42), T0);
+    ticks(&e, T0, 15);
+    assert_eq!(keys(&e).len(), 2);
+    assert!(visible(&e).is_empty());
+}
+
+#[test]
+fn hooks_from_project_cwd_still_show() {
+    let t = table(&[(400, 11, "agy"), (42, 7, "claude")]);
+    let e = agy_engine(&t);
+    e.handle(agy_start(Path::new("/r"), "conv-1", 401), T0);
+    e.handle(claude_start(Path::new("/r"), "A", 42), T0);
+    assert_eq!(visible(&e), vec![key(AgentId::Claude, "A")]);
+    // 대화형 여부를 모르는 agy는 전처럼 10초 뒤에 보인다.
+    ticks(&e, T0, 15);
+    assert_eq!(visible(&e).len(), 2);
+}
+
+/// 감시용 가짜 agy 프로세스 하나.
+struct OneAgy {
+    pid: u32,
+    cwd: PathBuf,
+}
+
+impl OpenProcs for OneAgy {
+    fn start_us(&self, pid: u32) -> Option<u64> {
+        (pid == self.pid).then_some(11)
+    }
+    fn cwd(&self, pid: u32) -> Option<PathBuf> {
+        (pid == self.pid).then(|| self.cwd.clone())
+    }
+    fn args(&self, pid: u32) -> Option<String> {
+        (pid == self.pid).then(|| "agy".to_string())
+    }
+    fn codex_tuis(&self) -> Vec<u32> {
+        Vec::new()
+    }
+}
+
+fn agy_watch(cwd: &str) -> (tempfile::TempDir, Engine) {
+    let tmp = tempfile::tempdir().unwrap();
+    let crashes = tmp.path().join("crashes");
+    std::fs::create_dir_all(&crashes).unwrap();
+    let w = OpenWatcher::new(
+        vec![OpenSource {
+            agent: AgentId::Antigravity,
+            dir: crashes.clone(),
+        }],
+        Box::new(OneAgy {
+            pid: 400,
+            cwd: PathBuf::from(cwd),
+        }),
+    );
+    let t = table(&[(400, 11, "agy")]);
+    let e = agy_engine(&t).with_open_watcher(w);
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    std::fs::write(crashes.join("crash_400_x.log"), "").unwrap();
+    (tmp, e)
+}
+
+#[test]
+fn hook_during_grace_shows_pet_at_once() {
+    let (_tmp, e) = agy_watch("/r");
+    e.tick(POLL_MS);
+    assert!(keys(&e).is_empty(), "held for the grace");
+    // 첫 프롬프트의 hook이 기다리는 사이에 왔다: 10초 기다리지 않고 감시가 찾은 펫으로 뜬다.
+    e.handle(agy_start(Path::new("/r"), "conv-1", 401), POLL_MS + 500);
+    assert_eq!(visible(&e), vec![key(AgentId::Antigravity, "pid-400")]);
+    e.tick(POLL_MS + OPEN_GRACE_MS);
+    e.tick(POLL_MS + 2 * OPEN_GRACE_MS);
+    assert_eq!(keys(&e), vec![key(AgentId::Antigravity, "pid-400")]);
+}
+
+#[test]
+fn watcher_skips_app_data_cwd() {
+    let (_tmp, e) = agy_watch(ORCA_PROBE);
+    for i in 1..=10 {
+        e.tick(i * POLL_MS);
+    }
+    assert!(keys(&e).is_empty());
+}
+
+#[test]
+fn codex_new_in_same_tui_keeps_one_pet_that_leaves_with_tui() {
+    // `/new`·`/resume`: 감시가 같은 TUI pid로 새 키를 낸다. 펫은 하나로 이어지고 TUI가 끝나면 나간다.
+    let t = table(&[(200, 11, "codex"), (7000, 5, "codex app-server --listen")]);
+    let e = engine(&t);
+    let new_id = "5aefb692-18ca-49fe-bd66-d4e62fcd62c5";
+    e.open_session(
+        opened(AgentId::Codex, CODEX_ID, Path::new("/r"), 200, 11),
+        T0,
+    );
+    e.open_session(
+        opened(AgentId::Codex, new_id, Path::new("/r"), 200, 11),
+        T0 + 10_000,
+    );
+    assert_eq!(keys(&e), vec![key(AgentId::Codex, CODEX_ID)]);
+    // 새 대화의 첫 hook(부모는 공유 데몬)도 같은 펫으로 간다.
+    e.handle(codex_prompt(Path::new("/r"), new_id, 7000), T0 + 12_000);
+    let snap = e.snapshot();
+    assert_eq!(snap.sessions.len(), 1);
+    assert_eq!(snap.sessions[0].info.state, PetState::Thinking);
+    t.lock().unwrap().remove(&200);
+    ticks(&e, T0 + 12_000, 2);
+    assert!(keys(&e).is_empty());
+}
+
+#[test]
+fn codex_hook_before_open_still_tracks_tui() {
+    // 첫 프롬프트 hook(데몬 pid)이 감시보다 먼저 왔다. 감시가 찾은 TUI pid로 생존을 본다.
+    let t = table(&[(200, 11, "codex"), (7000, 5, "codex app-server --listen")]);
+    let e = engine(&t);
+    e.handle(codex_prompt(Path::new("/r"), CODEX_ID, 7000), T0);
+    e.tick(T0 + 1_000);
+    e.open_session(
+        opened(AgentId::Codex, CODEX_ID, Path::new("/r"), 200, 11),
+        T0 + 2_000,
+    );
+    assert_eq!(keys(&e).len(), 1);
+    t.lock().unwrap().remove(&200);
+    ticks(&e, T0 + 2_000, 2);
+    assert!(keys(&e).is_empty());
 }
