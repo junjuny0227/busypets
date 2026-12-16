@@ -4,8 +4,8 @@ use std::path::Path;
 use std::time::{Duration, SystemTime};
 
 use busypets::app::{
-    DEFAULT_PET, Step, assets_dir_from, broken_config_fallback, duplicate_launch_message,
-    engine_config_changed, menu_dot_colors, overlay_pet, startup_order,
+    DEFAULT_PET, Step, after_first_wait, assets_dir_from, broken_config_fallback,
+    duplicate_launch_message, engine_config_changed, menu_dot_colors, overlay_pet, startup_order,
 };
 use busypets::l10n::Lang;
 use busypets::settings_watch::reload_if_changed;
@@ -301,4 +301,21 @@ fn broken_config_keeps_onboarded() {
     let cfg = broken_config_fallback(Some(&last));
     assert!(cfg.onboarded);
     assert_eq!(cfg.pet, "slime", "other keys are defaults");
+}
+
+#[test]
+fn alerts_wait_for_the_first_event_loop_wait() {
+    // `StartCause::Init` 안에서는 winit의 100ns 깨우기 타이머가 켜져 있어 모달 알림창이 CPU를 쓴다.
+    // 알림창을 띄울 수 있는 첫 실행 처리와 그 뒤 단계는 모두 첫 `about_to_wait` 뒤에 한다.
+    assert_eq!(
+        after_first_wait(),
+        [
+            Step::FirstRun,
+            Step::Hotkey,
+            Step::LoginItem,
+            Step::UpdateSchedule,
+        ]
+    );
+    // 순서는 startup_order의 끝 부분 그대로다.
+    assert!(startup_order().ends_with(after_first_wait()));
 }

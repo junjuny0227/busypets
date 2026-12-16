@@ -6,7 +6,7 @@ use pet_core::event::{AgentId, SessionKey};
 use pet_core::session::{PetState, SessionInfo};
 use pet_core::view::{SessionView, Snapshot};
 use pet_core::warning::ConflictView;
-use pet_render::stage::{AnimSet, HELD_DONE_FPS, Sprite, Stage};
+use pet_render::stage::{AnimSet, HELD_DONE_FPS, Sprite, Stage, duration_ms, frame_at};
 use pet_render::{PetAnim, load_effects, load_pack};
 
 const STEP_MS: u64 = 10;
@@ -414,5 +414,121 @@ fn hidden_never_wakes() {
     assert_eq!(st.next_wake_ms(), None);
     assert!(st.sprites().is_empty());
     st.set_hidden(false);
+    assert_eq!(st.next_wake_ms(), Some(boundary(now, 30)));
+}
+
+#[test]
+fn loops_are_not_marked_unless_offloaded() {
+    let (st, _) = settled(PetState::Idle);
+    assert_eq!(st.sprites()[0].loop_since, None);
+}
+
+#[test]
+fn offloaded_idle_loop_wakes_only_for_the_next_idle_event() {
+    let (mut st, now) = settled(PetState::Idle);
+    st.set_loops_offloaded(true);
+    st.step(now);
+    let sp = st.sprites()[0].clone();
+    let since = sp.loop_since.expect("멈춘 Idle 펫은 반복만 돈다");
+    // 표시 계층이 돌리는 프레임은 무대가 고르는 프레임과 같다.
+    assert_eq!(
+        sp.frame,
+        frame_at(anims().sheet(PetAnim::Idle), now - since)
+    );
+    // 12fps 경계가 아니라 다음 Idle 행동(8–20초 간격) 때 깨운다.
+    let wake = st.next_wake_ms().unwrap();
+    assert!(wake > boundary(now, 12), "wake {wake} now {now}");
+    assert!(wake <= 20_000 + SETTLE_MS, "wake {wake}");
+    // 그 시각에 산책이나 idle-hop을 시작한다. 깨지 않은 동안 걸은 것으로 치지 않으므로 그 자리에서 시작한다
+    // (순간 이동하지 않는다).
+    st.step(wake);
+    let after = st.sprites()[0].clone();
+    assert_eq!(after.x, sp.x);
+    match after.anim {
+        // 걷는 동안은 무대가 프레임을 돌린다(30fps).
+        PetAnim::Walk => {
+            assert_eq!(after.loop_since, None);
+            assert_eq!(st.next_wake_ms(), Some(boundary(wake, 30)));
+        }
+        // 제자리 idle-hop은 표시 계층이 한 번 재생하고, 무대는 끝날 때 깨운다.
+        PetAnim::IdleHop => {
+            assert_eq!(after.loop_since, Some(wake));
+            let end = wake + duration_ms(anims().sheet(PetAnim::IdleHop));
+            assert_eq!(st.next_wake_ms(), Some(end));
+            st.step(end);
+            let back = &st.sprites()[0];
+            assert_eq!((back.anim, back.loop_since), (PetAnim::Idle, Some(end)));
+        }
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn offloaded_idle_hop_plays_once_and_wakes_at_its_end() {
+    // 첫 Idle 행동이 idle-hop인 세션을 찾는다(세션 키로 시드한 결정적 난수).
+    let found = (0..64).find_map(|i| {
+        let id = format!("hop{i}");
+        let mut st = stage();
+        st.set_loops_offloaded(true);
+        st.update(&snap(vec![view(&id, PetState::Idle)], vec![]), 0);
+        let mut now = run(&mut st, 0, SETTLE_MS, |_, _| {});
+        // 앱처럼 무대가 정한 시각에만 깨운다.
+        while let Some(w) = st.next_wake_ms() {
+            now = w.max(now);
+            st.step(now);
+            let sp = st.sprites()[0].clone();
+            if sp.anim != PetAnim::Idle {
+                return (sp.anim == PetAnim::IdleHop).then_some((st, sp, now));
+            }
+        }
+        None
+    });
+    let (mut st, sp, now) = found.expect("idle-hop으로 시작하는 세션");
+    let meta = anims().sheet(PetAnim::IdleHop).clone();
+    assert!(!meta.looped);
+    assert_eq!(sp.loop_since, Some(now));
+    let end = now + duration_ms(&meta);
+    assert_eq!(st.next_wake_ms(), Some(end));
+    // 끝나기 직전까지는 마지막 프레임 전이고(표시 계층이 같은 프레임을 보인다), 끝나면 idle 반복으로 돌아온다.
+    st.step(end - 1);
+    let last = st.sprites()[0].clone();
+    assert_eq!(last.anim, PetAnim::IdleHop);
+    assert_eq!(last.frame, frame_at(&meta, end - 1 - now));
+    st.step(end);
+    let back = &st.sprites()[0];
+    assert_eq!((back.anim, back.loop_since), (PetAnim::Idle, Some(end)));
+}
+
+#[test]
+fn offloaded_busy_loop_waits_for_the_next_update() {
+    let (mut st, _) = settled(PetState::Typing);
+    st.set_loops_offloaded(true);
+    assert!(st.sprites()[0].loop_since.is_some());
+    // Idle이 아니면 시간만으로 바뀌는 일이 없다.
+    assert_eq!(st.next_wake_ms(), None);
+}
+
+#[test]
+fn offloaded_loops_keep_waiting_and_moving_pets_on_frames() {
+    // 기다리는 펫은 커서를 따라간다: 무대가 계속 그린다.
+    let (mut st, now) = settled(PetState::Waiting);
+    st.set_loops_offloaded(true);
+    assert_eq!(st.sprites()[0].loop_since, None);
+    assert_eq!(st.next_wake_ms(), Some(boundary(now, 12)));
+    // 한 펫이라도 무대가 돌리면 그 fps로 깨운다.
+    let mut st = stage();
+    st.set_loops_offloaded(true);
+    st.update(
+        &snap(
+            vec![view("a", PetState::Idle), view("b", PetState::Typing)],
+            vec![],
+        ),
+        0,
+    );
+    let now = run(&mut st, 0, 50, |_, _| {});
+    assert!(
+        st.sprites().iter().all(|s| s.loop_since.is_none()),
+        "들어오는 중"
+    );
     assert_eq!(st.next_wake_ms(), Some(boundary(now, 30)));
 }

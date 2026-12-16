@@ -170,19 +170,26 @@ pub fn compose_into(
 
     let mut mask = BodyMask::new(w, h);
     let row_len = w as usize * 4;
+    // 픽셀 아트는 같은 (color, light) 픽셀이 줄 안에 이어진다: 바로 앞 픽셀과 같으면 그 결과를 다시 쓴다.
+    let mut last_in: Option<([u8; 4], Option<[u8; 4]>)> = None;
+    let mut last_out = [0u8; 4];
     for y in 0..h {
-        let crow = next_row(&mut color, color_png)?;
+        let crow = next_row(&mut color, color_png)?.as_chunks::<4>().0;
         let lrow = match &mut glow {
-            Some((reader, path)) => Some(next_row(reader, path)?),
+            Some((reader, path)) => Some(next_row(reader, path)?.as_chunks::<4>().0),
             None => None,
         };
-        let out = &mut dst[y as usize * dst_stride..][..row_len];
-        for x in 0..w as usize {
-            let i = x * 4;
-            let c = [crow[i], crow[i + 1], crow[i + 2], crow[i + 3]];
-            let l = lrow.map(|l| [l[i], l[i + 1], l[i + 2], l[i + 3]]);
-            let [r, g, b, a] = compose_pixel(c, l, map);
-            out[i..i + 4].copy_from_slice(&[b, g, r, a]);
+        let out = dst[y as usize * dst_stride..][..row_len]
+            .as_chunks_mut::<4>()
+            .0;
+        for (x, (o, &c)) in out.iter_mut().zip(crow).enumerate() {
+            let l = lrow.map(|l| l[x]);
+            if last_in != Some((c, l)) {
+                let [r, g, b, a] = compose_pixel(c, l, map);
+                last_out = [b, g, r, a];
+                last_in = Some((c, l));
+            }
+            *o = last_out;
             if c[3] != 0 {
                 mask.set(x as u32, y);
             }
