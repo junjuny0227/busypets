@@ -1,4 +1,5 @@
 /target
+/dist
 spikes/out/
 spikes/probe/target/
 .DS_Store
