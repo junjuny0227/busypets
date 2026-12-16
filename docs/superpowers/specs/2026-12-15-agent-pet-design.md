@@ -5,6 +5,7 @@
 - 2026-12-16 변경: Gemini CLI가 종료되고 Antigravity CLI(`agy`)로 바뀌어, v1 연결부의 Gemini CLI를 Antigravity CLI로 바꿨다(사용자 승인). 고친 절: 2 목표 6, 3, 6.1, 6.2, 6.3, 6.7, 6.8, 8-6, 8-7. 근거는 2026-12-16 실측(agy 1.5.31, `agy -p`, 워크스페이스 `.agents/hooks.json`)과 공식 문서 https://antigravity.google/docs/hooks.md?tab=cli 다. 계획 1의 Gemini 관련 문장(문서 기준)은 당시 기록으로 둔다. 같은 날 리뷰 수정으로 6.3(Antigravity Stop이 남은 서브에이전트 수를 지움), 6.8(수준 "전체(경고는 수정 직후)", IDE·앱 세션, 문서 값 fixture)을 더 고쳤다. 같은 날 사용자 범위 실측(Codex·Copilot·Antigravity, 사용자 동의, 계획 2 Task 10·12 Step 0, Task 11 Step 5)으로 6.3(대화형 Codex의 에이전트 pid, Antigravity Esc 취소), 6.8(Antigravity 표 행과 설치 시점의 세 에이전트), 8-6(Codex·Antigravity 판별)을 더 고쳤다.
 - 2026-12-16 변경(2): 펫을 누르면 그 에이전트가 도는 창을 앞으로 가져오는 기능을 v1에 넣었다(사용자 결정, 전준연). 세션 정보 말풍선은 클릭이 아니라 펫 몸 위에 커서를 올렸을 때 뜬다. 고친 절: 2 목표 7과 비목표, 6.6(클릭·호버 동작, 6.6.1 클릭으로 창 가져오기). 터미널마다 창을 찾는 방법은 아직 재지 않았다(미확인). 계획 4 Task 7a Step 0에서 잰다.
 - 2026-12-16 변경(3): 계획 4 Task 7a Step 0 실측(실행자가 CLI·AppleScript로, cmux·iTerm2·Terminal.app·Orca)과 구현으로 6.6.1을 고쳤다: cmux는 CLI 대신 AppleScript, 식별 키 목록(`ORCA_TERMINAL_HANDLE`, `__CFBundleIdentifier` 추가)과 비밀값 제외, 터미널 판단 차례, 앱 활성화 방식, 대화형 Codex의 tty 규칙. 남은 미확인은 VS Code·Cursor와 Orca 밖에서 부르는 `orca terminal switch`다. 근거는 계획 4 "확인 기록"과 "변경 기록" 2026-12-16 Task 7a 행.
+- 2026-12-16 변경(4): 완료를 3초 일시 표시에서 "사용자가 확인할 때까지"로 바꿨다(사용자 결정, 전준연). 고친 절: 5.3 상태 표의 완료 행, 6.3 턴 끝과 "완료 확인".
 - 이름: `busypets`(2026-12-15 사용자 결정). 처음 쓰던 임시 이름 `agent-pet`은 같은 이름의 오픈소스(MoraLin/agent-pet, ntd4996/agentpet)와 겹쳐 바꿨다. 사용자는 이름의 중심을 충돌 감지가 아니라 에이전트 상태 표시(바쁨, 기다림, 끝남)에 두기로 했다. 이 문서 파일 이름은 기존 참조를 지키려고 그대로 둔다
 
 ## 1. 의도와 이유
@@ -95,7 +96,7 @@ AI 코딩 에이전트(Claude Code 등) 상태에 반응하는 데스크톱 펫�
 | Juggling | 살아 있는 서브에이전트 1개 | 공(작은 슬라임) 튕기기 |
 | Conducting | 살아 있는 서브에이전트 2개 이상 | 지휘봉을 흔들며 작은 슬라임들 지휘. 작은 슬라임 수 = 서브에이전트 수 |
 | 승인 대기 | 에이전트의 승인 대기 이벤트(§6.8 표: Claude Code·Codex는 PermissionRequest, Copilot은 `notification(permission_prompt)`) | 느낌표를 띄우고 마우스 커서 쪽으로 다가감 |
-| 완료 | Stop(에이전트별 응답 완료 이벤트) | 점프하며 반짝(약 3초), 그 뒤 Idle |
+| 완료 | Stop(에이전트별 응답 완료 이벤트) | 점프하며 반짝 한 번, 그 뒤 사용자가 확인할 때까지 반짝임을 남긴다(§6.3 "완료 확인"). 확인하면 Idle |
 | 에러 | PostToolUseFailure(에이전트별 도구 실패, §6.8 표. Codex에는 없다) | 찌그러짐과 머리 위 별(약 3초) |
 | 충돌 | 충돌 감지기 (§6.4) | 1단계 째려보기, 2단계 싸우기, 3단계 번개 |
 
@@ -176,7 +177,8 @@ busypets serve        # UI 없이 엔진만 띄우고 snapshot을 JSON 줄로 �
 - 서브에이전트 안의 도구 호출은 부모 세션의 펫 상태에 넣는다. Claude Code·Codex는 부모 `session_id` + `agent_id`로 온다. **Copilot은 `sessionId`가 `call_…` 값으로 온다.** 처음 보는 `sessionId`로는 절대 펫을 만들지 않고, 같은 `cwd`에서 열린 `task` 호출이 있는 Copilot 세션에 붙인다(여럿이면 가장 최근 것).
 - 같은 `session_id`의 SessionStart(`resume`, `compact`)는 기존 펫을 그대로 쓴다. Claude Code `/clear`는 SessionEnd(`clear`, 옛 id) 바로 뒤 SessionStart(`clear`, 새 id)가 오고 hook env의 `CLAUDE_PID`가 같다. 이때 펫을 새로 만들지 않고 새 id로 옮긴다. 등록하는 hook 명령은 셸(`… || true`, §8-7)을 거치므로 hook의 부모 프로세스는 셸이다. 앱은 세션마다 한 번 에이전트 pid를 정한다(Claude는 `CLAUDE_PID`, 그 밖은 부모가 셸이면 그 부모). `/clear` 이어 붙이기, 헤드리스 판별의 부모 argv, 끝난 세션 정리는 이 pid를 쓴다. 대화형 Codex(TUI 0.178)는 hook을 TUI가 아니라 여러 세션이 함께 쓰는 `codex app-server` 데몬이 띄우므로 에이전트 pid가 그 데몬이다. 데몬은 TUI가 끝나도 남아, 프로세스가 사라지면 정리하는 규칙은 대화형 Codex에 듣지 않고 SessionEnd와 시간 기반 복귀가 맡는다. `codex exec`와 Copilot(대화형·`-p`)의 에이전트 pid는 그 실행 파일이다(2026-12-16 실측).
 - Codex·Copilot 대화형은 세션 시작 이벤트가 세션을 연 때가 아니라 첫 프롬프트 때 온다. 터미널만 열어 둔 세션에는 펫이 없다. Copilot은 처음 보는 `sessionId`로 펫을 만들지 않으므로(서브에이전트 `call_…` 때문), 앱이 세션 도중에 켜지면 그 세션의 펫은 다음 프롬프트 때 생긴다.
-- **턴 끝**: Stop(응답 완료)과 함께 `Interrupt`(Claude Code·Codex의 Esc), SessionEnd도 턴 끝으로 처리해 Typing·Building·승인 대기를 끝낸다. Stop은 완료(약 3초)를 보이고, `Interrupt`는 완료 없이 바로 Idle로 간다. 열린 도구 호출은 그때 닫는다(Post 이벤트가 오지 않는다). 도구 시작 뒤 Post가 안 올 수도 있으므로(권한 거부, 다른 hook의 차단) `tool_use_id` 짝을 기다리지 않는다.
+- **턴 끝**: Stop(응답 완료)과 함께 `Interrupt`(Claude Code·Codex의 Esc), SessionEnd도 턴 끝으로 처리해 Typing·Building·승인 대기를 끝낸다. Stop은 완료를 보이고(사용자가 확인할 때까지, 아래 "완료 확인"), `Interrupt`는 완료 없이 바로 Idle로 간다. 열린 도구 호출은 그때 닫는다(Post 이벤트가 오지 않는다). 도구 시작 뒤 Post가 안 올 수도 있으므로(권한 거부, 다른 hook의 차단) `tool_use_id` 짝을 기다리지 않는다.
+- **완료 확인**(2026-12-16 사용자 결정, 전준연): 완료는 사용자가 확인할 때까지 남는다. 확인으로 보는 것은 ① 그 펫 클릭, ② 그 세션의 새 프롬프트, ③ 그 세션의 터미널 앱이 앞 앱이 되는 것(그 앱에 확인 안 된 완료 세션이 하나뿐일 때만. 여럿이면 앱 단위로는 어느 탭을 봤는지 모르므로 클릭으로 확인한다)이다. 다시 일을 시작한 이벤트(도구 시작, 서브에이전트 시작, 승인 대기)가 오면 완료는 그대로 끝난다. 30분 동안 확인이 없으면 저절로 Idle이 된다. 화면은 done 애니메이션을 한 번 재생한 뒤 idle 위에 반짝임을 낮은 fps로 얹는다. 에러는 지금처럼 일시(약 3초)다. `pet-core`는 앱이 보내는 "확인" 입력만 받고, 클릭과 앱 전환은 앱이 알아낸다.
 - **시간 기반 복귀**: 이벤트가 빠지는 경우(Copilot의 Ctrl+C는 이벤트가 하나도 없다)를 위해, 마지막 이벤트 뒤 일정 시간 조용하면 대기 상태로 돌린다. 승인 대기에도 더 긴 상한을 둔다. 시간 값(마지막 이벤트 뒤 Idle / 열린 도구 / 승인 대기)은 Claude Code·Codex 120초 / 30분 / 30분, Copilot·Antigravity 60초 / 10분 / 10분이다(계획 2 Task 3. Antigravity는 Gemini 값을 이어받았다). Copilot은 Ctrl+C에 이벤트가 없어 이 규칙이 유일한 복귀 수단이다. Antigravity도 대화형에서 실행 중인 명령을 Esc로 끊으면 Stop이 오지 않는다. 명령은 백그라운드로 계속 돌고 끝날 때 PostToolUse만 오며, 펫은 조용한 시간 60초 뒤 Idle로 돌아온다(2026-12-16 실측).
 - SessionEnd가 오면 펫이 퇴장한다(펑 하고 사라지거나 걸어 나감). 이벤트 없이 오래 조용하고 프로세스도 사라졌으면 정리한다.
 
