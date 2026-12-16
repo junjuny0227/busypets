@@ -7,7 +7,9 @@ pub enum Command {
         agent: String,
         event: Option<String>,
     },
-    /// `busypets serve`, 인자 없음(계획 4 전까지)
+    /// 인자 없음: 메뉴바 앱(macOS. 다른 OS에서는 `serve`와 같다)
+    App,
+    /// `busypets serve`
     Serve,
     /// `busypets status`
     Status,
@@ -17,7 +19,7 @@ pub enum Command {
 
 pub const USAGE: &str = "\
 usage:
-  busypets                                   run the app (for now the same as `serve`)
+  busypets                                   run the menu bar app with the pets overlay
   busypets hook --agent <id> [--event <name>]  forward a hook event from stdin (id: claude, codex, antigravity, copilot)
   busypets serve                             run the engine without UI and print snapshots as JSON lines
   busypets status                            show whether the app runs, hook installs and sessions
@@ -25,7 +27,7 @@ usage:
 
 pub fn parse(args: &[String]) -> Result<Command, String> {
     let Some((first, rest)) = args.split_first() else {
-        return Ok(Command::Serve);
+        return Ok(Command::App);
     };
     match first.as_str() {
         "hook" => parse_hook(rest),
@@ -73,7 +75,7 @@ mod tests {
 
     #[test]
     fn parses_commands() {
-        assert_eq!(p(&[]), Ok(Command::Serve));
+        assert_eq!(p(&[]), Ok(Command::App));
         assert_eq!(p(&["serve"]), Ok(Command::Serve));
         assert_eq!(p(&["status"]), Ok(Command::Status));
         assert_eq!(

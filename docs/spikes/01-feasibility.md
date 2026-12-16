@@ -1200,5 +1200,6 @@ p3부터는 **임시 `COPILOT_HOME`**(스크래치 폴더, 내용은 `{"trustedF
 | 9.2 릴리스 파이프라인 | 사용자의 다른 프로젝트 `release.yml` 흐름을 따름 | 흐름만 적음(draft 릴리스, 이름 끝 `(beta)`, 다운로드 표) | 계획 2–4 정리(S9, C3) |
 | 10 저장소 라이선스 | 사용자의 다른 프로젝트 라이선스를 예로 듦 | "후보: Apache-2.0" | 계획 2–4 정리(S10, C3) |
 | 2 목표 6, 3, 6.1–6.3, 6.7, 6.8, 8-6, 8-7 (2026-12-16) | 네 번째 에이전트 Gemini CLI(문서 기준, 수준 "경고 없음") | Antigravity CLI(`agy`). 설치 `~/.gemini/config/hooks.json`의 `busypets` 키, 수준 "전체(경고는 수정 직후)"(PostToolUse `overwriteResult`), 세션 키 `rootConversationId`, 서브에이전트는 `conversationId`가 다른 대화, 루트 Stop(`fullyIdle` true)이 남은 서브에이전트 수를 지움, 헤드리스는 부모 `agy`의 `-p`, IDE·앱 세션도 대상(미실측) | 계획 1 뒤 2026-12-16 실측(agy 1.5.31, `agy -p`)과 공식 문서. Gemini CLI 종료 |
+| 6.6 "포커스" (2026-12-16) | 후보 목록(모두 미확인) | 처음부터 `NonactivatingPanel`로 만든 NSPanel + `acceptsFirstMouse` + accessory 정책으로 해결, 시험 결과 | 5 (계획 4 Task 6) |
 
 바꾸지 않은 곳: §8의 7–10항 중 8–10항(방해 금지, 같은 브랜치 이름표, 앱 문구·README 언어)은 실험과 관계없어 그대로다. 7항은 Copilot 인자만 더했다.

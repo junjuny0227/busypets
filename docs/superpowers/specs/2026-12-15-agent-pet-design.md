@@ -4,6 +4,9 @@
 - 상태: 사용자 검토 전 초안. 계획 1(실현 가능성 실험) 결과를 반영했다(2026-12-15). 계획 2–5를 맞춘 뒤 최종 검토(2026-12-15)로 고친 곳도 있다. 바뀐 절 목록은 둘 다 `docs/spikes/01-feasibility.md` 끝의 "스펙 변경" 표에 있다.
 - 2026-12-16 변경: Gemini CLI가 종료되고 Antigravity CLI(`agy`)로 바뀌어, v1 연결부의 Gemini CLI를 Antigravity CLI로 바꿨다(사용자 승인). 고친 절: 2 목표 6, 3, 6.1, 6.2, 6.3, 6.7, 6.8, 8-6, 8-7. 근거는 2026-12-16 실측(agy 1.5.31, `agy -p`, 워크스페이스 `.agents/hooks.json`)과 공식 문서 https://antigravity.google/docs/hooks.md?tab=cli 다. 계획 1의 Gemini 관련 문장(문서 기준)은 당시 기록으로 둔다. 같은 날 리뷰 수정으로 6.3(Antigravity Stop이 남은 서브에이전트 수를 지움), 6.8(수준 "전체(경고는 수정 직후)", IDE·앱 세션, 문서 값 fixture)을 더 고쳤다. 같은 날 사용자 범위 실측(Codex·Copilot·Antigravity, 사용자 동의, 계획 2 Task 10·12 Step 0, Task 11 Step 5)으로 6.3(대화형 Codex의 에이전트 pid, Antigravity Esc 취소), 6.8(Antigravity 표 행과 설치 시점의 세 에이전트), 8-6(Codex·Antigravity 판별)을 더 고쳤다.
 - 2026-12-16 변경(2): 펫을 누르면 그 에이전트가 도는 창을 앞으로 가져오는 기능을 v1에 넣었다(사용자 결정, 전준연). 세션 정보 말풍선은 클릭이 아니라 펫 몸 위에 커서를 올렸을 때 뜬다. 고친 절: 2 목표 7과 비목표, 6.6(클릭·호버 동작, 6.6.1 클릭으로 창 가져오기). 터미널마다 창을 찾는 방법은 아직 재지 않았다(미확인). 계획 4 Task 7a Step 0에서 잰다.
+- 2026-12-16 변경(3): 계획 4 Task 7a Step 0 실측(실행자가 CLI·AppleScript로, cmux·iTerm2·Terminal.app·Orca)과 구현으로 6.6.1을 고쳤다: cmux는 CLI 대신 AppleScript, 식별 키 목록(`ORCA_TERMINAL_HANDLE`, `__CFBundleIdentifier` 추가)과 비밀값 제외, 터미널 판단 차례, 앱 활성화 방식, 대화형 Codex의 tty 규칙. 남은 미확인은 VS Code·Cursor와 Orca 밖에서 부르는 `orca terminal switch`다. 근거는 계획 4 "확인 기록"과 "변경 기록" 2026-12-16 Task 7a 행.
+- 2026-12-16 변경(4): 완료를 3초 일시 표시에서 "사용자가 확인할 때까지"로 바꿨다(사용자 결정, 전준연). 고친 절: 5.3 상태 표의 완료 행, 6.3 턴 끝과 "완료 확인".
+- 2026-12-16 변경(5): "설정…"이 `config.toml`을 텍스트 편집기로 여는 대신 macOS 설정 창(일반·에이전트·고급 탭)을 열고, 메뉴에는 자주 쓰는 항목(세션, 펫 숨기기, 방해 금지, 새 버전, 설정…, 종료)만 남겼다(사용자 결정, 전준연). 고친 절: 2 목표 5, 5.2, 5.5, 6.8(기능 수준, 설치 시점), 6.9, 8-4, 9.2(로그인 항목, 모든 연결 해제, 업데이트, hook 상태).
 - 이름: `busypets`(2026-12-15 사용자 결정). 처음 쓰던 임시 이름 `agent-pet`은 같은 이름의 오픈소스(MoraLin/agent-pet, ntd4996/agentpet)와 겹쳐 바꿨다. 사용자는 이름의 중심을 충돌 감지가 아니라 에이전트 상태 표시(바쁨, 기다림, 끝남)에 두기로 했다. 이 문서 파일 이름은 기존 참조를 지키려고 그대로 둔다
 
 ## 1. 의도와 이유
@@ -25,7 +28,7 @@ AI 코딩 에이전트(Claude Code 등) 상태에 반응하는 데스크톱 펫�
 2. 에이전트 상태를 펫 동작으로 보여준다 (§5.3 상태표).
 3. 같은 레포 안에서 겹치는 수정을 3단계로 감지하고, 펫 반응과 에이전트 경고로 알린다. **수정을 막지는 않는다.**
 4. 펫 종류를 계속 늘릴 수 있는 구조로 만든다. 첫 펫은 슬라임이다.
-5. 메뉴바 아이콘과 메뉴로 상태를 확인하고 설정한다.
+5. 메뉴바 아이콘과 메뉴로 상태를 확인하고, 메뉴의 "설정…"이 여는 설정 창에서 설정한다.
 6. **여러 코딩 에이전트를 지원한다.** v1은 Claude Code, Codex CLI, Antigravity CLI, Copilot CLI다(사용자 결정: B. 처음 고른 Gemini CLI는 2026-12-16 종료되어 그 후속인 Antigravity CLI로 바꿨다). 그 뒤 Clawd on Desk처럼 하나씩 늘린다(§6.8).
 7. 펫을 누르면 그 에이전트가 도는 창(터미널 탭, 편집기 창)을 앞으로 가져온다. 세션 정보 말풍선은 펫 위에 커서를 올리면 보인다(2026-12-16 사용자 결정, §6.6.1).
 
@@ -73,8 +76,10 @@ AI 코딩 에이전트(Claude Code 등) 상태에 반응하는 데스크톱 펫�
 
 ### 5.2 화면에 띄우는 방식
 - 전체화면 앱을 포함해 **모든 창 위에 항상** 띄운다.
-- 펫은 화면 아래를 따라 지낸다. 크기는 높이 약 60px(픽셀 2배율)이다. 이 크기는 목업에서 이의가 없었고, 나중에 설정으로 뺄 수 있다.
-- **이름표는 기본으로 켠다**. 메뉴에서 켜고 끌 수 있다.
+- 펫은 화면 아래를 따라 지낸다. 크기는 설정 창의 **펫 크기**(작게·보통·크게 = 픽셀 1·2·3배율, 높이 약 30·60·90pt)로 고르고 기본은 보통(약 60pt, 목업에서 이의가 없던 크기)이다. 픽셀 그림이 흐려지지 않게 정수 배율만 쓴다(2026-12-16 사용자 결정).
+- 이름표와 호버 말풍선의 글자는 설정 창의 **글자 크기**(작게·보통·크게) 하나로 함께 고르고, 펫 크기와 따로다. 비트맵 글꼴 Galmuri11(줄 높이 16px)을 1·2·3배로 그린다(줄 높이 16·32·48pt). 보통(2배)이 그전 모습이다(2026-12-16 사용자 결정).
+- 두 크기 모두 고르면 바로 바뀌고(다시 시작하지 않음) `config.toml`에 남는다(§6.9).
+- **이름표는 기본으로 켠다**. 설정 창에서 켜고 끌 수 있다.
 - 이름표 규칙 (제안, 이의 없음):
   - 그 레포에 에이전트가 하나뿐이면 레포 이름 (`infra`)
   - 같은 레포에 에이전트가 둘 이상이면 레포 › 브랜치 (`api-server › feat-login`). 브랜치는 git 브랜치 기준이다.
@@ -94,7 +99,7 @@ AI 코딩 에이전트(Claude Code 등) 상태에 반응하는 데스크톱 펫�
 | Juggling | 살아 있는 서브에이전트 1개 | 공(작은 슬라임) 튕기기 |
 | Conducting | 살아 있는 서브에이전트 2개 이상 | 지휘봉을 흔들며 작은 슬라임들 지휘. 작은 슬라임 수 = 서브에이전트 수 |
 | 승인 대기 | 에이전트의 승인 대기 이벤트(§6.8 표: Claude Code·Codex는 PermissionRequest, Copilot은 `notification(permission_prompt)`) | 느낌표를 띄우고 마우스 커서 쪽으로 다가감 |
-| 완료 | Stop(에이전트별 응답 완료 이벤트) | 점프하며 반짝(약 3초), 그 뒤 Idle |
+| 완료 | Stop(에이전트별 응답 완료 이벤트) | 점프하며 반짝 한 번, 그 뒤 사용자가 확인할 때까지 반짝임을 남긴다(§6.3 "완료 확인"). 확인하면 Idle |
 | 에러 | PostToolUseFailure(에이전트별 도구 실패, §6.8 표. Codex에는 없다) | 찌그러짐과 머리 위 별(약 3초) |
 | 충돌 | 충돌 감지기 (§6.4) | 1단계 째려보기, 2단계 싸우기, 3단계 번개 |
 
@@ -111,8 +116,9 @@ AI 코딩 에이전트(Claude Code 등) 상태에 반응하는 데스크톱 펫�
 목업에서 확인했다. 메뉴바에는 작은 슬라임 아이콘, 에이전트 수, 충돌 배지(`⚔ 1`)를 표시한다. 메뉴 구성은 다음과 같다.
 - 충돌 카드: 레포, 파일 › 함수, 양쪽 에이전트, "경고 보냄 · N분 전"
 - 에이전트 목록: 색 점, 도구 · 이름, 상태와 세부 내용(예: `Building · cargo test`, `승인 대기 · 0:42`)
-- 펫 종류 ▸, 에이전트 연결 ▸(에이전트별 켜기/끄기와 기능 수준), 펫 숨기기(⌥⌘P), 방해 금지(30분), ✓ 이름표 표시, ✓ 에이전트에게 충돌 경고 보내기, 설정…, 종료
-- 메뉴바는 `tray-icon`으로 만든다. 열린 메뉴의 행도 바로 갱신된다(계획 1 질문 6).
+- 펫 숨기기(⌥⌘P), 방해 금지(30분), 새 버전 x.y.z 있음(있을 때만), 설정…(⌘,), 종료. 메뉴에는 자주 쓰는 항목만 둔다. 펫 종류, 펫 크기, 글자 크기, 에이전트 연결, 이름표 표시, 충돌 경고, 로그인 시 실행, 새 버전 확인, Building 패턴, 충돌 무시 목록은 설정 창(§8-4)에 있다(2026-12-16 사용자 결정, 전준연)
+- 메뉴바는 `tray-icon`으로 만든다. 열린 메뉴의 행 내용은 바로 갱신되지만, 행 수가 바뀌는 변경(세션 생김·끝남)은 메뉴를 닫은 뒤 반영한다. 다시 만들면 열린 메뉴가 닫혔기 때문이다(2026-12-16, 계획 4 Task 8 화면 확인).
+- 에이전트 목록 행은 `<agent id> · <레포 › 브랜치> — <상태>`이고 이름표의 ` (agent)` 접미사는 빼며, 색 점은 체크 표시 열에 그린다(2026-12-16, 같은 확인).
 - **노치가 있는 맥(macOS 27)에서는 메뉴바 아이콘이 메뉴바 오버플로(`≪` 단추) 안에 숨는다.** 펼쳐도 시간이 지나면 다시 접힌다. 첫 실행 안내에 "아이콘이 안 보이면 메뉴바의 `≪`를 누르세요"를 넣는다. v1은 아이콘 말고 다른 진입점을 만들지 않는다. 대신 첫 실행 알림과, 앱이 이미 실행 중일 때 다시 열면 뜨는 "이미 실행 중" 알림에 `≪` 위치를 적는다(계획 4 Task 9, 11). 사용해 보고 불편하면 다시 정한다.
 
 ### 5.6 구현 방식
@@ -172,9 +178,12 @@ busypets serve        # UI 없이 엔진만 띄우고 snapshot을 JSON 줄로 �
   - Copilot: `subagentStart`/`subagentStop`에 id가 없으므로 세션마다 열린 `task` 호출 수(`preToolUse(task)` +1, `postToolUse(task)` −1)로 센다. `mode: background` 서브에이전트는 끝 이벤트가 없어 잡히지 않는다.
   - Antigravity: 서브에이전트 전용 이벤트가 없다. `invoke_subagent` 도구는 서브에이전트를 만들자마자 끝나므로(2026-12-16 실측) 그 짝으로 세지 않는다. 대신 서브에이전트 대화의 이벤트는 자기 `conversationId`와 최상위 대화의 `rootConversationId`를 함께 싣는다(최상위 대화에서는 둘이 같다). 그래서 세션 키는 `rootConversationId`로 잡고, `conversationId`가 다른 SessionStart/Stop을 SubagentStart/Stop으로 보며 그 안의 도구 호출은 부모 펫에 넣는다(새 펫을 만들지 않는다). 루트 Stop은 `fullyIdle`이 true일 때(모든 비동기 작업이 끝남, 공식 문서)만 응답 완료로 보므로, 그 Stop에서 남은 서브에이전트 수를 지운다. Stop 없이 끝난 서브에이전트(kill, 취소)가 남지 않게 하기 위해서다(계획 2 `TrackerConfig.stop_clears_subagents`). 다른 에이전트의 Stop은 서브에이전트 수를 지우지 않는다(background 서브에이전트).
 - 서브에이전트 안의 도구 호출은 부모 세션의 펫 상태에 넣는다. Claude Code·Codex는 부모 `session_id` + `agent_id`로 온다. **Copilot은 `sessionId`가 `call_…` 값으로 온다.** 처음 보는 `sessionId`로는 절대 펫을 만들지 않고, 같은 `cwd`에서 열린 `task` 호출이 있는 Copilot 세션에 붙인다(여럿이면 가장 최근 것).
-- 같은 `session_id`의 SessionStart(`resume`, `compact`)는 기존 펫을 그대로 쓴다. Claude Code `/clear`는 SessionEnd(`clear`, 옛 id) 바로 뒤 SessionStart(`clear`, 새 id)가 오고 hook env의 `CLAUDE_PID`가 같다. 이때 펫을 새로 만들지 않고 새 id로 옮긴다. 등록하는 hook 명령은 셸(`… || true`, §8-7)을 거치므로 hook의 부모 프로세스는 셸이다. 앱은 세션마다 한 번 에이전트 pid를 정한다(Claude는 `CLAUDE_PID`, 그 밖은 부모가 셸이면 그 부모). `/clear` 이어 붙이기, 헤드리스 판별의 부모 argv, 끝난 세션 정리는 이 pid를 쓴다. 대화형 Codex(TUI 0.178)는 hook을 TUI가 아니라 여러 세션이 함께 쓰는 `codex app-server` 데몬이 띄우므로 에이전트 pid가 그 데몬이다. 데몬은 TUI가 끝나도 남아, 프로세스가 사라지면 정리하는 규칙은 대화형 Codex에 듣지 않고 SessionEnd와 시간 기반 복귀가 맡는다. `codex exec`와 Copilot(대화형·`-p`)의 에이전트 pid는 그 실행 파일이다(2026-12-16 실측).
-- Codex·Copilot 대화형은 세션 시작 이벤트가 세션을 연 때가 아니라 첫 프롬프트 때 온다. 터미널만 열어 둔 세션에는 펫이 없다. Copilot은 처음 보는 `sessionId`로 펫을 만들지 않으므로(서브에이전트 `call_…` 때문), 앱이 세션 도중에 켜지면 그 세션의 펫은 다음 프롬프트 때 생긴다.
-- **턴 끝**: Stop(응답 완료)과 함께 `Interrupt`(Claude Code·Codex의 Esc), SessionEnd도 턴 끝으로 처리해 Typing·Building·승인 대기를 끝낸다. Stop은 완료(약 3초)를 보이고, `Interrupt`는 완료 없이 바로 Idle로 간다. 열린 도구 호출은 그때 닫는다(Post 이벤트가 오지 않는다). 도구 시작 뒤 Post가 안 올 수도 있으므로(권한 거부, 다른 hook의 차단) `tool_use_id` 짝을 기다리지 않는다.
+- 같은 `session_id`의 SessionStart(`resume`, `compact`)는 기존 펫을 그대로 쓴다. Claude Code `/clear`는 SessionEnd(`clear`, 옛 id) 바로 뒤 SessionStart(`clear`, 새 id)가 오고 hook env의 `CLAUDE_PID`가 같다. 이때 펫을 새로 만들지 않고 새 id로 옮긴다. 등록하는 hook 명령은 셸(`… || true`, §8-7)을 거치므로 hook의 부모 프로세스는 셸이다. 앱은 세션마다 한 번 에이전트 pid를 정한다(Claude는 `CLAUDE_PID`, 그 밖은 부모가 셸이면 그 부모). `/clear` 이어 붙이기, 헤드리스 판별의 부모 argv, 끝난 세션 정리는 이 pid를 쓴다. 대화형 Codex(TUI 0.178)는 hook을 TUI가 아니라 여러 세션이 함께 쓰는 `codex app-server` 데몬이 띄우므로 에이전트 pid가 그 데몬이다. 데몬은 TUI가 끝나도 남으므로 이 데몬 pid로는 끝난 세션을 정리하지 않는다(아래 "세션 열림"의 감시가 찾은 Codex 세션만 TUI pid로 정리한다). `codex exec`와 Copilot(대화형·`-p`)의 에이전트 pid는 그 실행 파일이다(2026-12-16 실측).
+- **세션 열림**(2026-12-16 사용자 결정, 전준연): Codex·Copilot·Antigravity의 대화형 SessionStart hook은 첫 프롬프트 때 온다. 앱은 세션을 연 순간 각 에이전트가 남기는 파일(Codex `~/.codex/tui-thread-reference-capabilities/<세션 id>`와 그보다 먼저 시작한 `codex` 프로세스, Copilot `~/.copilot/session-state/<세션 id>/inuse.<pid>.lock`과 `workspace.yaml`, Antigravity `~/.gemini/antigravity-cli/crashes/crash_<pid>_*.log`)을 2초마다 보고 펫을 먼저 띄운다. 그 뒤 hook 이벤트는 같은 펫으로 간다. Antigravity는 첫 프롬프트 전에 대화 id가 없어 `pid-<pid>` 키로 띄우고, 같은 agy pid의 첫 hook을 그 펫에 이어 붙인다. Antigravity `/clear`는 이벤트가 없고 다음 프롬프트에 새 `conversationId`로 SessionStart가 같은 pid에서 오므로 같은 펫을 이어 쓴다. 앱을 켜기 전에 연 세션과 헤드리스 실행(`-p`, `codex exec`, 명령줄로 거름)에는 이 규칙을 쓰지 않는다. Codex 세션 안의 `/new`·`/resume`은 실측하지 않아 새 세션의 펫은 첫 프롬프트 때 생긴다.
+- **끝난 세션 정리**(2026-12-16): 펫은 SessionEnd를 받거나, 앱이 세션의 에이전트 프로세스가 끝난 것을 확인하면 나간다. 앱은 1초마다 프로세스를 띄우지 않고(`proc_pidinfo`) 확인하며, 두 번 이어서 없거나 시작 시각이 다르면(pid 재사용) 끝난 것으로 본다. SessionEnd가 없는 Antigravity와 탭을 그냥 닫은 세션 때문이다. 대화형 Codex hook의 데몬 pid와 hook 셸 pid는 확인하지 않는다. pid를 모르는 세션은 전처럼 30분 규칙이 맡는다.
+- Copilot은 처음 보는 `sessionId`로 펫을 만들지 않으므로(서브에이전트 `call_…` 때문), 앱이 세션 도중에 켜지면 그 세션의 펫은 다음 프롬프트 때 생긴다.
+- **턴 끝**: Stop(응답 완료)과 함께 `Interrupt`(Claude Code·Codex의 Esc), SessionEnd도 턴 끝으로 처리해 Typing·Building·승인 대기를 끝낸다. Stop은 완료를 보이고(사용자가 확인할 때까지, 아래 "완료 확인"), `Interrupt`는 완료 없이 바로 Idle로 간다. 열린 도구 호출은 그때 닫는다(Post 이벤트가 오지 않는다). 도구 시작 뒤 Post가 안 올 수도 있으므로(권한 거부, 다른 hook의 차단) `tool_use_id` 짝을 기다리지 않는다.
+- **완료 확인**(2026-12-16 사용자 결정, 전준연): 완료는 사용자가 확인할 때까지 남는다. 확인으로 보는 것은 ① 그 펫 클릭, ② 그 세션의 새 프롬프트, ③ 그 세션의 터미널 앱이 앞 앱이 되는 것(그 앱에 확인 안 된 완료 세션이 하나뿐일 때만. 여럿이면 앱 단위로는 어느 탭을 봤는지 모르므로 클릭으로 확인한다)이다. 다시 일을 시작한 이벤트(도구 시작, 서브에이전트 시작, 승인 대기)가 오면 완료는 그대로 끝난다. 30분 동안 확인이 없으면 저절로 Idle이 된다. 화면은 done 애니메이션을 한 번 재생한 뒤 idle 위에 반짝임을 낮은 fps로 얹는다. 에러는 지금처럼 일시(약 3초)다. `pet-core`는 앱이 보내는 "확인" 입력만 받고, 클릭과 앱 전환은 앱이 알아낸다.
 - **시간 기반 복귀**: 이벤트가 빠지는 경우(Copilot의 Ctrl+C는 이벤트가 하나도 없다)를 위해, 마지막 이벤트 뒤 일정 시간 조용하면 대기 상태로 돌린다. 승인 대기에도 더 긴 상한을 둔다. 시간 값(마지막 이벤트 뒤 Idle / 열린 도구 / 승인 대기)은 Claude Code·Codex 120초 / 30분 / 30분, Copilot·Antigravity 60초 / 10분 / 10분이다(계획 2 Task 3. Antigravity는 Gemini 값을 이어받았다). Copilot은 Ctrl+C에 이벤트가 없어 이 규칙이 유일한 복귀 수단이다. Antigravity도 대화형에서 실행 중인 명령을 Esc로 끊으면 Stop이 오지 않는다. 명령은 백그라운드로 계속 돌고 끝날 때 PostToolUse만 오며, 펫은 조용한 시간 60초 뒤 Idle로 돌아온다(2026-12-16 실측).
 - SessionEnd가 오면 펫이 퇴장한다(펑 하고 사라지거나 걸어 나감). 이벤트 없이 오래 조용하고 프로세스도 사라졌으면 정리한다.
 
@@ -220,14 +229,14 @@ busypets serve        # UI 없이 엔진만 띄우고 snapshot을 JSON 줄로 �
 
 ### 6.6 화면 (macOS)
 - 오버레이 창: v1은 **주 모니터**만 지원한다. 화면 아래쪽 띠 모양의 투명하고 테두리 없는 창이다.
-  - 펫 높이와 효과 높이를 포함해 약 200px이다. 승인 대기 펫이 커서 쪽으로 다가가는 범위는 이 띠 안으로 한정한다.
+  - 띠 높이는 펫 크기와 글자 크기로 정한다(한 곳, `overlay_view::band_height_pt`): 펫·이펙트 그림 전체와, 가장 높은 머리 위에 이름표 3줄이나 세 줄 말풍선 중 큰 쪽이 들어가는 높이다. 펫·글자가 보통·보통이면 212pt(그전 고정 200pt), 작게·작게 107pt, 크게·크게 317pt다(2026-12-16). 크기를 바꾸면 창을 새 높이로 옮기고 클릭 통과·호버 판정도 새 자리로 바로 다시 한다. 승인 대기 펫이 커서 쪽으로 다가가는 범위는 이 띠 안으로 한정한다.
 - 창 레벨과 동작(`objc2`로 NSWindow 직접 설정, 계획 1 질문 5에서 확인):
   - 레벨 `NSScreenSaverWindowLevel`(1000). 전체화면 앱, 모든 Space, Mission Control, Dock(자동 가리기 켬·끔) 위에서 보였다.
   - collectionBehavior: `canJoinAllSpaces | fullScreenAuxiliary | stationary | ignoresCycle`. `hasShadow = false`, `opaque = false` + 투명 배경, `hidesOnDeactivate = false`. 띄울 때는 `orderFrontRegardless`(앱을 활성화하지 않음).
   - 앱 활성화 정책은 accessory다. Dock 아이콘이 없다. winit 0.30은 기본으로 `Regular` 정책과 `activateIgnoringOtherApps(true)`를 걸고, `set_visible(true)`가 `makeKeyAndOrderFront`를 부른다. 그래서 `with_activation_policy(Accessory)`, `with_activate_ignoring_other_apps(false)`, `with_default_menu(false)`를 걸고, 창은 보이지 않게 만든 뒤 `orderFrontRegardless`로 띄운다.
 - **클릭 통과**: 기본은 통과한다. 커서가 펫의 **몸(color 층) 알파**가 0이 아닌 픽셀 위에 있을 때만 클릭을 받는다(창이 클릭을 받을지 토글. winit 창이면 `set_cursor_hittest`, objc2 NSPanel이면 `setIgnoresMouseEvents`). glow는 프레임 사각형의 대부분을 덮으므로 합성 시트 알파로 판정하면 펫 둘레 빈 곳의 클릭까지 가로챈다. 커서 위치는 winit 커서 이벤트에 기대지 않고 `NSEvent.mouseLocation`을 띠 안에서 30Hz, 밖에서 4Hz, 그리고 프레임마다 읽는다.
-- **펫 클릭이 다른 앱의 포커스를 뺏으면 안 된다(계획 4의 차단 문제).** 계획 1에서 기본 창과, 만든 뒤 `object_setClass`로 바꾼 NSPanel 둘 다 펫을 누르면 앞 앱이 되어 사용자가 치던 글자를 잃었다. 계획 4는 다음 후보(모두 미확인)를 같은 시험(타이핑 중 펫 클릭 → 바로 친 글자가 원래 창에 들어가는지)으로 확인해 하나를 쓴다: 처음부터 `nonactivatingPanel` 스타일로 만든 NSPanel, `acceptsFirstMouse`, `becomesKeyOnlyIfNeeded`, 그리고 이들과 accessory 정책의 조합. **`object_setClass`로 창 클래스를 바꾸는 방법은 쓰지 않는다**(winit의 KVO 관찰을 지울 수 없어 종료 때 crash).
-- 펫 클릭과 호버(2026-12-16 사용자 결정): 펫 몸을 한 번 누르면 그 에이전트가 도는 창을 앞으로 가져온다(§6.6.1). 충돌 상태의 펫도 같다. 펫 몸 위에 커서를 올리면 잠시 뒤(약 0.4초) 그 세션 정보 말풍선이 뜨고, 커서가 펫과 말풍선을 떠나면 닫힌다. 말풍선에는 레포, 브랜치, 상태, 마지막 도구가 들어간다. 호버는 클릭 통과에 쓰는 커서 폴링으로 판정한다. 말풍선 클릭은 그 펫 클릭과 같다. 이때도 오버레이 창은 key 창이나 앞 앱이 되지 않는다. 앞으로 오는 것은 에이전트의 앱이다.
+- **펫 클릭이 다른 앱의 포커스를 뺏으면 안 된다(계획 4의 차단 문제).** 계획 1에서 기본 창과, 만든 뒤 `object_setClass`로 바꾼 NSPanel 둘 다 펫을 누르면 앞 앱이 되어 사용자가 치던 글자를 잃었다. 계획 4는 다음 후보(모두 미확인)를 같은 시험(타이핑 중 펫 클릭 → 바로 친 글자가 원래 창에 들어가는지)으로 확인해 하나를 쓴다: 처음부터 `nonactivatingPanel` 스타일로 만든 NSPanel, `acceptsFirstMouse`, `becomesKeyOnlyIfNeeded`, 그리고 이들과 accessory 정책의 조합. **`object_setClass`로 창 클래스를 바꾸는 방법은 쓰지 않는다**(winit의 KVO 관찰을 지울 수 없어 종료 때 crash). 계획 4에서 처음부터 `NonactivatingPanel`로 만든 NSPanel(`canBecomeKeyWindow` NO) + `acceptsFirstMouse` + accessory 정책으로 해결했다. 시험: 타이핑 중 펫 클릭 → 이어 친 글자가 원래 창에 들어감, 클릭 전후 `lsappinfo front` 같음(2026-12-16, macOS 27.2.1).
+- 펫 클릭과 호버(2026-12-16 사용자 결정): 펫 몸을 한 번 누르면 그 에이전트가 도는 창을 앞으로 가져온다(§6.6.1). 충돌 상태의 펫도 같다. 펫 몸 위에 커서를 올리면 잠시 뒤(약 0.4초) 그 세션 정보 말풍선이 뜨고, 커서가 펫과 말풍선을 떠나면 닫힌다. 말풍선에는 이름표에 없는 것만 넣는다(2026-12-16 사용자 결정): 첫 줄 `상태 · 마지막 도구`, 둘째 줄 `<agent id> · <브랜치>`(agent id는 메뉴 행과 같은 `claude`·`codex`·`copilot`·`antigravity`. git이 아닌 폴더면 agent id만, detached HEAD는 `(detached)`). 이름표를 끄면 이름(이름표 글자)을 첫 줄에 더한다. 말풍선 글자 크기는 이름표와 같다(§5.2 글자 크기). 호버는 클릭 통과에 쓰는 커서 폴링으로 판정한다. 말풍선 클릭은 그 펫 클릭과 같다. 이때도 오버레이 창은 key 창이나 앞 앱이 되지 않는다. 앞으로 오는 것은 에이전트의 앱이다.
 - 펫 배치: 화면 아래에 고르게 퍼진다. Idle일 때는 조금씩 돌아다닌다. 승인 대기 펫은 커서의 x 위치 쪽으로 가고, 충돌한 두 펫은 서로에게 간다.
 - 렌더링: 필요할 때만 다시 그린다. 애니메이션 중일 때만 프레임 타이머를 돌리고, 펫이 하나도 없으면 멈춘다.
   - 방식(계획 1 질문 7): 펫마다 CALayer 하나를 두고, 그 펫의 현재 상태 시트를 IOSurface 하나에 담아 `contents`로 준다. 매 프레임 `contentsRect`와 `frame`만 바꾸고, 모두 한 `CATransaction`에 넣어 암묵 애니메이션을 끈다. 확대 필터는 `kCAFilterNearest`, 위치는 물리 픽셀에 맞춘다. 펫 7마리 12fps에서 CPU 0.42–0.78%였다.
@@ -235,22 +244,26 @@ busypets serve        # UI 없이 엔진만 띄우고 snapshot을 JSON 줄로 �
 
 #### 6.6.1 클릭으로 창 가져오기
 
-2026-12-16 사용자 결정(전준연)으로 v1에 넣었다. 아래에서 "미확인"으로 적은 것은 아직 재지 않은 것이고, 계획 4 Task 7a Step 0에서 잰다.
+2026-12-16 사용자 결정(전준연)으로 v1에 넣었다. 값과 방법은 계획 4 Task 7a Step 0 실측(2026-12-16, cmux 0.65.2, iTerm2 3.7.9, Terminal.app 488.9, Orca 1.4.309)으로 정했다. 아래에서 "미확인"으로 남긴 것은 아직 재지 않은 것이다.
 
-- **식별값 모으기**: hook은 에이전트가 돌던 터미널의 환경 변수를 물려받는다. `pet-ipc`의 `FORWARDED_ENV`에 터미널 식별 키를 더한다: `TERM_PROGRAM`, `TERM_PROGRAM_VERSION`, `ITERM_SESSION_ID`, `TERM_SESSION_ID`, `CMUX_WORKSPACE_ID`, `CMUX_SURFACE_ID`, Orca 터미널 id 변수(이름 미확인). VS Code 계열은 `TERM_PROGRAM=vscode`만 쓰고 `VSCODE_*`는 넣지 않는다. 엔진은 세션마다 처음 본 식별값, 에이전트 pid의 tty, 에이전트 pid에서 부모를 따라 올라가 처음 만나는 GUI 앱의 pid와 번들 ID를 한 번 정해 둔다. GUI 앱 판정(`NSRunningApplication`)은 앱이 함수로 넘겨 주고, `serve`처럼 화면이 없으면 비워 둔다. `pet-core`는 넘겨받은 값을 저장만 하고 프로세스나 파일을 보지 않는다. 이 조회는 hook에 답한 뒤 이벤트 작업 스레드에서 세션당 한 번 한다(hook 응답을 늦추지 않는다).
+- **식별값 모으기**: hook은 에이전트가 돌던 터미널의 환경 변수를 물려받는다. `pet-ipc`의 `TERMINAL_ENV`가 터미널 식별 키 목록이고(`FORWARDED_ENV`는 헤드리스 판별 키와 이 목록을 합친 것), 다음 8개다: `TERM_PROGRAM`, `TERM_PROGRAM_VERSION`, `ITERM_SESSION_ID`, `TERM_SESSION_ID`, `CMUX_WORKSPACE_ID`, `CMUX_SURFACE_ID`, `ORCA_TERMINAL_HANDLE`, `__CFBundleIdentifier`. `__CFBundleIdentifier`는 실측에서 매번 그 터미널 앱의 번들 ID였다. VS Code 계열은 `TERM_PROGRAM=vscode`만 쓰고 `VSCODE_*`는 넣지 않는다. **비밀값은 넘기지 않는다**: cmux `CMUX_SOCKET_CAPABILITY`, Orca `ORCA_AGENT_HOOK_TOKEN`·`ORCA_AGENT_LAUNCH_TOKEN` 등 토큰류는 목록에 없다. 엔진은 세션마다 처음 본 식별값, 에이전트 pid의 tty, 에이전트 pid에서 부모를 따라 올라가(최대 32단계) 처음 만나는 GUI 앱의 pid와 번들 ID를 정해 둔다. GUI 앱 판정(`NSRunningApplication`, regular 정책만)은 앱이 함수로 넘겨 주고, `serve`처럼 화면이 없으면 비워 둔다. `pet-core`는 넘겨받은 값을 저장만 하고 프로세스나 파일을 보지 않는다. 이 조회는 hook에 답한 뒤 이벤트 작업 스레드에서 한다(hook 응답을 늦추지 않는다).
+  - 부모 사슬: cmux·Terminal.app은 직계 부모, iTerm2는 `iTermServer` 데몬을 한 번 거쳐 GUI 앱에 닿는다. Orca는 셸의 사슬이 `orca-terminal-host` 데몬(ppid 1)에서 끝나 GUI 앱에 닿지 않는다.
+- **터미널 판단**: 프로세스 사슬의 GUI 앱 → `__CFBundleIdentifier` → `TERM_PROGRAM` 차례로 터미널을 정하고(`TERM_PROGRAM=ghostty`는 CMUX 키가 있을 때만 cmux), **그 터미널의 키만 믿는다**. 다른 터미널의 키가 새어 들어올 수 있기 때문이다(Orca에서 띄운 Terminal.app 셸에 `ORCA_*`가 Orca 값 그대로 남았다). GUI 앱과 환경 변수가 서로 다른 터미널을 가리키면 환경 변수 식별값은 버린다. 값은 형식 검사(영숫자와 `-_:`, tty, 번들 ID)를 통과해야 쓴다.
 - **창 찾는 방법**(앞에서부터, 식별값이 있는 첫 방법을 쓰고 실패하면 다음으로 간다):
-  1. cmux: `cmux select-workspace --workspace <CMUX_WORKSPACE_ID>` 뒤 `cmux focus-panel --panel <CMUX_SURFACE_ID>`, 그리고 cmux 앱을 앞으로. 인자 이름 미확인.
-  2. iTerm2: AppleScript로 `ITERM_SESSION_ID`의 `:` 뒤 값(`w0t0p0:<UUID>`의 UUID)과 `unique id`가 같은 세션을 찾아 그 탭과 창을 고르고 앱을 활성화한다. 값이 없으면 세션의 `tty`로 찾는다.
-  3. Terminal.app(`TERM_PROGRAM=Apple_Terminal`): AppleScript로 `tty`가 에이전트 tty(`/dev/ttys…`)와 같은 탭을 `selected`로, 그 창을 `index 1`로 두고 활성화한다.
-  4. Orca: `orca terminal switch`에 Step 0에서 잰 id를 준다. 변수 이름과 인자 미확인.
-  5. VS Code·Cursor(`TERM_PROGRAM=vscode`, 둘은 조상 앱의 번들 ID로 가른다): 편집기 CLI로 세션의 worktree 루트를 열어 그 폴더의 창을 앞으로 가져온다(`code`·`cursor`, 열린 창을 찾는 인자 미확인). 창 단위까지만 가고, 터미널 패널은 고르지 못한다. 새 창이 열리는 경우가 있으면 이 방법을 쓰지 않는다.
-  6. 그 밖: 조상 GUI 앱을 활성화한다(`NSRunningApplication`).
+  1. cmux: AppleScript `focus (first terminal whose id is "<CMUX_SURFACE_ID>")` 뒤 앱 활성화. AppleScript의 tab id가 `CMUX_WORKSPACE_ID`, terminal id가 `CMUX_SURFACE_ID`이고 두 값이 다 있어야 한다. cmux CLI(`select-workspace` 등)는 cmux 밖에서 시작한 프로세스를 거부하므로 쓰지 않는다.
+  2. iTerm2(AppleScript 앱 이름 `"iTerm"`): `ITERM_SESSION_ID`(`w0t0p0:<UUID>`)의 `:` 뒤 UUID와 `unique id`가 같은(값이 없으면 `tty`가 같은) 세션을 모든 창·탭에서 찾아 `activate`한 뒤 그 창·탭·세션을 고른다(고른 뒤 `activate`하면 마지막 key 창이 앞으로 왔다, Task 7a Step 4).
+  3. Terminal.app(`TERM_PROGRAM=Apple_Terminal`): `TERM_SESSION_ID`는 AppleScript로 읽을 수 없어 tty로 찾는다. `activate` → `tty`가 에이전트 tty(`/dev/ttys…`)인 탭을 `selected` → 그 창 `index` 1. 활성화 전에 `index`를 바꾸면 듣지 않는다.
+  4. Orca: `ORCA_TERMINAL_HANDLE`(`term_<UUID>`)로 앱 번들 안의 `orca terminal switch --terminal <handle>`을 부른 뒤 번들 ID로 앱을 활성화한다. Orca 밖 프로세스에서도 CLI가 듣고 `switch`가 그 탭을 앞에 띄웠다(Task 7a Step 4, 실패하면 앱 활성화로 간다).
+  5. VS Code·Cursor(`TERM_PROGRAM=vscode`, 둘은 번들 ID로 가른다): 번들 안 `code`·`cursor` CLI로 세션의 worktree 루트(없으면 cwd)를 열어 그 폴더의 창을 앞으로 가져온다(`-r`는 열려 있지 않은 폴더면 앞 창의 폴더를 바꾸므로 쓰지 않는다). 창 단위까지만 가고, 터미널 패널은 고르지 못한다. 이미 열린 폴더면 새 창을 열지 않고 그 창이 앞으로 왔다(VS Code, Task 7a Step 4). Cursor는 미확인.
+  6. 그 밖: 조상 GUI 앱(없으면 검사를 통과한 `__CFBundleIdentifier`의 실행 중 앱)을 활성화한다.
   - 아무것도 모르면 아무것도 하지 않고 말풍선만 잠깐(약 3초) 보여 준다.
+  - 앱 활성화: 선택·포커스 명령만으로는 앱이 앞으로 오지 않아(실측) 방법마다 활성화를 붙인다. AppleScript 방법은 같은 스크립트의 `activate`, 그 밖은 메인 스레드에서 `NSRunningApplication activateWithOptions`를 부른다. accessory 앱의 활성화가 협조적 활성화(macOS 14부터)에 막히는지는 busypets.app에서 미확인이다(계획 4 Task 7a Step 4).
+  - AppleScript 소스는 고정하고 값은 `osascript`의 `on run argv` 인자로만 넘긴다. CLI는 셸 없이 절대 경로와 argv로 부른다.
 - **알려진 한계**:
-  - AppleScript는 대상 앱마다 macOS 자동화(Automation) 권한이 한 번 필요하다. 첫 클릭에 시스템 창이 뜨고, 거부하면 앱 활성화로 내려간다. `Info.plist`에 `NSAppleEventsUsageDescription`을 넣는다.
-  - 비활성 앱(accessory, 창이 key가 되지 않음)이 다른 앱을 활성화할 수 있는지는 미확인이다(macOS 14부터 협조적 활성화). 계획 4 Task 7a Step 0에서 `NSRunningApplication.activate`, AppleScript `activate`, `NSWorkspace` 열기를 비교한다.
-  - 대화형 Codex의 hook은 공유 `codex app-server` 데몬이 띄우므로(§6.3) 환경 변수는 그 데몬을 처음 띄운 터미널의 값이다. Codex는 클릭할 때 cwd가 세션 cwd와 같은 `codex` 프로세스(TUI)를 찾아 그 tty와 조상 앱으로 고르고, 환경 변수 식별값은 그 조상 앱과 같은 터미널일 때만 힌트로 쓴다. TUI가 여럿이거나 없으면 앱 활성화로 내려간다.
-  - VS Code·Cursor의 터미널 패널은 고르지 못한다(창까지만).
+  - AppleScript는 대상 앱마다 macOS 자동화(Automation) 권한이 한 번 필요하다. 첫 클릭에 시스템 창이 뜨고, 거부(-1743)하면 다음 방법으로 내려간다. `Info.plist`에 `NSAppleEventsUsageDescription`을 넣는다. 실측에서는 osascript를 띄운 쪽이 이미 허용을 가져 창이 뜨지 않았고, busypets.app 기준 창은 미확인이다.
+  - 대화형 Codex의 hook은 공유 `codex app-server` 데몬이 띄우므로(§6.3) 환경 변수와 tty는 그 데몬을 처음 띄운 탭의 값이다. Codex는 클릭할 때 cwd가 세션 cwd와 같은 `codex` 프로세스(TUI)를 찾아 그 pid, tty, 조상 앱으로 바꾼다. 데몬 환경 변수의 탭 식별값은 **TUI의 tty가 엔진이 기록한(데몬의) tty와 같을 때만** 남기고, 다르면 `TERM_PROGRAM`·`__CFBundleIdentifier`만 남긴다(같은 앱의 다른 탭일 수 있기 때문. 그러면 iTerm2·Terminal.app은 TUI tty로 찾고, cmux·Orca는 앱 활성화). TUI가 여럿이거나 없으면 앱 활성화로 내려간다.
+  - VS Code·Cursor의 터미널 패널은 고르지 못한다(창까지만). 두 편집기의 실제 환경 변수와 부모 사슬은 미확인이다(VS Code는 앱 소스만 읽었고 Cursor는 실측 맥에 없었다).
+- 변경(2026-12-16, 계획 4 Task 7a Step 0): 처음 정한 cmux CLI(`select-workspace`/`focus-panel`)를 AppleScript로 바꿨고, Orca 변수 이름(`ORCA_TERMINAL_HANDLE`), `__CFBundleIdentifier`, 터미널 판단 차례, 활성화 방식을 정했다. Codex 규칙은 "조상 앱이 같은 터미널일 때만 남긴다"에서 "TUI tty가 기록된 tty와 같을 때만 남긴다"로 고쳤다(같은 앱의 다른 탭을 앞으로 가져오는 문제, 리뷰).
 
 ### 6.7 공통 코드와 플랫폼 코드 분리
 ```
@@ -293,7 +306,7 @@ crates/
   | 컨텍스트 압축 | PreCompact → SessionStart(compact) | PreCompact → PostCompact | preCompact(끝 이벤트 없음) | 없음 |
 
 - hook 명령에는 에이전트 id를 인자로 넣는다. 환경 변수로 에이전트를 추측하지 않는다(Copilot도 hook 환경에 `CLAUDE_PROJECT_DIR`을 넣는다). Copilot은 camelCase payload에 이벤트 이름이 없으므로 이벤트 이름도 인자로 넣는다(§6.1).
-- **기능 수준**: 에이전트마다 되는 범위가 다르다. 연결부는 자기 수준을 선언하고, 메뉴의 에이전트 목록에 표시한다.
+- **기능 수준**: 에이전트마다 되는 범위가 다르다. 연결부는 자기 수준을 선언하고, 설정 창의 에이전트 탭에 표시한다.
 
 | 수준 | 조건 | 되는 것 |
 |---|---|---|
@@ -312,14 +325,14 @@ crates/
   | Copilot CLI | 전체 | 끊기(Ctrl+C)에 이벤트가 없어 시간 기반 복귀에 기댄다(§6.3). 압축 끝 이벤트 없음. background 서브에이전트는 끝 이벤트가 없다. 서브에이전트 도구 호출은 `call_…` sessionId라 추정으로 붙인다(§6.3). 경고 필드가 문서화가 덜 됐다(§6.2) |
   | Antigravity CLI | 전체(경고는 수정 직후, §6.2) | **승인 대기**: 이벤트가 없다. 세션 끝·컨텍스트 압축 이벤트가 없어 세션 끝은 시간 기반 복귀(§6.3)와 프로세스 정리에 기댄다. 서브에이전트 전용 이벤트가 없다(§6.3). 실패 전용 이벤트 없이 PostToolUse `error`로 본다. 실측은 `agy -p`와 사용자 범위 대화형 `agy -i`(1.5.31)로 했다. 명령 승인 창이 떠 있는 동안에도 이벤트가 없다. 대화형 Esc 취소에는 Stop이 오지 않아 시간 기반 복귀에 기댄다(§6.3). 취소(`USER_CANCELED`)와 에러(`ERROR`) Stop은 만들지 못해, 그 fixture는 측정한 Stop에서 `terminationReason`만 문서 값으로 바꾼 것이다(대응은 문서 기준) |
 - **헤드리스 판별**(§8-6)은 연결부마다 한다.
-- **설치 시점**: 앱이 첫 실행 때 **컴퓨터에 설치된 에이전트만** 찾아서 목록으로 보여주고, 사용자가 고른 것만 연결한다(§9.2). 나중에 메뉴의 "에이전트 연결 ▸"에서 켜고 끈다.
+- **설치 시점**: 앱이 첫 실행 때 **컴퓨터에 설치된 에이전트만** 찾아서 목록으로 보여주고, 사용자가 고른 것만 연결한다(§9.2). 연결 버튼은 클릭해야만 눌린다(Return으로 눌리지 않고, Esc는 "나중에"). 알림이 키 입력을 가져가는 동안 다른 창에 치던 Return이 설정 파일을 바꾸는 일을 막기 위해서다(2026-12-16, 계획 4 Task 12 사고). 나중에 설정 창의 에이전트 탭에서 켜고 끈다(§8-4).
   - Codex: 사용자 범위 `~/.codex/hooks.json`에 넣어도 hook마다 신뢰가 필요하다. 새 hook이 있으면 Codex 세션을 열 때 "Hooks need review" 창이 뜬다. 안내에는 "`Source`가 busypets인 hook만 신뢰"(사용자의 다른 hook까지 신뢰하지 않게)를 적는다. 실측(2026-12-16, 0.178)에서 이 창의 `1. Review hooks`는 hook마다 `Source  User config - ~/.codex/hooks.json`을 보이고 `t`로 하나씩 신뢰한다. 사용자 범위 hook과 셸 문법은 그대로 돈다. 신뢰 해시를 busypets이 직접 써 넣지 않는다(규칙이 문서에 없음). 신뢰는 명령의 해시로 기록되므로, 앱을 옮겨 hook 명령이 바뀌면 다시 신뢰해야 한다. 신뢰가 없으면 Codex는 경고 없이 그 hook을 건너뛴다. 그래서 앱이 위치가 바뀐 것을 보고 다시 설치하면 이 안내를 알림창으로 다시 보여 준다(계획 4 Task 9).
   - Copilot: 사용자 범위 `~/.copilot/hooks/busypets.json`(camelCase 형식)에 넣는다. 저장소 범위는 폴더 신뢰가 필요해 쓰지 않는다. 사용자 범위는 신뢰하지 않은 폴더의 대화형(세션 한정 신뢰)과 `-p`에서 모두 돌았고 `trustedFolders`를 쓰지 않았다(2026-12-16 실측). `notification`을 꼭 등록한다(승인 대기).
   - Antigravity: 사용자 범위 `~/.gemini/config/hooks.json`에 넣는다. 최상위 키가 hook 이름이고, busypets는 `"busypets"` 키 하나 아래에 모든 이벤트를 둔다(지울 때 그 키만 뺀다). 이 파일은 Antigravity CLI·IDE·앱이 함께 쓴다. 그래서 연결하면 IDE·앱의 에이전트 세션도 펫과 경고 대상이 된다. IDE·앱의 payload는 재지 않았다. 워크스페이스 범위 `.agents/hooks.json`은 폴더 신뢰가 필요해 쓰지 않는다. `~/.gemini/antigravity-cli/settings.json`의 hook은 읽히지 않았다. hook은 `sh -c "<명령>"`으로 돈다(부모는 sh, 그 부모가 agy). 실측에서 hook 프로세스의 cwd는 `.agents` 폴더였으므로 레포는 payload `cwd`로 찾는다. hook 환경 변수는 걸러지지 않고(`BUSYPETS_DATA_DIR`가 전달됨) `ANTIGRAVITY_CONVERSATION_ID`가 들어온다(모두 2026-12-16 실측). 사용자 범위 hook은 대화형 `agy`에서도 돌고, 수정 직후 경고를 agy가 그대로 인용했다. 신뢰하지 않은 폴더에서는 신뢰 창에 답하기 전에 cwd가 `~/.gemini/antigravity-cli/brain/<conversationId>/scratch`인 이벤트가 온다. 이 cwd의 이벤트는 무시한다(펫을 만들지 않는다, 2026-12-16 실측).
 - **이후 추가 후보**: Cursor, opencode(플러그인 방식), Kiro, Qwen Code, Pi, Hermes 등. Clawd on Desk의 연동 방식 문서를 참고한다.
 
 ### 6.9 설정과 데이터
-- `~/Library/Application Support/busypets/config.toml`: 이름표 켜기/끄기, 충돌 경고 켜기/끄기, 방해 금지 종료 시각, 펫 종류, Building 패턴, 충돌 무시 목록, 새 버전 확인 켜기/끄기, 첫 실행 완료 여부. 모르는 키는 저장할 때 지우지 않는다.
+- `~/Library/Application Support/busypets/config.toml`: 이름표 켜기/끄기, 충돌 경고 켜기/끄기, 방해 금지 종료 시각, 펫 종류, 펫 크기(`pet_size`), 글자 크기(`text_size`), Building 패턴, 충돌 무시 목록, 새 버전 확인 켜기/끄기, 첫 실행 완료 여부. 크기 값은 `"small"`·`"medium"`·`"large"`이고 모르는 값이나 다른 형식은 `"medium"`으로 읽는다(설정 파일 오류로 보지 않는다). 손으로 고친 값도 다른 키처럼 2초 안에 반영한다(Building 패턴은 엔진이 시작할 때만 읽어 앱을 다시 열어야 한다). 모르는 키는 저장할 때 지우지 않는다. 이 파일은 설정 창(§8-4)이 쓰고, 고급 탭의 "설정 파일 열기…"로 직접 열 수도 있다.
 - 네트워크 통신은 새 버전 확인(§9.2, 하루 한 번, 끌 수 있음)만 한다. 사용자 코드나 대화는 보내지 않는다.
 
 ## 7. 빌더에게 맡기는 것
@@ -347,7 +360,12 @@ crates/
    - 메모리는 **physical footprint**(활동 모니터의 "메모리" 열)로 잰다. RSS는 공유 시스템 프레임워크까지 세서 펫이 없어도 74MB라 쓰지 않는다(계획 1 질문 7). 계획 1에서 기본 malloc의 footprint는 53MB로 예산을 넘었다(큰 임시 버퍼가 malloc 캐시로 남음). 계획 4에서 임시 버퍼를 없앤 실제 로드 경로로 다시 잰다.
    - Idle 애니메이션은 약 12fps로 낮추고, 움직임이 큰 상태(싸움, 점프)만 30fps로 그린다. 그리기는 §6.6의 CALayer + IOSurface 방식으로 한다(CPU로 띠 전체를 그리는 방식은 계획 1에서 5–19%라 버렸다).
    - 커서 위치 확인(클릭 통과용)은 펫 근처에서만 자주 하고, 나머지는 느리게 한다.
-4. **설정 화면**: "설정…"은 `config.toml`을 기본 편집기로 연다. 파일이 바뀌면 다시 읽는다. 별도 설정 창은 만들지 않는다.
+4. **설정 화면** (2026-12-16 사용자 결정, 전준연): "설정…"(⌘,)은 macOS 기본 설정 창 하나를 연다(이미 열려 있으면 앞으로 가져온다). 닫아도 앱은 끝나지 않고, ⌘W로 닫는다. 탭은 셋이다.
+   - **일반**: 펫 종류, 펫 크기, 글자 크기(작게·보통·크게), 이름표 표시, 에이전트에게 충돌 경고 보내기, 로그인 시 실행, 새 버전 자동 확인.
+   - **에이전트**: 에이전트마다 이름, 연결 상태(연결됨·연결 안 됨·설치 안 됨)와 기능 수준, 연결/연결 해제 단추. 맨 아래 "모든 연결 해제". 연결과 해제는 전에 메뉴가 하던 동작 그대로다(`*.busypets.bak` 백업, Codex 신뢰 안내). 연결 상태와 로그인 항목은 창을 열 때와 탭을 바꿀 때만 읽는다(계속 보지 않는다).
+   - **고급**: Building 패턴(한 줄에 정규식 하나), 충돌 무시 목록(한 줄에 glob 하나), 각 "기본값으로" 단추, "설정 파일 열기…"(`config.toml`을 기본 텍스트 편집기로). 칸에는 지금 쓰는 값이 보인다. 비우거나 기본값과 같으면 키를 지워 기본값을 따른다. 편집을 마치면(칸을 떠나거나 창을 닫으면) 저장하고, 틀린 정규식 줄은 칸 아래에 빨갛게 보여 주고 저장하지 않는다(앞 값을 둔다). Building 패턴은 엔진이 시작할 때만 읽으므로 앱을 다시 열어야 적용된다.
+   - 바꾸면 바로 `config.toml`에 저장하고(모르는 키·주석 유지) 바로 반영한다. 창이 열린 동안 파일을 손으로 고쳐도 2초 안에 창의 값이 바뀐다(고치던 칸은 그대로 둔다).
+   - 앱은 accessory 정책이라 창을 띄울 때 앱을 활성화하고, 닫으면 그 전 앞 앱을 돌려준다. 기본 메뉴가 없어 ⌘W와 편집 단축키(⌘X·⌘C·⌘V·⌘A·⌘Z·⇧⌘Z)는 창이 받는다. 한글 입력 소스에서도 키 위치로 받는다.
 5. **같은 레포의 별도 클론**: v1에서는 비교하지 않는다. git common dir 기준(worktree)만 묶는다. 병렬 에이전트 도구들이 대개 worktree를 쓰기 때문이다.
 6. **어떤 세션에 펫을 띄울지**: 사람이 대화하는 세션만 띄운다. 헤드리스 실행(`claude -p`, `codex exec`, `agy -p`, Agent SDK, CI)은 펫과 충돌 감지에서 모두 뺀다. 판별할 수 없으면 짧게 끝나는 세션(예: 첫 이벤트 후 10초 안에 종료)은 펫을 띄우지 않는다. 계획 1에서 정한 판별 신호(모두 문서에 없는 값이라 10초 대안을 함께 둔다. 권한 모드와 터미널 유무는 구별에 쓸 수 없었다):
    - Claude Code: hook 환경 변수 `CLAUDE_CODE_ENTRYPOINT`가 `sdk`로 시작하면(`sdk-cli` 등) 헤드리스. 대화형은 `cli`.
@@ -381,10 +399,10 @@ crates/
   - **앱이 `/Applications`나 `~/Applications` 밖에서 실행되거나 App Translocation 상태이면 hook을 등록하지 않고 로그인 항목도 켜지 않는다(임시 경로가 로그인 항목에 등록되지 않게).** 다운로드 폴더나 dmg에서 바로 열면 App Translocation 때문에 임시 경로에서 실행되고, 그 경로를 hook에 적으면 깨진다. 이때는 "Finder에서 Applications 폴더로 끌어 옮긴 뒤 다시 열어 주세요"라고 안내만 한다.
     - 감지: 실행 파일 경로에 `/AppTranslocation/`가 들어 있는지 본다. 계획 1에서 비공개 API `SecTranslocateIsTranslocatedURL`과 모든 경우 결과가 같아 그 API는 쓰지 않는다.
     - `/Applications` 안이어도 translocation될 수 있다. 스크립트(Finder AppleScript `duplicate`)로 복사한 사본은 승인 뒤에도 translocation됐고, 사람이 Finder로 끌어 옮긴 사본만 풀렸다. 그래서 위치 검사와 translocation 검사를 둘 다 하고, README는 Finder 드래그만 안내한다.
-  - 로그인 시 자동 실행은 기본으로 켜고 메뉴에서 끌 수 있다. **`SMAppService.mainApp`의 `register`/`unregister`로 한다**(계획 1 질문 8). ad-hoc 서명 앱에서도 승인 요청 없이 `Enabled`가 됐고, 로그인 항목 화면에 앱 이름으로 보인다. LaunchAgent는 쓰지 않는다: 등록하자마자 두 번째 인스턴스가 뜨고, 실행 파일 이름으로 보이며, plist를 지운 뒤에도 "백그라운드 앱 활동"에 행이 남았다. 상태는 `Enabled`면 켜짐, `NotRegistered`·`NotFound`(등록 전 값)는 꺼짐으로 본다. 로그아웃 뒤 로그인할 때 실제로 뜨는지는 계획 1에서 확인하지 못해 계획 4에서 확인한다.
-  - 메뉴의 "모든 연결 해제"는 등록한 hook을 지우고 로그인 항목을 `unregister`한다. 앱을 지우기 전에 쓰라고 README에 안내한다.
-- **업데이트**: v1은 자동 업데이트를 넣지 않는다. 앱이 하루 한 번 GitHub Releases의 최신 버전을 확인하고, 새 버전이 있으면 메뉴에 "새 버전 있음"을 띄워 다운로드 페이지를 연다. 확인은 끌 수 있다. 사용자의 코드나 대화는 보내지 않고 버전 조회만 한다. §2의 "외부로 보내지 않는다"는 이 범위에서 지킨다.
-- **hook은 꺼진 앱을 자동 실행하지 않는다**: 매 도구 호출 지연을 막기 위해서다. 대신 메뉴와 `status` 하위 명령에서 hook 설치 상태를 보여준다.
+  - 로그인 시 자동 실행은 기본으로 켜고 설정 창에서 끌 수 있다. **`SMAppService.mainApp`의 `register`/`unregister`로 한다**(계획 1 질문 8). ad-hoc 서명 앱에서도 승인 요청 없이 `Enabled`가 됐고, 로그인 항목 화면에 앱 이름으로 보인다. LaunchAgent는 쓰지 않는다: 등록하자마자 두 번째 인스턴스가 뜨고, 실행 파일 이름으로 보이며, plist를 지운 뒤에도 "백그라운드 앱 활동"에 행이 남았다. 상태는 `Enabled`면 켜짐, `NotRegistered`·`NotFound`(등록 전 값)는 꺼짐으로 본다. 로그아웃 뒤 로그인할 때 실제로 뜨는지는 계획 1에서 확인하지 못해 계획 4에서 확인한다.
+  - 설정 창 에이전트 탭의 "모든 연결 해제"는 등록한 hook을 지우고 로그인 항목을 `unregister`한다. 앱을 지우기 전에 쓰라고 README에 안내한다.
+- **업데이트**: v1은 자동 업데이트를 넣지 않는다. 앱이 하루 한 번 GitHub Releases의 최신 버전을 확인하고, 새 버전이 있으면 메뉴에 "새 버전 있음"을 띄워 다운로드 페이지를 연다. 확인은 설정 창에서 끌 수 있다. 사용자의 코드나 대화는 보내지 않고 버전 조회만 한다. §2의 "외부로 보내지 않는다"는 이 범위에서 지킨다.
+- **hook은 꺼진 앱을 자동 실행하지 않는다**: 매 도구 호출 지연을 막기 위해서다. 대신 설정 창 에이전트 탭과 `status` 하위 명령에서 hook 설치 상태를 보여준다.
 - **릴리스 파이프라인**: 태그를 푸시하면 GitHub Actions가 OS별 설치 파일을 만들어 draft 릴리스에 올린다. 흐름은 draft 릴리스, 이름 끝의 `(beta)`, 릴리스 본문의 다운로드 표다. 설치 파일 도구는 빌더가 고른다. 예를 들어 `cargo-packager`는 dmg, NSIS/MSI, deb, AppImage를 만들 수 있다고 알려져 있으니 확인한다.
 - **다른 OS를 위한 구조** (§6.7):
   - 자동 실행, hook 등록 경로, 오버레이 창, 메뉴바(트레이)를 플랫폼 계층에 둔다. Windows는 시작 프로그램, Linux는 XDG autostart를 쓴다.

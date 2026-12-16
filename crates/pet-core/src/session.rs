@@ -49,8 +49,10 @@ pub struct QuietRule {
 #[derive(Clone, Debug)]
 pub struct TrackerConfig {
     pub build: BuildPatterns,
-    /// 완료·에러가 보이는 시간.
+    /// 에러가 보이는 시간.
     pub transient_ms: u64,
+    /// 완료(Stop)는 확인할 때까지 남는다(스펙 6.3 "완료 확인"). 이만큼 확인이 없으면 저절로 내린다.
+    pub done_ack_timeout_ms: u64,
     pub quiet: BTreeMap<AgentId, QuietRule>,
     /// 이만큼 조용하고 에이전트 프로세스가 없으면 세션을 지운다.
     pub stale_ms: u64,
@@ -62,6 +64,11 @@ pub struct TrackerConfig {
     /// 수를 지운다(Stop 없이 끝난 서브에이전트). Antigravity 연결부는 `fullyIdle` true인 루트 Stop만
     /// Stop으로 낸다.
     pub stop_clears_subagents: BTreeSet<AgentId>,
+    /// 한 프로세스가 대화 하나만 여는 에이전트. 모르는 키의 SessionStart가 이미 펫이 있는 같은 pid에서
+    /// 오면 새 펫을 만들지 않고 그 펫으로 이어 붙인다(Antigravity `/clear`: 이벤트 없이 다음 프롬프트에
+    /// 새 `conversationId`가 같은 agy pid로 온다. 2026-12-16 실측). 대화형 Codex는 hook pid가 여러 TUI가
+    /// 함께 쓰는 데몬이라 넣지 않는다.
+    pub rekey_by_pid: BTreeSet<AgentId>,
 }
 
 impl Default for TrackerConfig {
@@ -79,6 +86,7 @@ impl Default for TrackerConfig {
         TrackerConfig {
             build: BuildPatterns::default(),
             transient_ms: 3_000,
+            done_ack_timeout_ms: 1_800_000,
             quiet: BTreeMap::from([
                 (AgentId::Claude, long),
                 (AgentId::Codex, long),
@@ -89,8 +97,30 @@ impl Default for TrackerConfig {
             headless_grace_ms: 10_000,
             clear_rekey_ms: 5_000,
             stop_clears_subagents: BTreeSet::from([AgentId::Antigravity]),
+            rekey_by_pid: BTreeSet::from([AgentId::Antigravity]),
         }
     }
+}
+
+/// 에이전트가 도는 GUI 앱(터미널·편집기). 앱이 판정해 엔진에 넘긴다.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GuiApp {
+    pub pid: u32,
+    pub bundle_id: String,
+}
+
+/// 펫 클릭으로 에이전트 창을 찾는 데 쓰는 식별값(계획 4 Task 7a, 스펙 6.6.1).
+/// 엔진이 모은 값을 담기만 한다. 대화형 Codex는 이 값이 공유 `codex app-server` 데몬의 것이라
+/// 앱이 TUI 기준으로 고쳐 쓴다(힌트일 뿐이다).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WindowHint {
+    /// 터미널 식별 키 중 그 세션에서 처음 키가 하나라도 있던 이벤트의 값.
+    pub env: BTreeMap<String, String>,
+    pub agent_pid: Option<u32>,
+    /// 에이전트 pid의 tty(`ttys003`).
+    pub tty: Option<String>,
+    /// 에이전트 pid에서 부모를 따라 올라가 처음 만난 GUI 앱.
+    pub gui_app: Option<GuiApp>,
 }
 
 /// 화면과 엔진에 넘기는 세션 요약.
@@ -106,6 +136,13 @@ pub struct SessionInfo {
     pub waiting_since_ms: Option<u64>,
     pub visible: bool,
     pub last_event_ms: u64,
+    /// 창 식별값. 엔진이 아직 모으지 않았으면 None.
+    #[serde(default)]
+    pub window: Option<WindowHint>,
+    /// 확인 안 된 완료(Stop)의 시각. 더 높은 상태(승인 대기, 에러, 충돌)에 가려 `state`가 Done이 아니어도
+    /// 확인 전이면 Some이다. 확인(`Tracker::acknowledge`), 새 프롬프트, 다시 일을 시작한 이벤트, 시간 초과로 None.
+    #[serde(default)]
+    pub done_since_ms: Option<u64>,
 }
 
 /// 기본 활동 상태.
@@ -134,13 +171,15 @@ struct Session {
     /// 이름 없는 SubagentStart를 마지막으로 받은 순번(붙일 세션 고르기).
     anon_start_seq: u64,
     waiting_since_ms: Option<u64>,
-    done_until_ms: Option<u64>,
+    /// 확인 안 된 완료의 시각.
+    done_since_ms: Option<u64>,
     error_until_ms: Option<u64>,
     conflict: u8,
     last_tool: Option<String>,
     last_command: Option<String>,
     /// SessionEnd(`clear`)를 받은 시각. 이어 붙일 새 키를 기다리는 중이다.
     cleared_at_ms: Option<u64>,
+    window: Option<WindowHint>,
 }
 
 impl Session {
@@ -160,7 +199,7 @@ impl Session {
         if self.error_until_ms.is_some() {
             return PetState::Error;
         }
-        if self.done_until_ms.is_some() {
+        if self.done_since_ms.is_some() {
             return PetState::Done;
         }
         match self.subagents() {
@@ -274,14 +313,16 @@ impl Tracker {
             EventKind::PromptSubmit => {
                 s.base = Base::Thinking;
                 s.open_tool = false;
-                // 새 턴이므로 지난 턴의 완료·에러 표시를 내린다.
-                s.done_until_ms = None;
+                // 새 턴이므로 지난 턴의 완료·에러 표시를 내린다(완료 확인 ②).
+                s.done_since_ms = None;
                 s.error_until_ms = None;
                 if clears_waiting {
                     s.waiting_since_ms = None;
                 }
             }
             EventKind::ToolStart(tool) => {
+                // 다시 일을 시작했다: 완료를 끝낸다.
+                s.done_since_ms = None;
                 s.last_tool = Some(tool.name.clone());
                 s.open_tool = true;
                 s.base = match tool.kind {
@@ -313,16 +354,20 @@ impl Tracker {
             EventKind::PermissionWait => {
                 // 이미 대기 중이면 시작 시각을 바꾸지 않는다(Claude Notification 재알림).
                 s.waiting_since_ms.get_or_insert(ev.at_ms);
+                s.done_since_ms = None;
             }
-            EventKind::SubagentStart { id } => match id {
-                Some(id) => {
-                    s.subagent_ids.insert(id.clone());
+            EventKind::SubagentStart { id } => {
+                s.done_since_ms = None;
+                match id {
+                    Some(id) => {
+                        s.subagent_ids.insert(id.clone());
+                    }
+                    None => {
+                        s.anon_subagents += 1;
+                        s.anon_start_seq = seq;
+                    }
                 }
-                None => {
-                    s.anon_subagents += 1;
-                    s.anon_start_seq = seq;
-                }
-            },
+            }
             EventKind::SubagentStop { id } => match id {
                 // 모르는 id(`/compact` 요약기)는 remove가 아무것도 하지 않는다.
                 Some(id) => {
@@ -340,7 +385,7 @@ impl Tracker {
                     s.subagent_ids.clear();
                 }
                 s.end_turn();
-                s.done_until_ms = Some(ev.at_ms + transient_ms);
+                s.done_since_ms = Some(ev.at_ms);
                 if clears_waiting {
                     s.waiting_since_ms = None;
                 }
@@ -367,8 +412,10 @@ impl Tracker {
         let mut drained = Vec::new();
         let mut stale = Vec::new();
         for (key, s) in &mut self.sessions {
-            if s.done_until_ms.is_some_and(|t| now_ms >= t) {
-                s.done_until_ms = None;
+            if s.done_since_ms
+                .is_some_and(|t| now_ms.saturating_sub(t) >= self.config.done_ack_timeout_ms)
+            {
+                s.done_since_ms = None;
             }
             if s.error_until_ms.is_some_and(|t| now_ms >= t) {
                 s.error_until_ms = None;
@@ -410,6 +457,13 @@ impl Tracker {
         }
     }
 
+    /// 세션을 곧바로 지운다(에이전트 프로세스가 끝난 것을 엔진이 확인했을 때). 있었으면 true.
+    pub fn end_session(&mut self, key: &SessionKey) -> bool {
+        let had = self.sessions.contains_key(key);
+        self.remove(key);
+        had
+    }
+
     /// 충돌 단계를 세션 키(snapshot의 키)로 받는다. 없거나 0이면 충돌 없음.
     pub fn set_conflict_levels(&mut self, levels: &HashMap<SessionKey, u8>) {
         for (key, s) in &mut self.sessions {
@@ -432,8 +486,34 @@ impl Tracker {
                 waiting_since_ms: s.waiting_since_ms,
                 visible: s.visible(),
                 last_event_ms: s.last_event_ms,
+                window: s.window.clone(),
+                done_since_ms: s.done_since_ms,
             })
             .collect()
+    }
+
+    /// 완료 확인(펫 클릭, 앞 앱이 된 터미널). 별칭 키도 받는다. 확인 안 된 완료가 있었으면 true.
+    pub fn acknowledge(&mut self, key: &SessionKey) -> bool {
+        let target = match self.aliases.get(key) {
+            Some((t, _)) if !self.sessions.contains_key(key) => t.clone(),
+            _ => key.clone(),
+        };
+        self.sessions
+            .get_mut(&target)
+            .and_then(|s| s.done_since_ms.take())
+            .is_some()
+    }
+
+    /// 세션의 창 식별값. 세션이 없거나 아직 두지 않았으면 None.
+    pub fn window(&self, key: &SessionKey) -> Option<&WindowHint> {
+        self.sessions.get(key)?.window.as_ref()
+    }
+
+    /// 세션의 창 식별값을 둔다. 세션이 없으면 아무것도 하지 않는다.
+    pub fn set_window(&mut self, key: &SessionKey, hint: WindowHint) {
+        if let Some(s) = self.sessions.get_mut(key) {
+            s.window = Some(hint);
+        }
     }
 
     /// 이벤트를 넣을 세션 키를 정한다. 필요하면 펫이나 별칭을 만든다. None이면 버린다.
@@ -444,7 +524,7 @@ impl Tracker {
         if let Some((target, _)) = self.aliases.get(&ev.key) {
             return Some(target.clone());
         }
-        if let Some(target) = self.clear_target(ev) {
+        if let Some(target) = self.clear_target(ev).or_else(|| self.pid_target(ev)) {
             self.aliases
                 .insert(ev.key.clone(), (target.clone(), AliasKind::Rekey));
             return Some(target);
@@ -489,6 +569,21 @@ impl Tracker {
             .map(|(k, _)| k.clone())
     }
 
+    /// `rekey_by_pid` 에이전트: 같은 에이전트·같은 pid의 펫(가장 최근 이벤트). SessionStart만.
+    fn pid_target(&self, ev: &CommonEvent) -> Option<SessionKey> {
+        if !matches!(ev.kind, EventKind::SessionStart { .. })
+            || !self.config.rekey_by_pid.contains(&ev.key.agent)
+        {
+            return None;
+        }
+        let ppid = ev.ppid?;
+        self.sessions
+            .iter()
+            .filter(|(k, s)| k.agent == ev.key.agent && s.ppid == Some(ppid))
+            .max_by_key(|(_, s)| s.last_event_ms)
+            .map(|(k, _)| k.clone())
+    }
+
     fn create(&mut self, ev: &CommonEvent) {
         let used: BTreeSet<u8> = self.sessions.values().map(|s| s.color).collect();
         let color = match self.colors.get(&ev.key) {
@@ -521,12 +616,13 @@ impl Tracker {
                 anon_subagents: 0,
                 anon_start_seq: 0,
                 waiting_since_ms: None,
-                done_until_ms: None,
+                done_since_ms: None,
                 error_until_ms: None,
                 conflict: 0,
                 last_tool: None,
                 last_command: None,
                 cleared_at_ms: None,
+                window: None,
             },
         );
     }

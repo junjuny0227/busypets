@@ -11,10 +11,12 @@
 ## 현재 상태와 다음 할 일
 
 - 계획 1(실현 가능성 실험)은 끝났다. 결과는 `docs/spikes/01-feasibility.md`, 스펙은 그 결과로 고쳤다.
-- 계획 2(Core)는 브랜치 `feat/core`에서 코드 Task 1–14와 리뷰 수정까지 끝났다(2026-12-16, `cargo test --workspace` 213개 통과). Task 14 Step 5(Claude·Codex 대화형 실측)는 통과했다(2026-12-16, 계획 2 "변경 기록"). Gemini CLI가 종료되어 Gemini 연결부는 브랜치 `feat/antigravity`에서 Antigravity CLI 연결부로 바꿨다(2026-12-16, 계획 2 Task 11). 사용자 범위 실측(Task 10·12 Step 0, Task 11 Step 5)도 2026-12-16에 끝나 계획 2에 남은 "(사용자)" 단계는 없다. Codex `transcript-head`와 Copilot 사용자 범위 값은 실측값이다. 대화형 Codex의 에이전트 pid는 TUI가 아니라 공유 `codex app-server` 데몬이라 프로세스 정리 규칙이 듣지 않는다(SessionEnd·조용한 시간 규칙이 맡는다). 밖에서 되돌린 수정은 주기 재계산 때 충돌을 푼다(파일 단위, 기록 때와 HEAD가 같을 때만). 계획 2와 Antigravity 연결부는 `main`에 합쳤다(2026-12-16, `cargo test --workspace` 223개 통과).
+- 계획 2(Core)는 브랜치 `feat/core`에서 코드 Task 1–14와 리뷰 수정까지 끝났다(2026-12-16). Task 14 Step 5(Claude·Codex 대화형 실측)는 통과했다(2026-12-16, 계획 2 "변경 기록"). Gemini CLI가 종료되어 Gemini 연결부는 브랜치 `feat/antigravity`에서 Antigravity CLI 연결부로 바꿨다(2026-12-16, 계획 2 Task 11). 사용자 범위 실측(Task 10·12 Step 0, Task 11 Step 5)도 2026-12-16에 끝나 계획 2에 남은 "(사용자)" 단계는 없다. Codex `transcript-head`와 Copilot 사용자 범위 값은 실측값이다. 대화형 Codex의 에이전트 pid는 TUI가 아니라 공유 `codex app-server` 데몬이라 프로세스 정리 규칙이 듣지 않는다(SessionEnd·조용한 시간 규칙이 맡는다). 밖에서 되돌린 수정은 주기 재계산 때 충돌을 푼다(파일 단위, 기록 때와 HEAD가 같을 때만). 계획 2와 Antigravity 연결부는 `main`에 합쳤다(2026-12-16).
 - 계획 3(아트, `feat/art`)은 끝났다. 슬라임 시트 25개(상태 17, 이펙트 8), 8색 팔레트, 아이콘을 사용자가 승인했고(2026-12-16, `art/APPROVALS.md`) `main`에 합쳤다. PNG를 다시 구울 때는 `/opt/homebrew/bin/node`를 쓴다(`art/README.md`).
-- 다음은 계획 4(App, 브랜치 `feat/app`)다. 계획 3이 남긴 렌더러 조건은 계획 4 "변경 기록"의 2026-12-16 행에 있다. 계획 5는 4 뒤다.
-- 계획 4는 펫 클릭이 포커스를 뺏는 문제를 푸는 Task 6(차단)을 통과해야 이어 갈 수 있다.
+- 계획 4(App, 브랜치 `feat/app`)는 진행 중이다. 계획 3이 남긴 렌더러 조건은 계획 4 "변경 기록"의 2026-12-16 행에 있다. 계획 5는 4 뒤다. 펫 클릭이 포커스를 뺏는 문제(Task 6)는 처음부터 `NonactivatingPanel`로 만든 NSPanel + `acceptsFirstMouse` + accessory 정책으로 풀었다.
+- 계획 4 Task 1–11의 코드와 테스트는 끝났다(2026-12-16). 남은 것은 Task 7 Step 5의 화면 확인 일부(Space 전환, 해상도·모니터, Dock, 배율 2), Task 10 Step 5, Task 12(`.app` 재측정, 실제 사용 점검, AGENTS.md 갱신)이고 사용자가 나중으로 미뤘다. `feat/app`은 아직 push하지 않았고 `main`에 합치지 않았다.
+- 계획 밖으로 사용자 결정에 따라 더한 기능(2026-12-16, 모두 계획 4 "변경 기록"과 스펙에 있다): 완료(Done)는 사용자가 확인할 때까지 남는다. Codex·Copilot·Antigravity 대화형 세션은 첫 프롬프트 전, 세션을 연 순간 펫이 뜬다(`pet_engine::opened`가 각 에이전트의 세션 파일을 본다). 에이전트 프로세스가 끝나면 SessionEnd 없이도 펫이 나간다(`Engine::with_alive`). 펫 크기·글자 크기(작게·보통·크게). 호버 말풍선은 이름표에 없는 것만 보인다. "설정…"은 네이티브 설정 창(일반·에이전트·고급, `ui/settings_model.rs` + `platform/macos/settings_window.rs`)을 띄우고 메뉴에는 자주 쓰는 항목만 남긴다.
+- 정해지지 않은 것: 자동 업데이트 방식(계획 5에서 정한다. Repot 방식인 서명된 `latest.json`을 추천했다). Windows·Linux 설정 창은 그 OS를 시작할 때 OS별 네이티브와 크로스플랫폼 UI 중에서 고른다(설정 규칙은 `settings_model`에 모아 둔다).
 - 펫 클릭은 그 펫의 에이전트 창(cmux, iTerm2, Terminal.app, Orca, VS Code 등)을 앞으로 띄우고, 세션 말풍선은 마우스를 올렸을 때 보인다(2026-12-16 사용자 결정, 계획 4 Task 7a, 스펙 6.6.1).
 - 정식 이름은 `busypets`다(2026-12-15 결정): 실행 파일·패키지 `busypets`, 번들 ID `io.github.junjuny0227.busypets`, 저장소 `junjuny0227/busypets`, 환경 변수 접두사 `BUSYPETS_`. 저장소는 `junjuny0227/busypets`(로컬 `~/Developer/junjuny0227/busypets`)이고, 이전 로컬 저장소 `agent-pet`의 기록을 합쳐 가져왔다. 스펙 파일 이름 `2026-12-15-agent-pet-design.md`는 기존 참조 때문에 그대로 둔다. 계획 1 결과 문서와 샘플의 `agent-pet`은 당시 기록이라 바꾸지 않는다.
 - 저장소 라이선스는 MIT다(루트 `LICENSE`, 2026-12-15). 사용자가 정할 것으로 남은 항목은 없다.
@@ -32,6 +34,9 @@
 | `cargo clippy --workspace --all-targets -- -D warnings` | verified (exit 0, 2026-12-15) | 계획 2 Task 1 |
 | `cargo fmt --check` | verified (exit 0, 2026-12-15) | 계획 2 Task 1 |
 | `sh scripts/check-core-deps.sh` (`pet-core` 직접 의존성 검사) | verified (exit 0, 2026-12-15) | 계획 2 Task 1 |
+| `sh scripts/dev-app.sh --release` (ad-hoc 서명 `target/dev-app/busypets.app`) | verified (exit 0, 2026-12-16) | 계획 4 |
+| `BUSYPETS_DATA_DIR=$PWD/target/<폴더> cargo run --release -p busypets --example overlay_demo -- --scene` (메뉴 없이 오버레이만. 옵션 `--pet-size`, `--text-size`, `--no-tags`, `--bubble <id>`) | verified (2026-12-16, 실행 뒤 `kill -TERM`으로 끝냄) | 계획 4 Task 7 |
+| `sh scripts/measure.sh <pid> [초]` (CPU 평균·최대, footprint), `sh scripts/measure.sh --hook <실행 파일> <fixture> [횟수]` (hook 지연) | verified (exit 0, 2026-12-16) | 계획 4 Task 12 |
 
 아래는 모두 **계획 1에서만 사용**한 명령이다. `spikes/`는 계획 1 마지막 Task에서 지웠으므로 지금은 실행할 수 없다. 원본은 `git show eff3f4f:spikes/<경로>`로 본다(`docs/spikes/01-feasibility.md` "실험 환경").
 
@@ -78,6 +83,17 @@
 - 앱이 등록하는 hook 명령은 셸(`… || true`)을 거치므로 hook의 부모 프로세스는 에이전트가 아니라 셸이다. 계획 1 샘플의 `ppid`·`parent_cmd`는 셸 없이 잰 값이다(계획 2 Task 13 "에이전트 pid").
 - 샘플 fixture는 세션 id가 에이전트마다 하나다. 펫 여러 마리를 띄우려면 `jq`로 `session_id`(Copilot은 `sessionId`)를 바꿔 보낸다. Claude는 hook 환경에 `CLAUDE_CODE_ENTRYPOINT=cli`가 없으면 10초 동안 숨는다.
 - AppKit 창을 만드는 테스트는 `harness = false`로 메인 스레드에서 돌린다.
+
+계획 4에서 겪은 것이다. 근거는 계획 4 "확인 기록"과 "변경 기록"에 있다.
+
+- 이 맥의 사용자 전역 설정에는 busypets hook이 연결돼 있다. 실험으로 실제 에이전트(`codex`, `copilot`, `agy`)를 띄우면 그 hook이 사용자가 쓰고 있는 앱에 이벤트를 보낸다. 2026-12-16에 실험 agy 세션 펫 4마리가 사용자 화면에 남았다. 에이전트를 띄울 때는 환경에 `BUSYPETS_DATA_DIR=<임시 폴더>`를 넣는다(hook이 그 폴더의 소켓을 찾는다).
+- 앱(`/Applications`의 것 포함)을 실험으로 띄울 때는 임시 `HOME`과 `BUSYPETS_DATA_DIR`을 쓴다. 2026-12-16 측정 중 실제 HOME으로 띄운 앱의 첫 실행 알림에 다른 창의 Return이 들어가 실제 `~/.claude/settings.json`과 `~/.codex/hooks.json`에 hook이 설치됐다(백업으로 되돌림). 지금은 연결 버튼이 Return으로 눌리지 않는다.
+- 사용자가 이 맥을 쓰는 동안에는 전역 마우스·키 이벤트를 보내지 않는다. 키는 앱 프로세스에만 보내고, 화면은 창 id로 그 창만 찍는다. 프로세스로 보낸 클릭은 설정 창에 닿지 않았으므로 컨트롤 동작은 모델 테스트로 확인한다.
+- `BUSYPETS_DATA_DIR`에 이전 실행의 `pet.sock`이 남아 있으면 hook이 닿지 않아 펫이 빠진다. 실험 전에 지운다.
+- Codex 0.178 대화형 세션의 rollout 파일(`~/.codex/sessions/…`)은 세션을 열 때 써지지 않았다(끝낼 때나 데몬이 다시 시작할 때 써짐). 세션 열림 신호는 `~/.codex/tui-thread-reference-capabilities/<세션 id>`다.
+- 한글 입력기에서는 ⌘A·⌘W의 문자가 `ㅁ`·`ㅈ`로 온다. 단축키는 문자 대신 물리 키 위치로도 맞춘다.
+- winit `ControlFlow::WaitUntil`은 100ns 반복 타이머를 남겨 CPU를 먹었다(펫 7마리 최대 2%대). 이벤트 루프는 `ControlFlow::Wait`와 앱의 CFRunLoopTimer로 깨운다.
+- 같은 바이너리도 시스템 부하에 따라 CPU가 두 배까지 달랐다. 비교 측정은 이전 빌드와 같은 시간대에 번갈아 잰다.
 
 ## 규칙
 

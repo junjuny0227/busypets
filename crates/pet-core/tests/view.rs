@@ -101,6 +101,8 @@ fn snapshot_serializes() {
                 waiting_since_ms: None,
                 visible: true,
                 last_event_ms: 5,
+                window: None,
+                done_since_ms: None,
             },
             tag: "api-server › main".to_string(),
             repo: Some("api-server".to_string()),

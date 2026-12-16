@@ -1,12 +1,12 @@
-//! busypets 실행 파일: `hook`, `serve`, `status`. 인자가 없으면 계획 4 전까지는 `serve`와 같다.
+//! busypets 실행 파일: 인자가 없으면 메뉴바 앱(`busypets::app`), 그 밖은 `hook`, `serve`, `status`.
+//!
+//! `hook` 경로는 앱 라이브러리의 화면 코드를 부르지 않는다(`hook.rs`).
 
-mod brand;
 mod cli;
 mod hook;
-mod paths;
 
 use std::io::Write;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::ExitCode;
 use std::time::Duration;
 
@@ -14,7 +14,9 @@ use pet_core::view::Snapshot;
 use pet_engine::{EngineConfig, load_config};
 use pet_ipc::{HookRequest, send, socket_path};
 
-use brand::{APP_NAME, BUNDLE_ID, REPO};
+// `hook.rs`는 `crate::paths`로 쓴다.
+use busypets::brand::{APP_NAME, BUNDLE_ID, REPO};
+use busypets::paths;
 use cli::Command;
 
 /// `serve`가 바뀔 때마다 쓰는 마지막 snapshot. `status`가 세션 목록을 읽는다.
@@ -33,6 +35,10 @@ fn main() -> ExitCode {
     }
     match cli::parse(&args) {
         Ok(Command::Hook { .. }) => hook::run(&args),
+        #[cfg(target_os = "macos")]
+        Ok(Command::App) => busypets::app::run(),
+        #[cfg(not(target_os = "macos"))]
+        Ok(Command::App) => serve(),
         Ok(Command::Serve) => serve(),
         Ok(Command::Status) => status(),
         Ok(Command::Help) => {
@@ -130,10 +136,8 @@ fn status() -> ExitCode {
     let data = paths::data_dir();
     let socket = socket_path(&data);
     let running = app_answers(&socket);
-    let home = home_dir();
-    let exe = std::env::current_exe()
-        .and_then(|p| p.canonicalize())
-        .unwrap_or_else(|_| PathBuf::from(APP_NAME));
+    let home = paths::home_dir();
+    let exe = paths::current_exe();
 
     let mut out = String::new();
     out += &format!("{APP_NAME} {}\n", env!("CARGO_PKG_VERSION"));
@@ -190,13 +194,6 @@ fn app_answers(socket: &Path) -> bool {
 
 fn read_snapshot_file(data: &Path) -> Option<Snapshot> {
     serde_json::from_slice(&std::fs::read(data.join(SNAPSHOT_FILE)).ok()?).ok()
-}
-
-fn home_dir() -> Option<PathBuf> {
-    std::env::var_os("HOME")
-        .filter(|h| !h.is_empty())
-        .map(PathBuf::from)
-        .or_else(|| directories::BaseDirs::new().map(|b| b.home_dir().to_path_buf()))
 }
 
 fn yes_no(b: bool) -> &'static str {

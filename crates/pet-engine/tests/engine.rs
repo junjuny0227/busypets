@@ -13,7 +13,10 @@ use std::time::{Duration, Instant};
 use pet_agents::all_connectors;
 use pet_core::session::PetState;
 use pet_core::view::Snapshot;
-use pet_engine::{AppConfig, Engine, EngineConfig, ProcInfo, load_config, save_config};
+use pet_engine::{
+    AppConfig, ConfigError, Engine, EngineConfig, ProcInfo, SizeStep, load_config, save_config,
+    try_load_config,
+};
 use pet_ipc::{FORWARDED_ENV, HookRequest};
 use serde_json::{Value, json};
 use tempfile::TempDir;
@@ -684,6 +687,7 @@ fn interactive_checked_once_per_session() {
         *seen.lock().unwrap().entry(pid).or_default() += 1;
         Some(ProcInfo {
             ppid: 1,
+            tty: None,
             args: "/opt/homebrew/bin/copilot".into(),
         })
     });
@@ -732,10 +736,12 @@ fn shell_wrapped_hook_resolves_agent_pid() {
         // 100은 hook을 띄운 셸이다. 요청이 끝나면 사라진다.
         100 => Some(ProcInfo {
             ppid: 50,
+            tty: None,
             args: "/bin/bash -c \"/x/busypets\" hook --agent copilot --event sessionStart 2>/dev/null || true # busypets-hook".into(),
         }),
         50 if alive.load(Ordering::SeqCst) => Some(ProcInfo {
             ppid: 1,
+            tty: None,
             args: "/opt/homebrew/bin/copilot -p hi".into(),
         }),
         _ => None,
@@ -775,6 +781,7 @@ fn claude_clear_across_shell_wrappers() {
     .with_proc_info(|pid| {
         (100..=102).contains(&pid).then(|| ProcInfo {
             ppid: 7,
+            tty: None,
             args: "/bin/sh -c busypets hook --agent claude".into(),
         })
     });
@@ -831,6 +838,53 @@ fn unknown_agent_ignored() {
 }
 
 #[test]
+fn size_settings_fall_back_to_medium() {
+    let _g = serial();
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("config.toml");
+    // 없으면 보통.
+    let cfg = load_config(&path);
+    assert_eq!(
+        (cfg.pet_size, cfg.text_size),
+        (SizeStep::Medium, SizeStep::Medium)
+    );
+    for (text, pet, txt) in [
+        (
+            "pet_size = \"small\"\ntext_size = \"large\"\n",
+            SizeStep::Small,
+            SizeStep::Large,
+        ),
+        ("pet_size = \"large\"\n", SizeStep::Large, SizeStep::Medium),
+        // 모르는 값, 다른 형식은 보통이다. 다른 키는 그대로 읽는다(설정 파일 오류가 아니다).
+        (
+            "pet_size = \"huge\"\ntext_size = 3\nname_tags = false\n",
+            SizeStep::Medium,
+            SizeStep::Medium,
+        ),
+        (
+            "pet_size = [1]\ntext_size = \"LARGE\"\n",
+            SizeStep::Medium,
+            SizeStep::Medium,
+        ),
+    ] {
+        std::fs::write(&path, text).unwrap();
+        let cfg = try_load_config(&path).unwrap_or_else(|e| panic!("{text}: {e}"));
+        assert_eq!((cfg.pet_size, cfg.text_size), (pet, txt), "{text}");
+    }
+    let cfg = load_config(&path);
+    assert!(cfg.name_tags);
+    std::fs::write(&path, "pet_size = \"huge\"\nname_tags = false\n").unwrap();
+    assert!(!load_config(&path).name_tags);
+    // 배율은 1·2·3이고 이름은 small·medium·large다.
+    assert_eq!(SizeStep::ALL.map(SizeStep::scale), [1, 2, 3]);
+    assert_eq!(
+        SizeStep::ALL.map(SizeStep::as_str),
+        ["small", "medium", "large"]
+    );
+    assert_eq!(SizeStep::default(), SizeStep::Medium);
+}
+
+#[test]
 fn config_round_trip() {
     let _g = serial();
     let dir = tempfile::tempdir().unwrap();
@@ -852,10 +906,14 @@ fn config_round_trip() {
         ignore: Some(vec!["*.snap".into(), "web/**/gen/*".into()]),
         update_check: false,
         onboarded: true,
+        pet_size: SizeStep::Large,
+        text_size: SizeStep::Small,
     };
     save_config(&path, &cfg).unwrap();
     assert_eq!(load_config(&path), cfg);
     let text = std::fs::read_to_string(&path).unwrap();
+    assert!(text.contains("pet_size = \"large\""), "{text}");
+    assert!(text.contains("text_size = \"small\""), "{text}");
     assert!(text.contains("future_key = \"keep me\""), "{text}");
     assert!(text.contains("# user note"), "{text}");
 
@@ -872,6 +930,37 @@ fn config_round_trip() {
     assert_eq!(load_config(&path), AppConfig::default(), "broken TOML");
     std::fs::write(&path, "name_tags = \"yes\"").unwrap();
     assert_eq!(load_config(&path), AppConfig::default(), "wrong type");
+
+    // try_load_config는 같은 파일을 오류로 알려 준다(load_config는 위처럼 기본값).
+    assert!(matches!(
+        try_load_config(&path),
+        Err(ConfigError::Invalid(_))
+    ));
+    std::fs::write(&path, "name_tags = [not toml").unwrap();
+    assert!(matches!(
+        try_load_config(&path),
+        Err(ConfigError::Invalid(_))
+    ));
+    std::fs::write(&path, b"pet = \"\xff\"\n").unwrap();
+    assert!(matches!(try_load_config(&path), Err(ConfigError::NotUtf8)));
+    std::fs::write(&path, "").unwrap();
+    assert_eq!(
+        try_load_config(&path).unwrap(),
+        AppConfig::default(),
+        "empty"
+    );
+    std::fs::write(&path, "name_tags = true\n").unwrap();
+    assert_eq!(
+        try_load_config(&path).unwrap(),
+        AppConfig::default(),
+        "same as default"
+    );
+    std::fs::remove_file(&path).unwrap();
+    assert_eq!(
+        try_load_config(&path).unwrap(),
+        AppConfig::default(),
+        "missing"
+    );
 }
 
 /// 레포 정보와 프로세스 조회가 모두 200ms씩 걸리는 엔진을 `start_with`로 띄운다.

@@ -190,13 +190,88 @@ fn subagent_event_does_not_clear_waiting() {
     assert_eq!(state(&t), PetState::Waiting);
 }
 
+/// 완료는 확인할 때까지 남는다(스펙 6.3 "완료 확인"). 조용한 시간 규칙(120초)에도 내려가지 않는다.
 #[test]
-fn stop_is_done_for_3s() {
+fn done_stays_until_ack() {
     let mut t = run(&[c("A", 0, EventKind::Stop)]);
-    t.tick(2999, &alive);
+    let s = only(&t);
+    assert_eq!(s.state, PetState::Done);
+    assert_eq!(s.done_since_ms, Some(0));
+    t.tick(3_000, &alive);
+    t.tick(600_000, &alive);
     assert_eq!(state(&t), PetState::Done);
-    t.tick(3000, &alive);
-    assert_eq!(state(&t), PetState::Idle);
+    assert!(t.acknowledge(&key(AgentId::Claude, "A")));
+    let s = only(&t);
+    assert_eq!(s.state, PetState::Idle);
+    assert_eq!(s.done_since_ms, None);
+    // 확인할 완료가 없으면 false.
+    assert!(!t.acknowledge(&key(AgentId::Claude, "A")));
+    assert!(!t.acknowledge(&key(AgentId::Claude, "nope")));
+}
+
+#[test]
+fn prompt_acks_done() {
+    let t = run(&[
+        c("A", 0, EventKind::Stop),
+        c("A", 1, EventKind::PromptSubmit),
+    ]);
+    let s = only(&t);
+    assert_eq!(s.state, PetState::Thinking);
+    assert_eq!(s.done_since_ms, None);
+}
+
+/// 다시 일을 시작한 이벤트(도구 시작, 서브에이전트 시작, 승인 대기)는 완료를 끝낸다.
+#[test]
+fn tool_start_ends_done() {
+    let t = run(&[c("A", 0, EventKind::Stop), c("A", 1, exec("ls"))]);
+    assert_eq!(state(&t), PetState::Thinking);
+    assert_eq!(only(&t).done_since_ms, None);
+
+    let t = run(&[c("A", 0, EventKind::Stop), c("A", 1, sub_start(Some("a1")))]);
+    assert_eq!(state(&t), PetState::Juggling);
+    assert_eq!(only(&t).done_since_ms, None);
+
+    let mut t = run(&[
+        c("A", 0, EventKind::Stop),
+        c("A", 1, EventKind::PermissionWait),
+    ]);
+    assert_eq!(state(&t), PetState::Waiting);
+    t.apply(&c("A", 2, end(true)));
+    assert_eq!(
+        state(&t),
+        PetState::Thinking,
+        "승인 뒤 완료가 다시 보이지 않는다"
+    );
+
+    // 늦게 온 도구 끝(Post)은 완료를 끝내지 않는다.
+    let t = run(&[c("A", 0, EventKind::Stop), c("A", 1, end(true))]);
+    assert_eq!(state(&t), PetState::Done);
+}
+
+#[test]
+fn done_times_out_after_30_min() {
+    assert_eq!(TrackerConfig::default().done_ack_timeout_ms, 1_800_000);
+    let mut t = run(&[c("A", 0, EventKind::Stop)]);
+    t.tick(1_799_999, &alive);
+    assert_eq!(state(&t), PetState::Done);
+    t.tick(1_800_000, &alive);
+    let s = only(&t);
+    assert_eq!(s.state, PetState::Idle);
+    assert_eq!(s.done_since_ms, None);
+}
+
+#[test]
+fn error_still_transient() {
+    let mut t = run(&[c("A", 0, EventKind::Stop), c("A", 10, end(false))]);
+    assert_eq!(state(&t), PetState::Error);
+    t.tick(3_009, &alive);
+    assert_eq!(state(&t), PetState::Error);
+    t.tick(3_010, &alive);
+    assert_eq!(
+        state(&t),
+        PetState::Done,
+        "에러가 끝나면 확인 안 된 완료가 다시 보인다"
+    );
 }
 
 #[test]
@@ -247,6 +322,8 @@ fn stop_keeps_open_subagents() {
     ]);
     assert_eq!(state(&t), PetState::Done);
     t.tick(3010, &alive);
+    assert_eq!(state(&t), PetState::Done);
+    t.acknowledge(&key(AgentId::Claude, "A"));
     let s = only(&t);
     assert_eq!(s.state, PetState::Juggling);
     assert_eq!(s.subagents, 1);
@@ -265,7 +342,7 @@ fn antigravity_stop_clears_subagents() {
     ]);
     assert_eq!(only(&t).subagents, 0);
     assert_eq!(state(&t), PetState::Done);
-    t.tick(3010, &alive);
+    t.acknowledge(&key(AgentId::Antigravity, "R"));
     assert_eq!(state(&t), PetState::Idle);
 
     let t = run(&[
@@ -722,4 +799,63 @@ fn color_after_endings(newer: usize) -> u8 {
 fn color_memory_bounded() {
     assert_eq!(color_after_endings(ENDED_COLOR_MEMORY - 1), 3);
     assert_eq!(color_after_endings(ENDED_COLOR_MEMORY), 2);
+}
+
+fn agy_start(id: &str, at_ms: u64, pid: u32) -> CommonEvent {
+    let mut e = ev(
+        AgentId::Antigravity,
+        id,
+        at_ms,
+        EventKind::SessionStart { source: None },
+    );
+    e.ppid = Some(pid);
+    e
+}
+
+#[test]
+fn agy_new_conversation_same_pid_reuses_pet() {
+    // agy `/clear`는 이벤트가 없고, 다음 프롬프트에 새 conversationId의 SessionStart가 같은 pid로 온다.
+    let mut t = tracker();
+    t.apply(&agy_start("conv-1", 0, 42));
+    let routed = t.apply(&agy_start("conv-2", 1_000, 42));
+    assert_eq!(routed, Some(key(AgentId::Antigravity, "conv-1")));
+    let mut prompt = ev(
+        AgentId::Antigravity,
+        "conv-2",
+        1_100,
+        EventKind::PromptSubmit,
+    );
+    prompt.ppid = Some(42);
+    t.apply(&prompt);
+    let s = only(&t);
+    assert_eq!(s.key, key(AgentId::Antigravity, "conv-1"));
+    assert_eq!(s.state, PetState::Thinking);
+}
+
+#[test]
+fn agy_other_pid_gets_own_pet() {
+    let mut t = tracker();
+    t.apply(&agy_start("conv-1", 0, 42));
+    t.apply(&agy_start("conv-2", 1_000, 43));
+    assert_eq!(t.sessions().len(), 2);
+}
+
+#[test]
+fn codex_same_pid_new_session_gets_own_pet() {
+    // 대화형 Codex hook의 pid는 여러 TUI가 함께 쓰는 데몬이라 pid로 이어 붙이지 않는다.
+    let mut t = tracker();
+    for (id, at) in [("A", 0), ("B", 1_000)] {
+        let mut e = ev(AgentId::Codex, id, at, session_start("startup"));
+        e.ppid = Some(42);
+        t.apply(&e);
+    }
+    assert_eq!(t.sessions().len(), 2);
+}
+
+#[test]
+fn end_session_removes_pet() {
+    let mut t = run(&[c("A", 0, session_start("startup"))]);
+    assert!(t.end_session(&key(AgentId::Claude, "A")));
+    assert!(t.sessions().is_empty());
+    assert!(!t.end_session(&key(AgentId::Claude, "A")));
 }
