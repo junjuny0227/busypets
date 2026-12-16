@@ -519,6 +519,22 @@ pub struct Quad {
     pub flip: bool,
     /// 위에 그릴수록 크다(펫 0, mini 1, 이펙트 2, 이름표 3, 말풍선 4).
     pub z: f64,
+    /// 레이어가 스스로 돌리는 반복([`QuadLoop`]). 있으면 `src`는 지금 프레임이다.
+    pub looped: Option<QuadLoop>,
+}
+
+/// 레이어가 스스로(Core Animation) 하는 시트 재생: `frames`를 `fps`로 `since_ms`부터 보인다. `repeat`이면 되풀이하고,
+/// 아니면 마지막 프레임에 머문다. 무대의 `frame_at`과 같은 프레임을 같은 시각에 보인다. 앱은 그동안 프레임마다 깨지
+/// 않는다(계획 4 Task 12 CPU, `Sprite::loop_since`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct QuadLoop {
+    /// 재생을 시작한 시각(`now_ms`와 같은 ms).
+    pub since_ms: u64,
+    /// 이 사각형을 정한 시각. 레이어 시계와 맞출 때 쓴다.
+    pub now_ms: u64,
+    pub fps: u32,
+    pub frames: Vec<Rect>,
+    pub repeat: bool,
 }
 
 /// (시트 안 사각형, 왼쪽 위 pt, 크기 pt).
@@ -752,7 +768,7 @@ mod view {
     use pet_core::event::SessionKey;
     use pet_core::session::PetState;
     use pet_core::view::{SessionView, Snapshot};
-    use pet_render::stage::state_anim;
+    use pet_render::stage::{frame_at, state_anim};
     use pet_render::{
         AnimSet, BodyMask, Effects, GALMURI11_PX, PaletteMap, PetAnim, PetPack, Placed, Rect, Rgba,
         SheetMeta, Sprite, Stage, TextRenderer, compose_into, decode_into, load_effects, load_pack,
@@ -762,7 +778,7 @@ mod view {
 
     use super::{
         BAND_CHECK_MS, BandMetrics, HoverChange, ImageId, LayerId, POLL_FAR_MS, POLL_NEAR_MS,
-        Pointer, PressChange, Quad, ScreenInfo, SheetId, SheetSlot, Wake, band_height_pt,
+        Pointer, PressChange, Quad, QuadLoop, ScreenInfo, SheetId, SheetSlot, Wake, band_height_pt,
         band_metrics, bottom_band, bubble_lines, bubble_place, on_focus_done, on_pet_mouse,
         pet_sheet_plan, sheet_rect,
     };
@@ -870,6 +886,8 @@ mod view {
         any_waiting: bool,
         accepts: bool,
         next_draw: Option<u64>,
+        /// 마지막으로 그린 시각(`redraw`의 `now_ms`).
+        drawn_ms: u64,
         next_poll: u64,
         /// 다음 커서 폴링이 30Hz(띠 안·기다리는 펫)인지. 아니면 늦어도 되는 일이다([`Wake::lazy`]).
         poll_near: bool,
@@ -913,6 +931,8 @@ mod view {
             );
             let measure = text.clone();
             stage.set_tag_measure(move |s| tag_size(&measure, s));
+            // 멈춘 펫의 반복 시트는 레이어(Core Animation)가 돌린다: 그동안 앱은 프레임마다 깨지 않는다.
+            stage.set_loops_offloaded(true);
             let presenter = LayerPresenter::new(window.root_layer());
             let (activator, activations) = activate::channel();
             let focus = FocusWorker::spawn(move |t| run_chain(t, &activator));
@@ -941,6 +961,7 @@ mod view {
                 any_waiting: false,
                 accepts: false,
                 next_draw: None,
+                drawn_ms: 0,
                 next_poll: 0,
                 poll_near: false,
                 next_band: 0,
@@ -1075,6 +1096,7 @@ mod view {
         /// 놓으면 그 자리에서 떨어뜨린다. 창 가져오기는 하지 않는다. 패널은 key가 되지 않고 앱을 활성화하지
         /// 않는다: 앞으로 오는 것은 클릭한 펫 에이전트의 앱뿐이다. 완료 확인은 [`PressChange::clicked`]로 앱이 한다.
         pub fn on_mouse(&mut self, event: OverlayEvent, now_ms: u64) -> PressChange {
+            self.advance_loops(now_ms);
             let (change, request) = {
                 let placed = placed(&self.sprites, &self.slots, &self.pack, self.pet_scale);
                 on_pet_mouse(
@@ -1128,6 +1150,7 @@ mod view {
 
         /// 커서 위치(띠 기준 pt, 띠 밖이면 None)로 클릭 통과와 hover 말풍선을 정한다.
         pub fn on_cursor(&mut self, cursor: Option<(f64, f64)>, now_ms: u64) {
+            self.advance_loops(now_ms);
             let out = {
                 let placed = placed(&self.sprites, &self.slots, &self.pack, self.pet_scale);
                 self.pointer
@@ -1142,6 +1165,18 @@ mod view {
         }
 
         // ---- 내부 ----
+
+        /// 레이어가 돌리는 반복 시트의 프레임을 지금 시각으로 맞춘다(클릭 판정이 보이는 프레임의 몸 모양을 쓰게).
+        fn advance_loops(&mut self, now_ms: u64) {
+            for sp in &mut self.sprites {
+                if let Some(since) = sp.loop_since
+                    && let Some((_, shown)) = self.slots.get(&sp.key).and_then(PetSlot::shown)
+                    && shown.anim == sheet_anim(&self.pack, sp.anim)
+                {
+                    sp.frame = frame_at(&shown.meta, now_ms.saturating_sub(since));
+                }
+            }
+        }
 
         /// 그린 펫도 그릴 예정도 없다.
         fn idle(&self) -> bool {
@@ -1213,6 +1248,7 @@ mod view {
         }
 
         fn redraw(&mut self, now_ms: u64) {
+            self.drawn_ms = now_ms;
             let (cx, _) = self.cursor_rel();
             self.stage.set_cursor_x(Some(cx.round() as i32));
             self.stage.step(now_ms);
@@ -1416,6 +1452,17 @@ mod view {
                     continue;
                 };
                 let frame = pet_frame(&self.pack, sp, shown);
+                // 멈춘 펫의 시트 재생은 레이어가 한다(올린 시트가 그 애니메이션일 때만).
+                let looped = sp
+                    .loop_since
+                    .filter(|_| shown.anim == sheet_anim(&self.pack, sp.anim))
+                    .map(|since_ms| QuadLoop {
+                        since_ms,
+                        now_ms: self.drawn_ms,
+                        fps: shown.meta.fps,
+                        frames: shown.meta.frames.clone(),
+                        repeat: shown.meta.looped,
+                    });
                 if let Some((src, origin, size)) =
                     sheet_rect(&shown.meta, frame, sp.x, sp.y, sp.flip, s, sf)
                 {
@@ -1427,6 +1474,7 @@ mod view {
                         size_pt: size,
                         flip: sp.flip,
                         z: 0.0,
+                        looped,
                     });
                 }
                 if slot.mini_color.is_some() {
@@ -1443,6 +1491,7 @@ mod view {
                                 size_pt: size,
                                 flip: sp.flip,
                                 z: 1.0,
+                                looped: None,
                             });
                         }
                     }
@@ -1464,6 +1513,7 @@ mod view {
                             // 머리 이펙트(반짝임, 느낌표 등)는 이름표 바로 위 자리와 겹친다.
                             // 이름표 뒤에 가리지 않게 이름표(3.0)보다 앞에 둔다(2026-12-16 화면 확인).
                             z: 3.5,
+                            looped: None,
                         });
                     }
                 }
@@ -1488,6 +1538,7 @@ mod view {
                         size_pt: (w, h),
                         flip: false,
                         z: 3.0,
+                        looped: None,
                     });
                 }
                 if self.bubble.as_ref().is_some_and(|b| b.key == sp.key) {
@@ -1526,6 +1577,7 @@ mod view {
                     size_pt: size,
                     flip: false,
                     z: 4.0,
+                    looped: None,
                 });
                 bubble_rect = Some((place.origin_pt.0, place.origin_pt.1, size.0, size.1));
             }

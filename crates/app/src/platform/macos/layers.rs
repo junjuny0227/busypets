@@ -4,6 +4,9 @@
 //! (앱 메모리에 시트 사본을 두지 않는다, 계획 1 질문 7 `surfaces`). 레이어는 사각형 하나마다 CALayer 하나이고
 //! `contents`가 시트 IOSurface다. 매 프레임 `contentsRect`와 자리만 바꾸고, 모든 변경을 한 `CATransaction`에서
 //! `setDisableActions(true)`로 한다. 확대는 `kCAFilterNearest`다(픽셀 아트).
+//! 멈춘 펫의 시트 재생([`QuadLoop`])은 `contentsRect` 키프레임 애니메이션(discrete, 반복 시트는 무한 반복, 한 번 재생은
+//! 마지막 프레임에 머묾)으로 레이어가 한다.
+//! 앱이 프레임마다 깨어 바꾸지 않아도 같은 프레임이 같은 시각에 보인다(계획 4 Task 12 CPU).
 
 use std::collections::hash_map::Entry;
 use std::collections::{HashMap, HashSet};
@@ -15,16 +18,22 @@ use objc2::runtime::AnyObject;
 use objc2_core_foundation::{
     CFDictionary, CFRetained, CFString, CGAffineTransform, CGPoint, CGRect, CGSize,
 };
-use objc2_foundation::{NSDictionary, NSNumber, NSString};
+use objc2_foundation::{NSArray, NSDictionary, NSNumber, NSRect, NSString, NSValue};
 use objc2_io_surface::{
     IOSurfaceLockOptions, IOSurfaceRef, kIOSurfaceBytesPerElement, kIOSurfaceHeight,
     kIOSurfacePixelFormat, kIOSurfaceWidth,
 };
-use objc2_quartz_core::{CALayer, CATransaction, kCAFilterNearest};
+use objc2_quartz_core::{
+    CACurrentMediaTime, CAKeyframeAnimation, CALayer, CAMediaTiming, CATransaction,
+    kCAAnimationDiscrete, kCAFillModeForwards, kCAFilterNearest,
+};
 use pet_core::event::SessionKey;
-use pet_render::{BodyMask, RenderError, Rgba};
+use pet_render::{BodyMask, Rect, RenderError, Rgba};
 
-use crate::ui::overlay_view::{ImageId, LayerId, Quad, SheetId};
+use crate::ui::overlay_view::{ImageId, LayerId, Quad, QuadLoop, SheetId};
+
+/// 반복 애니메이션의 키.
+const LOOP_KEY: &str = "busypets.loop";
 
 /// 레이어·IOSurface 오류. 실패한 시트는 쓰지 않는다(같은 크기를 다시 쓰던 IOSurface는 이전 시트 그대로).
 #[derive(Debug)]
@@ -66,6 +75,8 @@ struct LayerEntry {
     generation: u64,
     /// 마지막으로 넣은 자리(`contentsRect`, 크기, 가운데, 뒤집기, z). 같으면 setter를 부르지 않는다.
     geometry: Option<Geometry>,
+    /// 붙여 둔 재생 애니메이션(시작 시각, fps, 프레임, 반복, 시트 세대, 뒤집힘). 같으면 다시 붙이지 않는다.
+    looping: Option<(u64, u32, Vec<Rect>, bool, u64, bool)>,
 }
 
 /// 레이어에 넣는 값: (contentsRect x, y, w, h, 폭, 높이, 가운데 x, y, 뒤집기, z).
@@ -198,6 +209,7 @@ impl LayerPresenter {
                         sheet: None,
                         generation: 0,
                         geometry: None,
+                        looping: None,
                     })
                 }
             };
@@ -215,7 +227,35 @@ impl LayerPresenter {
             let old = entry.geometry;
             let changed = |r: std::ops::Range<usize>| old.is_none_or(|o| o[r.clone()] != g[r]);
             let [fx, fy, fw, fh, w, h, cx, cy, a, z] = g;
-            if changed(0..4) {
+            let want_loop = q.looped.as_ref().map(|lp| {
+                (
+                    lp.since_ms,
+                    lp.fps,
+                    lp.frames.clone(),
+                    lp.repeat,
+                    surface.generation,
+                    from_bottom,
+                )
+            });
+            let mut force_rect = false;
+            if want_loop != entry.looping {
+                begin();
+                let key = NSString::from_str(LOOP_KEY);
+                match &q.looped {
+                    Some(lp) => {
+                        let anim = loop_animation(l, lp, (surface.w, surface.h), from_bottom);
+                        l.addAnimation_forKey(&anim, Some(&key));
+                    }
+                    None => {
+                        l.removeAnimationForKey(&key);
+                        // 반복 동안 넣지 않은 contentsRect를 지금 프레임으로 맞춘다.
+                        force_rect = true;
+                    }
+                }
+                entry.looping = want_loop;
+            }
+            // 반복 중에는 레이어가 프레임을 돌린다: 모델 값은 붙일 때의 것 그대로 둔다.
+            if (changed(0..4) || force_rect) && (q.looped.is_none() || old.is_none()) {
                 begin();
                 l.setContentsRect(CGRect::new(CGPoint::new(fx, fy), CGSize::new(fw, fh)));
             }
@@ -323,13 +363,61 @@ impl Drop for LayerPresenter {
     }
 }
 
-/// 사각형 하나를 `(sw, sh)` 시트, 높이 `root_h` 루트에 놓는 값.
-fn geometry(q: &Quad, (sw, sh): (u32, u32), root_h: f64, from_bottom: bool) -> Geometry {
+/// 시트 안 사각형 `src`의 `contentsRect`(시트 `(sw, sh)`에 대한 비율, 루트가 뒤집혀 있지 않으면 y를 뒤집는다).
+fn contents_rect(src: Rect, (sw, sh): (u32, u32), from_bottom: bool) -> [f64; 4] {
     let (sw, sh) = (sw as f64, sh as f64);
-    let (fw, fh) = (q.src.w as f64 / sw, q.src.h as f64 / sh);
-    let fx = q.src.x as f64 / sw;
-    let fy = q.src.y as f64 / sh;
+    let (fw, fh) = (src.w as f64 / sw, src.h as f64 / sh);
+    let fx = src.x as f64 / sw;
+    let fy = src.y as f64 / sh;
     let fy = if from_bottom { 1.0 - fy - fh } else { fy };
+    [fx, fy, fw, fh]
+}
+
+/// `lp.frames`를 `lp.fps`로 재생하는 `contentsRect` 애니메이션. 프레임 i는 시작 뒤 [i/fps, (i+1)/fps)초에 보인다
+/// (`frame_at`과 같다). 반복이 아니면 끝난 뒤 마지막 프레임에 머문다. 시작 시각은 레이어 시계로 옮긴다.
+fn loop_animation(
+    layer: &CALayer,
+    lp: &QuadLoop,
+    sheet: (u32, u32),
+    from_bottom: bool,
+) -> Retained<CAKeyframeAnimation> {
+    let n = lp.frames.len().max(1);
+    let values: Vec<Retained<NSValue>> = lp
+        .frames
+        .iter()
+        .map(|&r| {
+            let [x, y, w, h] = contents_rect(r, sheet, from_bottom);
+            // SAFETY: NSRect 값 하나를 담는 NSValue를 만든다.
+            unsafe { NSValue::valueWithRect(NSRect::new(CGPoint::new(x, y), CGSize::new(w, h))) }
+        })
+        .collect();
+    let values: Vec<&AnyObject> = values.iter().map(|v| v.as_ref()).collect();
+    // discrete: keyTimes는 values보다 하나 많고 0에서 1까지다.
+    let times: Vec<Retained<NSNumber>> = (0..=n)
+        .map(|i| NSNumber::new_f64(i as f64 / n as f64))
+        .collect();
+    let anim = CAKeyframeAnimation::animationWithKeyPath(Some(&NSString::from_str("contentsRect")));
+    // SAFETY: contentsRect 키프레임 값은 CGRect를 담은 NSValue다.
+    unsafe { anim.setValues(Some(&NSArray::from_slice(&values))) };
+    anim.setKeyTimes(Some(&NSArray::from_retained_slice(&times)));
+    // SAFETY: QuartzCore의 상수 문자열이다.
+    anim.setCalculationMode(unsafe { kCAAnimationDiscrete });
+    anim.setDuration(n as f64 / lp.fps.max(1) as f64);
+    if lp.repeat {
+        anim.setRepeatCount(f32::INFINITY);
+    } else {
+        // SAFETY: QuartzCore의 상수 문자열이다.
+        anim.setFillMode(unsafe { kCAFillModeForwards });
+    }
+    anim.setRemovedOnCompletion(false);
+    let elapsed = lp.now_ms.saturating_sub(lp.since_ms) as f64 / 1000.0;
+    anim.setBeginTime(layer.convertTime_fromLayer(CACurrentMediaTime(), None) - elapsed);
+    anim
+}
+
+/// 사각형 하나를 `(sw, sh)` 시트, 높이 `root_h` 루트에 놓는 값.
+fn geometry(q: &Quad, sheet: (u32, u32), root_h: f64, from_bottom: bool) -> Geometry {
+    let [fx, fy, fw, fh] = contents_rect(q.src, sheet, from_bottom);
     let (x, y) = q.origin_pt;
     let (w, h) = q.size_pt;
     let y = if from_bottom { root_h - y - h } else { y };

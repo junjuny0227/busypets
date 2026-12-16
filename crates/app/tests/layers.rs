@@ -8,7 +8,7 @@ mod macos {
     use busypets::platform::OverlayEvent;
     use busypets::platform::macos::layers::LayerPresenter;
     use busypets::platform::macos::overlay::OverlayWindow;
-    use busypets::ui::overlay_view::{LayerId, Quad, SheetId};
+    use busypets::ui::overlay_view::{LayerId, Quad, QuadLoop, SheetId};
     use objc2::MainThreadMarker;
     use objc2_quartz_core::{CATransaction, kCAFilterNearest};
     use pet_core::event::{AgentId, SessionKey};
@@ -29,9 +29,10 @@ mod macos {
         let mut p = LayerPresenter::new(overlay.root_layer());
         pet_layers_use_nearest_and_no_actions(&mut p);
         state_change_reuses_same_size_surface(&mut p);
+        steady_loop_runs_on_the_layer(&mut p);
         drop(p);
         drop(overlay);
-        println!("layers: 2 passed");
+        println!("layers: 3 passed");
     }
 
     fn key(id: &str) -> SessionKey {
@@ -55,6 +56,7 @@ mod macos {
             size_pt: (8.0, 8.0),
             flip: false,
             z: 0.0,
+            looped: None,
         }
     }
 
@@ -86,6 +88,62 @@ mod macos {
         p.present(&[]);
         assert_eq!(p.layer_count(), 0);
         assert!(layer.superlayer().is_none());
+        p.release(&SheetId::Pet(k));
+    }
+
+    fn steady_loop_runs_on_the_layer(p: &mut LayerPresenter) {
+        let k = key("loop");
+        p.upload_pet(&k, (8, 4), |dst, stride| {
+            for row in dst.chunks_mut(stride).take(4) {
+                row[..32].fill(0xff);
+            }
+            Ok(BodyMask::new(8, 4))
+        })
+        .expect("upload");
+        let frames = vec![
+            Rect {
+                x: 0,
+                y: 0,
+                w: 4,
+                h: 4,
+            },
+            Rect {
+                x: 4,
+                y: 0,
+                w: 4,
+                h: 4,
+            },
+        ];
+        let looped = |since_ms| Quad {
+            looped: Some(QuadLoop {
+                since_ms,
+                now_ms: since_ms + 100,
+                fps: 12,
+                frames: frames.clone(),
+                repeat: true,
+            }),
+            ..quad(&k, 10.0)
+        };
+        let key_name = "busypets.loop";
+        let keys = |l: &objc2_quartz_core::CALayer| -> Vec<String> {
+            l.animationKeys()
+                .map(|a| a.iter().map(|s| s.to_string()).collect())
+                .unwrap_or_default()
+        };
+        // 멈춘 펫의 반복은 레이어의 키프레임 애니메이션 하나가 돌린다.
+        p.present(&[looped(1_000)]);
+        let layer = p.layer(&LayerId::Pet(k.clone())).expect("pet layer");
+        assert_eq!(keys(&layer), [key_name]);
+        // 같은 반복을 다시 놓아도 하나뿐이다.
+        p.present(&[looped(1_000)]);
+        assert_eq!(keys(&layer), [key_name]);
+        // 무대가 다시 프레임을 돌리면 애니메이션을 떼고 지금 프레임을 넣는다.
+        let mut next = quad(&k, 10.0);
+        next.src.x = 4;
+        p.present(&[next]);
+        assert!(keys(&layer).is_empty(), "{:?}", keys(&layer));
+        assert_eq!(layer.contentsRect().origin.x, 0.5);
+        p.present(&[]);
         p.release(&SheetId::Pet(k));
     }
 
