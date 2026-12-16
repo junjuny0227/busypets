@@ -407,6 +407,64 @@ fn warnings_disabled_returns_empty_stdout() {
     );
 }
 
+/// claude 세션이 셸 명령 `command`를 시작한다(PreToolUse Bash).
+fn claude_bash(e: &Engine, cwd: &Path, command: &str, at: u64) {
+    e.handle(
+        claude("PreToolUse.json", cwd, CLAUDE_A, "cli", |r| {
+            r["input"]["tool_name"] = json!("Bash");
+            r["input"]["tool_input"] = json!({ "command": command });
+        }),
+        at,
+    );
+}
+
+fn only_state(e: &Engine) -> PetState {
+    let snap = e.snapshot();
+    assert_eq!(snap.sessions.len(), 1, "{:?}", snap.sessions);
+    snap.sessions[0].info.state
+}
+
+/// 설정 창이나 손으로 고친 `build_patterns`는 앱을 다시 열지 않아도 다음 이벤트부터 듣는다.
+#[test]
+fn build_patterns_apply_live() {
+    let _g = serial();
+    let lab = lab();
+    let e = engine(AppConfig::default());
+    claude_start(&e, &lab.a, CLAUDE_A, "cli", T0);
+    claude_bash(&e, &lab.a, "nox -s tests", T0 + 10);
+    assert_eq!(only_state(&e), PetState::Thinking, "not a default pattern");
+
+    e.set_app_config(AppConfig {
+        build_patterns: Some(vec!["nox".into()]),
+        ..AppConfig::default()
+    });
+    claude_bash(&e, &lab.a, "nox -s tests", T0 + 20);
+    assert_eq!(only_state(&e), PetState::Building, "new pattern is live");
+    claude_bash(&e, &lab.a, "cargo test", T0 + 30);
+    assert_eq!(only_state(&e), PetState::Thinking, "defaults replaced");
+
+    // 틀린 정규식이 하나라도 있으면 앞의 패턴을 그대로 쓴다.
+    e.set_app_config(AppConfig {
+        build_patterns: Some(vec!["just build".into(), "(".into()]),
+        ..AppConfig::default()
+    });
+    claude_bash(&e, &lab.a, "nox -s tests", T0 + 40);
+    assert_eq!(only_state(&e), PetState::Building, "invalid set keeps old");
+    claude_bash(&e, &lab.a, "just build", T0 + 50);
+    assert_eq!(
+        only_state(&e),
+        PetState::Thinking,
+        "invalid set not half-applied"
+    );
+
+    // 비우면 기본값으로 돌아간다.
+    e.set_app_config(AppConfig::default());
+    claude_bash(&e, &lab.a, "nox -s tests", T0 + 60);
+    assert_eq!(only_state(&e), PetState::Thinking);
+    claude_bash(&e, &lab.a, "cargo test", T0 + 70);
+    assert_eq!(only_state(&e), PetState::Building);
+}
+
 #[test]
 fn pre_edit_reply_uses_cached_touches_only() {
     let _g = serial();

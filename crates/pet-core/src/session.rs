@@ -264,6 +264,11 @@ impl Tracker {
         }
     }
 
+    /// Building 패턴을 바꾼다. 다음 이벤트부터 쓰고, 지금 상태는 그대로 둔다(스펙 6.3).
+    pub fn set_build_patterns(&mut self, build: BuildPatterns) {
+        self.config.build = build;
+    }
+
     /// 이벤트를 넣고, 넣은 세션의 키(별칭·`/clear` 이어 붙이기를 거친 뒤 화면에 보이는 키)를
     /// 돌려준다. 이 이벤트로 세션이 지워져도 그 키를 돌려준다. 버린 이벤트면 None.
     pub fn apply(&mut self, ev: &CommonEvent) -> Option<SessionKey> {
@@ -455,6 +460,17 @@ impl Tracker {
         for key in stale {
             self.remove(&key);
         }
+    }
+
+    /// 새 키를 살아 있는 `target` 펫의 별칭으로 둔다(같은 에이전트 프로세스에서 이어지는 새 대화: Codex
+    /// `/new`·`/resume`). `target`이 없거나 `new`가 이미 펫이면 붙이지 않고 false.
+    pub fn rekey(&mut self, new: &SessionKey, target: &SessionKey) -> bool {
+        if new == target || self.sessions.contains_key(new) || !self.sessions.contains_key(target) {
+            return false;
+        }
+        self.aliases
+            .insert(new.clone(), (target.clone(), AliasKind::Rekey));
+        true
     }
 
     /// 세션을 곧바로 지운다(에이전트 프로세스가 끝난 것을 엔진이 확인했을 때). 있었으면 true.

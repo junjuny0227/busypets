@@ -3,8 +3,9 @@
 //! 창은 winit 창이 아니라 objc2로 직접 만든 `NSPanel` 하위 클래스다. **처음부터**
 //! `NonactivatingPanel | Borderless`로 만들고 `canBecomeKeyWindow`·`canBecomeMainWindow`는 NO다.
 //! 만든 뒤 클래스를 바꾸지 않는다(winit의 KVO 관찰 때문에 종료 때 crash, 계획 1 질문 5).
-//! winit은 이벤트 루프와 메뉴바에만 쓴다. 클릭은 content view(`ClickView`)의 `mouseDown:`이
-//! `EventLoopProxy`로 `OverlayEvent::Click`을 보낸다.
+//! winit은 이벤트 루프와 메뉴바에만 쓴다. 클릭과 끌기는 content view(`ClickView`)의 `mouseDown:`·
+//! `mouseDragged:`·`mouseUp:`이 `EventLoopProxy`로 `OverlayEvent::Press`·`Drag`·`Release`를 보낸다. AppKit은 누른
+//! 창에 커서가 띠 밖으로 나가도 끌기·떼기를 계속 보낸다(그동안 창은 마우스를 받는 채로 둔다, `Pointer::on_cursor`).
 
 use std::ffi::c_void;
 
@@ -76,16 +77,31 @@ define_class!(
 
         #[unsafe(method(mouseDown:))]
         fn mouse_down(&self, event: &NSEvent) {
-            let p = self.convertPoint_fromView(event.locationInWindow(), None);
-            (self.ivars().sink)(OverlayEvent::Click {
-                x_pt: p.x,
-                y_pt: p.y,
-            });
+            let (x_pt, y_pt) = self.at(event);
+            (self.ivars().sink)(OverlayEvent::Press { x_pt, y_pt });
+        }
+
+        #[unsafe(method(mouseDragged:))]
+        fn mouse_dragged(&self, event: &NSEvent) {
+            let (x_pt, y_pt) = self.at(event);
+            (self.ivars().sink)(OverlayEvent::Drag { x_pt, y_pt });
+        }
+
+        #[unsafe(method(mouseUp:))]
+        fn mouse_up(&self, event: &NSEvent) {
+            let (x_pt, y_pt) = self.at(event);
+            (self.ivars().sink)(OverlayEvent::Release { x_pt, y_pt });
         }
     }
 );
 
 impl ClickView {
+    /// 이벤트 자리(띠 왼쪽 위 원점 pt). 창 밖이면 띠 밖 값이다.
+    fn at(&self, event: &NSEvent) -> (f64, f64) {
+        let p = self.convertPoint_fromView(event.locationInWindow(), None);
+        (p.x, p.y)
+    }
+
     fn new(
         mtm: MainThreadMarker,
         frame: NSRect,

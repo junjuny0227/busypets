@@ -4,8 +4,8 @@
 use busypets::l10n::Lang;
 use busypets::ui::menu_model::{AgentRow, LoginState};
 use busypets::ui::settings_model::{
-    AgentLine, Applied, ListField, SettingsAction, SettingsUi, SettingsView, apply,
-    list_error_text, settings_view,
+    AgentLine, Applied, LineError, ListErrors, ListField, PETS, Popup, SettingsAction, SettingsUi,
+    SettingsView, apply, list_error_text, list_needs_refill, pet_label, settings_view,
 };
 use pet_agents::Capability;
 use pet_core::classify::DEFAULT_BUILD_PATTERNS;
@@ -17,6 +17,7 @@ fn ui() -> SettingsUi {
     SettingsUi {
         can_connect: true,
         login: LoginState::On,
+        list_errors: ListErrors::default(),
     }
 }
 
@@ -67,7 +68,21 @@ fn general_values_come_from_config() {
     };
     let v = ko(&cfg);
     assert_eq!(v.pet, "slime");
-    assert_eq!(v.pet_options, [("slime".to_string(), "슬라임".to_string())]);
+    let names: Vec<(&str, &str)> = v
+        .pet_options
+        .iter()
+        .map(|(id, l)| (id.as_str(), l.as_str()))
+        .collect();
+    assert_eq!(
+        names,
+        [
+            ("slime", "슬라임"),
+            ("cat", "고양이"),
+            ("dog", "강아지"),
+            ("hello-kitty", "헬로키티"),
+            ("kuromi", "쿠로미"),
+        ]
+    );
     assert_eq!(v.pet_size, SizeStep::Large);
     assert_eq!(v.text_size, SizeStep::Small);
     assert!(!v.name_tags);
@@ -85,6 +100,7 @@ fn login_row_follows_state_and_place() {
         &SettingsUi {
             can_connect: true,
             login: LoginState::NeedsApproval,
+            list_errors: ListErrors::default(),
         },
         &agents(),
         Lang::Ko,
@@ -100,6 +116,7 @@ fn login_row_follows_state_and_place() {
         &SettingsUi {
             can_connect: false,
             login: LoginState::Off,
+            list_errors: ListErrors::default(),
         },
         &agents(),
         Lang::Ko,
@@ -166,6 +183,7 @@ fn cannot_connect_disables_connect() {
         &SettingsUi {
             can_connect: false,
             login: LoginState::Off,
+            list_errors: ListErrors::default(),
         },
         &agents(),
         Lang::Ko,
@@ -395,6 +413,7 @@ fn english_view_has_no_hangul() {
         &SettingsUi {
             can_connect: false,
             login: LoginState::NeedsApproval,
+            list_errors: ListErrors::default(),
         },
         &agents(),
         Lang::En,
@@ -408,4 +427,182 @@ fn english_view_has_no_hangul() {
     for t in texts {
         assert!(!t.chars().any(|c| ('가'..='힣').contains(&c)), "{t}");
     }
+}
+
+#[test]
+fn pet_list_has_english_names_and_switches_pet() {
+    let v = settings_view(&AppConfig::default(), &ui(), &agents(), Lang::En);
+    let labels: Vec<&str> = v.pet_options.iter().map(|(_, l)| l.as_str()).collect();
+    assert_eq!(labels, ["Slime", "Cat", "Dog", "Hello Kitty", "Kuromi"]);
+    let base = AppConfig::default();
+    for pet in ["cat", "dog", "hello-kitty", "kuromi", "slime"] {
+        let from = if pet == "slime" {
+            config(apply(&base, &SettingsAction::PetType("cat".into())))
+        } else {
+            base.clone()
+        };
+        let new = config(apply(&from, &SettingsAction::PetType(pet.into())));
+        assert_eq!(new.pet, pet);
+    }
+}
+
+/// 목록의 펫마다 `assets/pets/<id>/`에 17개 상태 시트가 모두 있고 읽힌다.
+#[test]
+fn every_listed_pet_has_a_full_pack() {
+    let assets = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/pets");
+    for pet in PETS.iter().map(|p| p.id) {
+        let pack =
+            pet_render::load_pack(&assets.join(pet)).unwrap_or_else(|e| panic!("{pet}: {e}"));
+        assert_eq!(pack.id, pet);
+        assert_eq!(pack.sheets.len(), 17, "{pet}");
+        assert_eq!(pack.agent_palettes.len(), 8, "{pet}");
+    }
+}
+
+/// 펫 목록은 `PETS` 한 곳에서 오고, `assets/pets/`의 팩 폴더와 같다(새 팩을 더하면 목록에도 더한다).
+#[test]
+fn pet_catalog_matches_asset_folders() {
+    let assets = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/pets");
+    let mut folders: Vec<String> = std::fs::read_dir(&assets)
+        .unwrap()
+        .filter_map(|e| e.ok())
+        .filter(|e| e.path().join("pet.toml").is_file())
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .collect();
+    folders.sort();
+    let mut ids: Vec<String> = PETS.iter().map(|p| p.id.to_string()).collect();
+    ids.sort();
+    assert_eq!(ids, folders);
+    let v = ko(&AppConfig::default());
+    let view_ids: Vec<&str> = v.pet_options.iter().map(|(id, _)| id.as_str()).collect();
+    let catalog: Vec<&str> = PETS.iter().map(|p| p.id).collect();
+    assert_eq!(view_ids, catalog);
+    assert_eq!(pet_label("kuromi", Lang::Ko), "쿠로미");
+    assert_eq!(pet_label("custom", Lang::En), "custom");
+}
+
+/// 팝업 순번 ↔ 동작은 창이 아니라 화면 값(`SettingsView`)이 정한다(다른 OS의 창도 같은 것을 쓴다).
+#[test]
+fn popups_map_index_through_view_options() {
+    let cfg = AppConfig {
+        pet: "dog".into(),
+        pet_size: SizeStep::Small,
+        text_size: SizeStep::Large,
+        ..AppConfig::default()
+    };
+    let v = ko(&cfg);
+    let sizes: Vec<(SizeStep, &str)> = v
+        .size_options
+        .iter()
+        .map(|(k, l)| (*k, l.as_str()))
+        .collect();
+    assert_eq!(
+        sizes,
+        [
+            (SizeStep::Small, "작게"),
+            (SizeStep::Medium, "보통"),
+            (SizeStep::Large, "크게")
+        ]
+    );
+    assert_eq!(
+        v.popup_items(Popup::Pet),
+        ["슬라임", "고양이", "강아지", "헬로키티", "쿠로미"]
+    );
+    assert_eq!(v.popup_items(Popup::TextSize), ["작게", "보통", "크게"]);
+    assert_eq!(v.popup_index(Popup::Pet), Some(2));
+    assert_eq!(v.popup_index(Popup::PetSize), Some(0));
+    assert_eq!(v.popup_index(Popup::TextSize), Some(2));
+    assert_eq!(
+        v.popup_action(Popup::Pet, 4),
+        Some(SettingsAction::PetType("kuromi".into()))
+    );
+    assert_eq!(
+        v.popup_action(Popup::PetSize, 1),
+        Some(SettingsAction::PetSize(SizeStep::Medium))
+    );
+    assert_eq!(
+        v.popup_action(Popup::TextSize, 0),
+        Some(SettingsAction::TextSize(SizeStep::Small))
+    );
+    assert_eq!(v.popup_action(Popup::Pet, 5), None);
+    // 목록에 없는 펫(손으로 고친 설정)은 고른 줄이 없다.
+    let odd = ko(&AppConfig {
+        pet: "custom".into(),
+        ..AppConfig::default()
+    });
+    assert_eq!(odd.popup_index(Popup::Pet), None);
+}
+
+/// 목록 칸 글을 설정 값으로 다시 채우는 규칙: 고치는 중이 아니고, 마지막으로 채운 글과 설정 값이 다를 때만.
+#[test]
+fn list_refill_rule() {
+    assert!(list_needs_refill(None, "a", false), "first fill");
+    assert!(
+        !list_needs_refill(Some("a"), "a", false),
+        "user's text stays"
+    );
+    assert!(list_needs_refill(Some("a"), "b", false), "config changed");
+    assert!(
+        !list_needs_refill(Some("a"), "b", true),
+        "never while editing"
+    );
+    assert!(!list_needs_refill(None, "a", true));
+}
+
+fn bad_line() -> Vec<LineError> {
+    vec![LineError {
+        line: 1,
+        text: "make[".into(),
+        message: "unclosed character class".into(),
+    }]
+}
+
+/// 목록 오류는 화면 값에 들어가고(창이 따로 들고 있지 않는다), 그 칸을 저장하거나 되돌리거나 설정 값이
+/// 바뀌면 지워진다.
+#[test]
+fn list_errors_live_in_view_and_clear_on_change() {
+    let base = AppConfig::default();
+    let mut errors = ListErrors::default();
+    let bad = SettingsAction::SetList(ListField::BuildPatterns, "make[".into());
+    errors.record(&bad, &apply(&base, &bad));
+    let view = settings_view(
+        &base,
+        &SettingsUi {
+            can_connect: true,
+            login: LoginState::Off,
+            list_errors: errors.clone(),
+        },
+        &agents(),
+        Lang::Ko,
+    );
+    let Applied::Invalid(_, lines) = apply(&base, &bad) else {
+        panic!("틀린 정규식을 받았다");
+    };
+    assert_eq!(view.build_error, Some(list_error_text(&lines, Lang::Ko)));
+    assert_eq!(view.ignore_error, None);
+    // 다른 칸·다른 동작은 오류를 그대로 둔다.
+    let other = SettingsAction::NameTags(false);
+    errors.record(&other, &apply(&base, &other));
+    let ign = SettingsAction::SetList(ListField::Ignore, "*.snap".into());
+    errors.record(&ign, &apply(&base, &ign));
+    assert!(errors.get(ListField::BuildPatterns).is_some());
+    // 고친 글을 저장하면 지운다.
+    let good = SettingsAction::SetList(ListField::BuildPatterns, "nox".into());
+    errors.record(&good, &apply(&base, &good));
+    assert_eq!(errors.get(ListField::BuildPatterns), None);
+    // "기본값으로"도 지운다(설정이 이미 기본값이라 그대로여도).
+    errors.set(ListField::BuildPatterns, bad_line());
+    let reset = SettingsAction::ResetList(ListField::BuildPatterns);
+    errors.record(&reset, &apply(&base, &reset));
+    assert_eq!(errors.get(ListField::BuildPatterns), None);
+    // 손으로 고친 설정 파일로 그 칸의 값이 바뀌면 창 글이 다시 채워지므로 지운다. 다른 칸은 둔다.
+    errors.set(ListField::BuildPatterns, bad_line());
+    errors.set(ListField::Ignore, bad_line());
+    let edited = AppConfig {
+        ignore: Some(vec!["dist/**".into()]),
+        ..base.clone()
+    };
+    errors.config_changed(&base, &edited);
+    assert!(errors.get(ListField::BuildPatterns).is_some());
+    assert_eq!(errors.get(ListField::Ignore), None);
 }

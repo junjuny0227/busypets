@@ -40,7 +40,7 @@ use pet_ipc::{HookReply, HookRequest, TERMINAL_ENV};
 
 use crate::ack::{ActiveApp, app_ack_target};
 use crate::config::AppConfig;
-use crate::opened::{OPEN_SOURCE, OpenWatcher, Opened};
+use crate::opened::{OPEN_SOURCE, OpenWatcher, Opened, is_app_data_dir};
 use crate::touches::{FileFunctions, FunctionCache, TouchStore, repo_info_from_files};
 
 /// 엔진 설정.
@@ -818,11 +818,13 @@ impl Engine {
                 if st.track.contains_key(&key) {
                     continue;
                 }
-                let pid = st
-                    .agent_pid
-                    .iter()
-                    .find(|(k, _)| st.canonical(k) == key)
-                    .map(|(_, p)| *p);
+                // 세션 자신의 키를 먼저 본다(별칭은 다른 프로세스의 서브에이전트일 수 있다).
+                let pid = st.agent_pid.get(&key).copied().or_else(|| {
+                    st.agent_pid
+                        .iter()
+                        .find(|(k, _)| st.canonical(k) == key)
+                        .map(|(_, p)| *p)
+                });
                 let Some(pid) = pid else {
                     continue;
                 };
@@ -874,7 +876,9 @@ impl Engine {
         }
     }
 
-    /// 감시가 찾은 세션을 Tracker에 넣는다(이벤트 큐에서). 같은 키의 펫이 이미 있으면 두지 않는다.
+    /// 감시가 찾은 세션을 Tracker에 넣는다(이벤트 큐에서). 같은 키의 펫이 이미 있으면 두지 않고, 그 펫의
+    /// 생존 확인이 아직 없으면(hook이 먼저 와 Codex 데몬 pid만 안다) 감시가 찾은 pid로 본다. 같은 에이전트
+    /// 프로세스(pid와 시작 시각)를 보는 펫이 이미 있으면 새 키를 그 펫에 이어 붙인다(Codex `/new`·`/resume`).
     fn apply_open(&self, o: Opened, now_ms: u64) {
         let ev = CommonEvent {
             key: o.key.clone(),
@@ -890,7 +894,35 @@ impl Engine {
         };
         {
             let mut st = lock(&self.state);
-            if st.is_live(&st.canonical(&o.key)) {
+            let canonical = st.canonical(&o.key);
+            if st.is_live(&canonical) {
+                if self.alive.is_some() && !st.track.contains_key(&canonical) {
+                    st.agent_pid.insert(o.key.clone(), o.pid);
+                    st.track.insert(
+                        canonical,
+                        Track {
+                            pid: o.pid,
+                            start: Some(o.start_us),
+                            misses: 0,
+                        },
+                    );
+                }
+                return;
+            }
+            let same_process = st
+                .track
+                .iter()
+                .filter(|(k, t)| {
+                    k.agent == o.key.agent && t.pid == o.pid && t.start == Some(o.start_us)
+                })
+                .map(|(k, _)| k.clone())
+                .find(|k| st.is_live(k));
+            if let Some(target) = same_process
+                && st.tracker.rekey(&o.key, &target)
+            {
+                st.aliases.insert(o.key.clone(), target);
+                st.agent_pid.insert(o.key.clone(), o.pid);
+                st.interactive.insert(o.key.clone(), Some(true));
                 return;
             }
             // hook이 같은 키로 오면 이 pid(Codex는 데몬이 아니라 TUI)를 쓴다.
@@ -1116,11 +1148,23 @@ impl Engine {
         rx
     }
 
-    /// 앱 설정을 바꾼다. 엔진은 `conflict_warnings`와 `ignore`를 곧바로 쓴다.
-    /// `build_patterns`는 Tracker를 만들 때만 정해지므로 엔진을 다시 만들 때 적용된다.
+    /// 앱 설정을 바꾼다. 엔진은 `conflict_warnings`, `ignore`, `build_patterns`를 곧바로 쓴다.
+    /// `build_patterns`에 틀린 정규식이 있으면 앞의 패턴을 그대로 둔다. 비우면(None) 기본값이다.
     pub fn set_app_config(&self, app: AppConfig) {
         {
             let mut st = lock(&self.state);
+            if app.build_patterns != st.app.build_patterns {
+                match &app.build_patterns {
+                    None => st.tracker.set_build_patterns(BuildPatterns::default()),
+                    Some(p) => match BuildPatterns::from_strings(p) {
+                        Ok(b) => st.tracker.set_build_patterns(b),
+                        Err(e) => eprintln!(
+                            "{}: build_patterns: {e}; keeping the previous patterns",
+                            self.app_name
+                        ),
+                    },
+                }
+            }
             st.ignore = ignore_rules(&app);
             st.app = app;
             st.refresh_conflicts();
@@ -1301,12 +1345,26 @@ impl Engine {
         pid: Option<u32>,
         now_ms: u64,
     ) {
+        // 앱 데이터 폴더에서 온 세션은 다른 앱이 뒤에서 띄운 실행이다(헤드리스로 숨긴다).
+        let background = is_app_data_dir(&ev.cwd);
+        // 감시가 찾아 기다리게 둔 세션이면 hook이 왔으니 기다리지 않고 띄운다.
+        let held = match (&self.opener, background) {
+            (Some(w), false) => lock(w).take_held(&ev.key, pid),
+            _ => None,
+        };
+        if let Some(o) = held {
+            self.apply_open(o, now_ms);
+        }
         let known = lock(&self.state).known_interactive(&ev.key);
         ev.interactive = match known {
             Some(v) => v,
             None => {
                 let args = pid.and_then(|p| self.proc(p)).map(|i| i.args);
-                let v = conn.interactive(req, args.as_deref());
+                let v = if background {
+                    Some(false)
+                } else {
+                    conn.interactive(req, args.as_deref())
+                };
                 lock(&self.state).interactive.insert(ev.key.clone(), v);
                 v
             }
@@ -1486,7 +1544,10 @@ impl Engine {
         let found = {
             let st = lock(&self.state);
             ev.ppid = st.agent_pid.get(&ev.key).copied().or(req.ppid);
-            ev.interactive = st.known_interactive(&ev.key).flatten();
+            ev.interactive = st
+                .known_interactive(&ev.key)
+                .flatten()
+                .or_else(|| is_app_data_dir(&ev.cwd).then_some(false));
             match &ev.kind {
                 EventKind::ToolStart(tool)
                     if conn.capability() == Capability::Full && tool.kind == ToolKind::Edit =>

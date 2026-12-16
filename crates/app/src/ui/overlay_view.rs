@@ -19,7 +19,7 @@ use pet_render::{
 
 use crate::focus::{FocusOutcome, FocusTarget};
 use crate::l10n::{Lang, Msg, fill, state_msg, tr};
-use crate::platform::BandGeometry;
+use crate::platform::{BandGeometry, OverlayEvent};
 /// 같은 펫 몸 위에 이만큼 머무르면 말풍선을 띄운다.
 pub const HOVER_DELAY_MS: u64 = 400;
 /// 띠 자리(해상도, 모니터 연결·해제, 주 모니터 변경)를 다시 계산하는 간격.
@@ -33,6 +33,8 @@ pub const BUBBLE_GAP_PT: f64 = 2.0;
 pub const BUBBLE_LINE_CHARS: usize = 40;
 /// 펫을 눌렀는데 가져올 창을 모르면(`FocusOutcome::NothingKnown`) 그 펫 말풍선을 이만큼 띄운다(Task 7a).
 pub const NOTHING_KNOWN_BUBBLE_MS: u64 = 3_000;
+/// 누른 자리에서 이 거리(pt)보다 멀리 움직이면 클릭이 아니라 끌기다(2026-12-16 끌어 옮기기). 클릭 중 손떨림은 넘지 않는다.
+pub const DRAG_THRESHOLD_PT: f64 = 3.0;
 
 /// 화면 하나. `frame_pt`는 (x, y, 폭, 높이), AppKit 전역 좌표(주 모니터 왼쪽 아래 원점)이고 `visibleFrame`이 아니다.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -139,7 +141,52 @@ pub struct Bubble {
     pub rect: Option<(f64, f64, f64, f64)>,
 }
 
-/// 커서 판정: 클릭 통과(몸 알파와 말풍선만 받는다)와 hover 말풍선. 새 이벤트 경로 없이 커서 폴링으로만 움직인다.
+/// 누르기 하나가 낸 결과(2026-12-16 끌어 옮기기). 클릭은 뗄 때 정해진다.
+#[derive(Clone, Debug, PartialEq)]
+pub enum PressChange {
+    None,
+    /// 누른 자리 `from`에서 [`DRAG_THRESHOLD_PT`]를 넘어 `to`로 움직였다: 그 펫을 잡는다.
+    DragStart {
+        key: SessionKey,
+        from: (f64, f64),
+        to: (f64, f64),
+    },
+    /// 잡은 펫을 `to`(띠 밖 값일 수 있다)로 끈다.
+    DragMove {
+        key: SessionKey,
+        to: (f64, f64),
+    },
+    /// 잡은 펫을 `at`(뗀 자리)에서 놓았다: 거기서 떨어진다. 창 가져오기·완료 확인은 하지 않는다.
+    Drop {
+        key: SessionKey,
+        at: (f64, f64),
+    },
+    /// 끌지 않고 뗐다: 지금까지의 펫 클릭(누른 펫, 빈 곳이면 None).
+    Click(Option<SessionKey>),
+}
+
+impl PressChange {
+    /// 클릭한 펫(완료 확인 대상). 끌기·떨어뜨리기는 None이다.
+    pub fn clicked(&self) -> Option<&SessionKey> {
+        match self {
+            PressChange::Click(k) => k.as_ref(),
+            _ => None,
+        }
+    }
+}
+
+/// 눌러 있는 마우스.
+#[derive(Clone, Debug)]
+struct Press {
+    /// 누른 펫(말풍선 위면 그 말풍선의 펫).
+    key: Option<SessionKey>,
+    at: (f64, f64),
+    /// 펫 몸을 눌렀다(말풍선·빈 곳은 끌지 않는다).
+    draggable: bool,
+    dragging: bool,
+}
+
+/// 커서 판정: 클릭 통과(몸 알파와 말풍선만 받는다)와 hover 말풍선, 클릭과 끌기 가르기.
 #[derive(Debug, Default)]
 pub struct Pointer {
     /// 커서가 머무는 펫 몸과 머물기 시작한 시각.
@@ -148,6 +195,7 @@ pub struct Pointer {
     /// 클릭 결과로 띄운 말풍선을 이 시각까지 커서와 관계없이 둔다.
     pinned_until: Option<u64>,
     accepts: bool,
+    press: Option<Press>,
 }
 
 impl Pointer {
@@ -164,6 +212,16 @@ impl Pointer {
         scale_factor: f64,
         now_ms: u64,
     ) -> CursorOutcome {
+        if self.press.is_some() {
+            // 누르고 있는 동안은 커서가 몸·띠 밖이어도 마우스를 받는다(통과로 바꾸면 끌기·떼기가 아래 창으로
+            // 갈 수 있다). 말풍선도 바꾸지 않는다(끌기가 시작되면 이미 닫혔다).
+            self.accepts = true;
+            self.hover = None;
+            return CursorOutcome {
+                accepts_mouse: true,
+                hover: HoverChange::None,
+            };
+        }
         let (body, on_bubble) = match cursor {
             Some((x, y)) => (hit_test(placed, x, y, scale_factor), self.over_bubble(x, y)),
             None => (None, false),
@@ -213,6 +271,76 @@ impl Pointer {
             return self.bubble.as_ref().map(|b| b.key.clone());
         }
         hit_test(placed, x, y, scale_factor)
+    }
+
+    /// 마우스를 눌렀다. 누른 펫을 적어 두고, 클릭인지 끌기인지는 [`Pointer::on_drag`]·[`Pointer::on_release`]가
+    /// 정한다.
+    pub fn on_press(&mut self, placed: &[Placed], x: f64, y: f64, scale_factor: f64) {
+        let key = self.on_click(placed, x, y, scale_factor);
+        let draggable = key.is_some() && !self.over_bubble(x, y);
+        self.press = Some(Press {
+            key,
+            at: (x, y),
+            draggable,
+            dragging: false,
+        });
+    }
+
+    /// 누른 채 `(x, y)`로 움직였다. 펫 몸을 누르고 [`DRAG_THRESHOLD_PT`]를 넘으면 끌기가 시작되고(말풍선을
+    /// 닫는다), 그 뒤로는 문턱 안으로 돌아와도 끌기다.
+    pub fn on_drag(&mut self, x: f64, y: f64) -> PressChange {
+        let Some(press) = &mut self.press else {
+            return PressChange::None;
+        };
+        let Some(key) = press.key.clone().filter(|_| press.draggable) else {
+            return PressChange::None;
+        };
+        if press.dragging {
+            return PressChange::DragMove { key, to: (x, y) };
+        }
+        let (dx, dy) = (x - press.at.0, y - press.at.1);
+        if dx.hypot(dy) <= DRAG_THRESHOLD_PT {
+            return PressChange::None;
+        }
+        press.dragging = true;
+        let from = press.at;
+        self.close_bubble();
+        self.hover = None;
+        PressChange::DragStart {
+            key,
+            from,
+            to: (x, y),
+        }
+    }
+
+    /// 뗐다. 끌던 중이면 [`PressChange::Drop`], 아니면 누른 펫의 [`PressChange::Click`]이다.
+    pub fn on_release(&mut self, x: f64, y: f64) -> PressChange {
+        let Some(press) = self.press.take() else {
+            return PressChange::None;
+        };
+        match (press.dragging, press.key) {
+            (true, Some(key)) => PressChange::Drop { key, at: (x, y) },
+            (_, key) => PressChange::Click(key),
+        }
+    }
+
+    /// 떼기 이벤트를 놓쳤을 때(버튼이 이미 올라가 있다) 누르기를 버린다. 클릭으로 치지 않는다. 끌던 펫이
+    /// 있으면 그 펫을 돌려준다(놓아서 떨어뜨린다).
+    pub fn cancel_press(&mut self) -> Option<SessionKey> {
+        self.press.take().filter(|p| p.dragging).and_then(|p| p.key)
+    }
+
+    /// 마우스를 누르고 있는지.
+    pub fn pressed(&self) -> bool {
+        self.press.is_some()
+    }
+
+    /// 끌고 있는 펫.
+    pub fn dragging(&self) -> Option<&SessionKey> {
+        self.press
+            .as_ref()
+            .filter(|p| p.dragging)
+            .and_then(|p| p.key.as_ref())
     }
 
     /// 마지막 판정에서 클릭을 받기로 했는지.
@@ -278,6 +406,30 @@ pub fn on_pet_click(
     let key = pointer.on_click(placed, x, y, scale_factor);
     let request = focus_request(key.as_ref(), views);
     (key, request)
+}
+
+/// 오버레이 마우스 이벤트 하나(2026-12-16 끌어 옮기기): 누르기·끌기·떼기로 클릭과 끌기를 가른다. 창 가져오기
+/// 요청은 끌지 않고 뗀 클릭에서만 나온다(끌기는 터미널을 앞으로 가져오지 않는다). `OverlayView::on_mouse`가 쓴다.
+pub fn on_pet_mouse(
+    pointer: &mut Pointer,
+    placed: &[Placed],
+    event: OverlayEvent,
+    scale_factor: f64,
+    views: &HashMap<SessionKey, SessionView>,
+) -> (PressChange, Option<(SessionKey, FocusTarget)>) {
+    let change = match event {
+        OverlayEvent::Press { x_pt, y_pt } => {
+            pointer.on_press(placed, x_pt, y_pt, scale_factor);
+            PressChange::None
+        }
+        OverlayEvent::Drag { x_pt, y_pt } => pointer.on_drag(x_pt, y_pt),
+        OverlayEvent::Release { x_pt, y_pt } => pointer.on_release(x_pt, y_pt),
+    };
+    let request = match &change {
+        PressChange::Click(key) => focus_request(key.as_ref(), views),
+        _ => None,
+    };
+    (change, request)
 }
 
 /// 창 가져오기 결과 하나(Task 7a). 가져올 창을 몰랐고(`NothingKnown`) 그 펫이 아직 그려져 있으면(`drawn`) 그 펫
@@ -610,9 +762,9 @@ mod view {
 
     use super::{
         BAND_CHECK_MS, BandMetrics, HoverChange, ImageId, LayerId, POLL_FAR_MS, POLL_NEAR_MS,
-        Pointer, Quad, ScreenInfo, SheetId, SheetSlot, Wake, band_height_pt, band_metrics,
-        bottom_band, bubble_lines, bubble_place, on_focus_done, on_pet_click, pet_sheet_plan,
-        sheet_rect,
+        Pointer, PressChange, Quad, ScreenInfo, SheetId, SheetSlot, Wake, band_height_pt,
+        band_metrics, bottom_band, bubble_lines, bubble_place, on_focus_done, on_pet_mouse,
+        pet_sheet_plan, sheet_rect,
     };
     use crate::brand::APP_NAME;
     use crate::focus::{FocusOutcome, FocusWorker};
@@ -917,23 +1069,45 @@ mod view {
             Some(exact.merge(poll).merge(Wake::lazy(self.next_band)))
         }
 
-        /// 클릭한 펫(말풍선 위 클릭은 그 말풍선의 펫). 그 세션의 창 가져오기를 작업 스레드에 맡기고 기다리지
-        /// 않는다(Task 7a). 결과가 `NothingKnown`이면 다음 `tick`에서 그 펫 말풍선을 3초 띄운다.
-        /// 패널은 key가 되지 않고 앱을 활성화하지 않는다: 앞으로 오는 것은 에이전트의 앱뿐이다.
-        pub fn on_click(&mut self, x_pt: f64, y_pt: f64) -> Option<SessionKey> {
-            let placed = placed(&self.sprites, &self.slots, &self.pack, self.pet_scale);
-            let (key, request) = on_pet_click(
-                &mut self.pointer,
-                &placed,
-                x_pt,
-                y_pt,
-                self.band.scale_factor,
-                &self.views,
-            );
+        /// 오버레이 마우스 이벤트(누르기·끌기·떼기, [`on_pet_mouse`]). 끌지 않고 뗀 클릭이면 누른 펫(말풍선 위
+        /// 클릭은 그 말풍선의 펫)의 창 가져오기를 작업 스레드에 맡기고 기다리지 않는다(Task 7a). 결과가
+        /// `NothingKnown`이면 다음 `tick`에서 그 펫 말풍선을 3초 띄운다. 끌기는 말풍선을 닫고 펫을 커서로 옮기며,
+        /// 놓으면 그 자리에서 떨어뜨린다. 창 가져오기는 하지 않는다. 패널은 key가 되지 않고 앱을 활성화하지
+        /// 않는다: 앞으로 오는 것은 클릭한 펫 에이전트의 앱뿐이다. 완료 확인은 [`PressChange::clicked`]로 앱이 한다.
+        pub fn on_mouse(&mut self, event: OverlayEvent, now_ms: u64) -> PressChange {
+            let (change, request) = {
+                let placed = placed(&self.sprites, &self.slots, &self.pack, self.pet_scale);
+                on_pet_mouse(
+                    &mut self.pointer,
+                    &placed,
+                    event,
+                    self.band.scale_factor,
+                    &self.views,
+                )
+            };
             if let Some((k, target)) = request {
                 self.focus.request(k, target);
             }
-            key
+            match &change {
+                PressChange::DragStart { key, from, to } => {
+                    self.hide_bubble();
+                    if self.stage.grab(key, *from, now_ms) {
+                        self.stage.drag_to(key, *to);
+                    }
+                    self.next_draw = Some(now_ms);
+                }
+                PressChange::DragMove { key, to } => {
+                    self.stage.drag_to(key, *to);
+                    self.next_draw = Some(now_ms);
+                }
+                PressChange::Drop { key, at } => {
+                    self.stage.drag_to(key, *at);
+                    self.stage.release(key, now_ms);
+                    self.next_draw = Some(now_ms);
+                }
+                PressChange::None | PressChange::Click(_) => {}
+            }
+            change
         }
 
         /// 그 펫 말풍선을 커서와 관계없이 잠시(펫 클릭의 `NothingKnown`과 같은 시간) 띄운다. 화면 확인용
@@ -989,6 +1163,14 @@ mod view {
         }
 
         fn poll_cursor(&mut self, now_ms: u64) {
+            // 떼기를 놓쳤으면(다른 창이 마우스를 가져갔다 등) 누르기를 버린다: 창이 계속 마우스를 받지 않게.
+            if self.pointer.pressed()
+                && NSEvent::pressedMouseButtons() & 1 == 0
+                && let Some(key) = self.pointer.cancel_press()
+            {
+                self.stage.release(&key, now_ms);
+                self.next_draw = Some(now_ms);
+            }
             let (x, y) = self.cursor_rel();
             let (w, h) = self.band.size_pt;
             let inside = (x >= 0.0 && x < w && y >= 0.0 && y < h).then_some((x, y));
