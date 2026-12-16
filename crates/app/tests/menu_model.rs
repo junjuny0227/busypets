@@ -4,8 +4,8 @@ use std::path::PathBuf;
 
 use busypets::l10n::{Lang, Msg, agent_note, tr};
 use busypets::ui::menu_model::{
-    AgentRow, LoginState, MenuDiff, MenuId, MenuItem, MenuModel, UiState, UpdateInfo, build_menu,
-    diff, menubar_title,
+    AgentRow, LoginState, MenuDiff, MenuId, MenuItem, MenuModel, MenuPlan, UiState, UpdateInfo,
+    build_menu, diff, menubar_title, plan,
 };
 use pet_agents::{Capability, all_connectors};
 use pet_core::event::{AgentId, SessionKey};
@@ -315,6 +315,7 @@ fn waiting_detail_shows_elapsed() {
                 color,
                 text,
                 detail,
+                ..
             } => Some((*color, text.clone(), detail.clone())),
             _ => None,
         })
@@ -334,6 +335,145 @@ fn waiting_detail_shows_elapsed() {
             ),
         ]
     );
+}
+
+/// 보이는 세션 행의 (글, 세부).
+fn session_rows(model: &MenuModel) -> Vec<(String, String)> {
+    model
+        .items
+        .iter()
+        .filter_map(|i| match i {
+            MenuItem::Session { text, detail, .. } => Some((text.clone(), detail.clone())),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn session_row_drops_agent_suffix_from_tag() {
+    // 같은 브랜치에 세션이 둘 이상이면 이름표 끝에 ` (에이전트 id)`가 붙는다. 행은 이미
+    // `<에이전트 id> · `로 시작하므로 그 접미사는 빼야 한다(화면 확인 2026-12-16).
+    let claude = session(
+        AgentId::Claude,
+        "a",
+        "busypets › feat/app (claude)",
+        "feat/app",
+        PetState::Idle,
+    );
+    let mut codex = session(
+        AgentId::Codex,
+        "b",
+        "busypets › feat/app (codex)",
+        "feat/app",
+        PetState::Building,
+    );
+    codex.info.last_command = Some("cargo test".into());
+    // 접미사 꼴이 아닌 이름표(git이 아닌 폴더 이름)는 그대로 둔다.
+    let folder = session(AgentId::Claude, "c", "notes (claude)", "", PetState::Idle);
+    let snap = Snapshot {
+        sessions: vec![claude, codex, folder],
+        conflicts: vec![],
+    };
+    assert_eq!(
+        session_rows(&ko(&snap)),
+        [
+            (
+                "claude · busypets › feat/app".to_string(),
+                "Idle".to_string()
+            ),
+            (
+                "codex · busypets › feat/app".to_string(),
+                "Building · cargo test".to_string()
+            ),
+            ("claude · notes (claude)".to_string(), "Idle".to_string()),
+        ]
+    );
+}
+
+#[test]
+fn open_menu_defers_structural_change() {
+    let mut w = session(
+        AgentId::Claude,
+        "w",
+        "api-server",
+        "main",
+        PetState::Waiting,
+    );
+    w.info.waiting_since_ms = Some(NOW - 42_000);
+    let one = Snapshot {
+        sessions: vec![w.clone()],
+        conflicts: vec![],
+    };
+    let shown = ko(&one);
+    // 1초 뒤 세션이 하나 늘었다: 행 수가 바뀐다.
+    let two = Snapshot {
+        sessions: vec![
+            w,
+            session(AgentId::Codex, "n", "web", "main", PetState::Idle),
+        ],
+        conflicts: vec![],
+    };
+    let new = build_menu(
+        &two,
+        &AppConfig::default(),
+        &ui(),
+        &agents(),
+        None,
+        NOW + 1_000,
+        Lang::Ko,
+    );
+    // 닫혀 있으면 다시 만든다.
+    assert_eq!(plan(&shown, &new, false), MenuPlan::Rebuild);
+    // 열려 있으면 다시 만들지 않는다(열린 메뉴가 닫힌다). 남아 있는 세션 행(승인 대기 시간)만
+    // 제자리에서 고친다.
+    match plan(&shown, &new, true) {
+        MenuPlan::Defer(pairs) => assert_eq!(pairs, [(vec![0], vec![0])]),
+        other => panic!("열린 메뉴를 바꾼다: {other:?}"),
+    }
+    let MenuItem::Session { detail, .. } = &new.items[0] else {
+        panic!("첫 행이 세션이 아니다");
+    };
+    assert_eq!(detail, "승인 대기 · 0:43");
+    // 구조가 같으면 열려 있어도 바뀐 행만 고친다.
+    let later = ko(&Snapshot {
+        sessions: vec![],
+        conflicts: vec![],
+    });
+    assert_eq!(plan(&later, &later, true), MenuPlan::Patch(vec![]));
+    // 열린 채 세션이 사라져도 미룬다. 체크가 바뀐 동작 행은 경로가 달라도 id로 찾아 고친다.
+    let cfg = AppConfig {
+        name_tags: false,
+        ..AppConfig::default()
+    };
+    let gone = build_menu(
+        &Snapshot::default(),
+        &cfg,
+        &ui(),
+        &agents(),
+        None,
+        NOW,
+        Lang::Ko,
+    );
+    let name_tags = |m: &MenuModel| {
+        m.items
+            .iter()
+            .position(|i| {
+                matches!(
+                    i,
+                    MenuItem::Toggle {
+                        id: MenuId::NameTags,
+                        ..
+                    }
+                )
+            })
+            .expect("이름표 행")
+    };
+    match plan(&shown, &gone, true) {
+        MenuPlan::Defer(pairs) => {
+            assert_eq!(pairs, [(vec![name_tags(&shown)], vec![name_tags(&gone)])])
+        }
+        other => panic!("열린 메뉴를 바꾼다: {other:?}"),
+    }
 }
 
 #[test]

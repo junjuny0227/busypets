@@ -4,7 +4,7 @@
 use pet_agents::Capability;
 use pet_core::event::{AgentId, SessionKey};
 use pet_core::session::PetState;
-use pet_core::view::{SessionView, Snapshot};
+use pet_core::view::{SessionView, Snapshot, TAG_SEPARATOR};
 use pet_core::warning::ConflictView;
 use pet_engine::AppConfig;
 
@@ -121,6 +121,8 @@ pub enum MenuItem {
         detail: String,
     },
     Session {
+        /// 메뉴가 열린 채 행 수가 바뀔 때 같은 세션 행을 찾는 열쇠([`plan`]).
+        key: SessionKey,
         color: u8,
         text: String,
         detail: String,
@@ -157,6 +159,75 @@ pub enum MenuDiff {
     Rebuild,
     /// 구조는 같고 이 행들만 고친다. 경로는 최상위 순번, 하위 메뉴 안이면 `[하위 메뉴 순번, 행 순번]`.
     Patch(Vec<Vec<usize>>),
+}
+
+/// 새 모델을 메뉴에 넣는 방법([`plan`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum MenuPlan {
+    /// 메뉴가 닫혀 있고 구조가 바뀌었다. 다시 만든다.
+    Rebuild,
+    /// 구조가 같다. 이 경로의 행만 고친다([`MenuDiff::Patch`]와 같다).
+    Patch(Vec<Vec<usize>>),
+    /// 메뉴가 열린 채 구조가 바뀌었다. 다시 만들면 열린 메뉴가 닫히므로 닫힐 때까지 미룬다.
+    /// 그동안은 양쪽에 다 있는 행(같은 동작 id나 같은 세션)만 제자리에서 고친다:
+    /// `(지금 보이는 행 경로, 새 모델 행 경로)`.
+    Defer(Vec<(Vec<usize>, Vec<usize>)>),
+}
+
+/// 지금 보이는 모델(`shown`)에 새 모델을 어떻게 넣을지 정한다. `open`은 메뉴가 열려 있는가.
+pub fn plan(shown: &MenuModel, new: &MenuModel, open: bool) -> MenuPlan {
+    match diff(shown, new) {
+        MenuDiff::Patch(paths) => MenuPlan::Patch(paths),
+        MenuDiff::Rebuild if !open => MenuPlan::Rebuild,
+        MenuDiff::Rebuild => {
+            let mut new_rows = Vec::new();
+            keyed_rows(&new.items, &mut Vec::new(), &mut new_rows);
+            let mut old_rows = Vec::new();
+            keyed_rows(&shown.items, &mut Vec::new(), &mut old_rows);
+            let pairs = old_rows
+                .into_iter()
+                .filter_map(|(path, item)| {
+                    let (new_path, new_item) = new_rows
+                        .iter()
+                        .find(|(_, n)| row_key(n) == row_key(item) && same_shape(n, item))?;
+                    (*new_item != item).then(|| (path, new_path.clone()))
+                })
+                .collect();
+            MenuPlan::Defer(pairs)
+        }
+    }
+}
+
+/// 제자리에서 같은 행을 찾는 열쇠.
+#[derive(PartialEq, Eq)]
+enum RowKey<'a> {
+    Id(&'a MenuId),
+    Session(&'a SessionKey),
+}
+
+fn row_key(item: &MenuItem) -> Option<RowKey<'_>> {
+    match item {
+        MenuItem::Toggle { id, .. } | MenuItem::Action { id, .. } => Some(RowKey::Id(id)),
+        MenuItem::Session { key, .. } => Some(RowKey::Session(key)),
+        _ => None,
+    }
+}
+
+/// 열쇠가 있는 행과 그 경로(하위 메뉴 안이면 `[하위 메뉴 순번, 행 순번]`).
+fn keyed_rows<'a>(
+    items: &'a [MenuItem],
+    prefix: &mut Vec<usize>,
+    out: &mut Vec<(Vec<usize>, &'a MenuItem)>,
+) {
+    for (i, item) in items.iter().enumerate() {
+        prefix.push(i);
+        match item {
+            MenuItem::Submenu { items, .. } => keyed_rows(items, prefix, out),
+            _ if row_key(item).is_some() => out.push((prefix.clone(), item)),
+            _ => {}
+        }
+        prefix.pop();
+    }
 }
 
 /// 메뉴바 제목: 보이는 세션 수, 충돌이 있으면 `⚔ N`(예: `"7  ⚔ 1"`).
@@ -200,8 +271,9 @@ pub fn build_menu(
     let visible: Vec<&SessionView> = snap.sessions.iter().filter(|s| s.info.visible).collect();
     if !visible.is_empty() {
         items.extend(visible.iter().map(|s| MenuItem::Session {
+            key: s.info.key.clone(),
             color: s.info.color,
-            text: format!("{} · {}", s.info.key.agent, s.tag),
+            text: format!("{} · {}", s.info.key.agent, session_tag(s)),
             detail: session_detail(s, now_ms, lang),
         }));
         items.push(MenuItem::Separator);
@@ -342,6 +414,21 @@ fn conflict_card(snap: &Snapshot, c: &ConflictView, now_ms: u64, lang: Lang) -> 
         });
     }
     MenuItem::Conflict { title, detail }
+}
+
+/// 세션 행의 이름표. 행이 이미 에이전트 id로 시작하므로 이름표 끝의 ` (에이전트 id)`(같은 브랜치에
+/// 세션이 둘 이상일 때 붙는다)는 뺀다.
+fn session_tag(s: &SessionView) -> &str {
+    let agent = s.info.key.agent.as_str();
+    if !s.tag.contains(TAG_SEPARATOR) {
+        // 접미사는 `레포 › 브랜치` 꼴에만 붙는다. 폴더 이름이 우연히 `(claude)`로 끝나도 그대로 둔다.
+        return &s.tag;
+    }
+    s.tag
+        .strip_suffix(')')
+        .and_then(|t| t.strip_suffix(agent))
+        .and_then(|t| t.strip_suffix(" ("))
+        .unwrap_or(&s.tag)
 }
 
 /// `Building · cargo test`, `승인 대기 · 0:42`.

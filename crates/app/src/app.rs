@@ -149,6 +149,8 @@ mod macos {
         Overlay(OverlayEvent),
         Snapshot(Snapshot),
         Menu(MenuId),
+        /// 메뉴가 닫혔다. 열려 있는 동안 미룬 구조 변경을 넣는다.
+        MenuClosed,
         Hotkey,
         Update(UpdateInfo),
     }
@@ -352,6 +354,10 @@ mod macos {
                     MenuBar::set_handler(move |id| {
                         let _ = proxy.send_event(UserEvent::Menu(id));
                     });
+                    let proxy = self.proxy.clone();
+                    bar.set_close_handler(move || {
+                        let _ = proxy.send_event(UserEvent::MenuClosed);
+                    });
                     self.menubar = Some(bar);
                     self.menubar_title = title;
                 }
@@ -480,7 +486,7 @@ mod macos {
             let Some(bar) = &mut self.menubar else {
                 return;
             };
-            if *bar.model() == model && title == self.menubar_title {
+            if *bar.model() == model && title == self.menubar_title && !bar.needs_flush() {
                 return;
             }
             if let Err(e) = bar.update(&title, model) {
@@ -759,6 +765,7 @@ mod macos {
                     }
                 }
                 UserEvent::Menu(id) => self.on_menu(el, id),
+                UserEvent::MenuClosed => self.refresh_menu(now_ms()),
                 UserEvent::Hotkey => {
                     self.hidden = !self.hidden;
                     let now = now_ms();
