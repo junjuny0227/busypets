@@ -1,0 +1,27 @@
+# 자동 릴리스 노트(release.yml의 --generate-notes)의 묶음. 라벨이 없는 PR은 "Other changes"로 간다.
+changelog:
+  exclude:
+    labels:
+      - skip-changelog
+  categories:
+    - title: New features
+      labels:
+        - feature
+        - enhancement
+    - title: Fixes
+      labels:
+        - bug
+        - fix
+    - title: Pets and art
+      labels:
+        - art
+    - title: Agents
+      labels:
+        - agents
+    - title: Documentation
+      labels:
+        - documentation
+        - docs
+    - title: Other changes
+      labels:
+        - "*"
