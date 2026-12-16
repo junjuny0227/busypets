@@ -1,7 +1,7 @@
 //! iTerm2 (계획 4 Task 7a).
 //!
 //! AppleScript로 모든 창·탭·세션에서 `unique id`가 `ITERM_SESSION_ID`의 UUID와 같은(UUID가 없으면 `tty`가 같은)
-//! 세션을 찾아 그 탭과 창을 `select`하고 `activate`한다(Step 0 확인). 앱 이름은 "iTerm"이다("iTerm2"는 구문 오류).
+//! 세션을 찾아 `activate`한 뒤 그 창·탭·세션을 `select`한다(Step 0, Step 4 확인). 앱 이름은 "iTerm"이다("iTerm2"는 구문 오류).
 
 use super::{NOT_FOUND, osascript};
 use crate::focus::ids::{TermIds, dev_tty, term_ids};
@@ -16,9 +16,12 @@ const SCRIPT_HEAD: &[&str] = &[
     "repeat with t in tabs of w",
     "repeat with s in sessions of t",
     "if (u is not \"\" and unique id of s is u) or (u is \"\" and tty of s is tt) then",
-    "select t",
-    "select w",
+    // 먼저 activate해야 select w가 그 창을 앞에 둔다. 비활성 상태에서 고른 뒤
+    // activate하면 마지막 key 창이 앞으로 왔다(계획 4 Task 7a Step 4 화면 확인).
     "activate",
+    "select w",
+    "select t",
+    "select s",
     "return",
     "end if",
     "end repeat",
