@@ -7,3 +7,4 @@ pub mod layers;
 pub mod login;
 pub mod overlay;
 pub mod sessions;
+pub mod settings_window;

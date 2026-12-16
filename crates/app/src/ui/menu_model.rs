@@ -1,31 +1,30 @@
 //! 메뉴 구성 (계획 4 Task 8). OS와 무관한 순수 함수로 메뉴 모델을 만들고, 앞 모델과 비교해
 //! 바뀐 행만 고칠지 메뉴를 다시 만들지 정한다. 실제 메뉴는 `ui::menubar`가 그린다.
+//! 메뉴에는 자주 쓰는 항목만 둔다. 펫 종류·크기, 에이전트 연결, 체크 항목은 설정 창(`ui::settings_model`)에
+//! 있다(2026-12-16 사용자 결정).
 
 use pet_agents::Capability;
 use pet_core::event::{AgentId, SessionKey};
 use pet_core::session::PetState;
 use pet_core::view::{SessionView, Snapshot, TAG_SEPARATOR};
 use pet_core::warning::ConflictView;
-use pet_engine::{AppConfig, SizeStep};
+use pet_engine::AppConfig;
 
-use crate::l10n::{Lang, Msg, fill, pet_label, size_label, state_msg, tr};
+use crate::l10n::{Lang, Msg, fill, state_msg, tr};
 
 /// v1의 펫 종류.
 pub const PET_TYPES: [&str; 1] = ["slime"];
 
-/// 화면 상태 중 설정 파일에 없는 것.
+/// 메뉴에 필요한 화면 상태 중 설정 파일에 없는 것.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct UiState {
-    /// 실행 위치가 응용 프로그램 폴더이고 translocation이 아님(Task 9).
-    pub can_connect: bool,
     pub hidden: bool,
-    pub login: LoginState,
     pub config_error: bool,
     /// 단축키(⌥⌘P) 등록에 성공했는가. 실패하면 메뉴에서 단축키 표시를 뺀다.
     pub hotkey_ok: bool,
 }
 
-/// 로그인 항목 상태(Task 10).
+/// 로그인 항목 상태(Task 10). 설정 창이 보여 준다.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LoginState {
     On,
@@ -40,7 +39,8 @@ pub struct UpdateInfo {
     pub url: String,
 }
 
-/// 에이전트 연결 메뉴의 한 줄. `installed`는 5초마다 연결부 `is_installed`로 다시 채운다.
+/// 에이전트 한 줄(첫 실행 알림, 설정 창 에이전트 탭). `installed`는 설정 창을 열 때와 탭을 바꿀 때 연결부
+/// `is_installed`로 다시 채운다.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AgentRow {
     pub id: AgentId,
@@ -56,19 +56,9 @@ pub struct AgentRow {
 /// 메뉴 행이 보내는 동작.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum MenuId {
-    PetType(String),
-    /// 펫 크기(작게·보통·크게).
-    PetSize(SizeStep),
-    /// 이름표와 말풍선의 글자 크기.
-    TextSize(SizeStep),
-    /// 연결 안 된 에이전트는 연결, 연결된 에이전트는 연결 해제(조립 쪽이 `installed`로 정한다).
-    ConnectAgent(AgentId),
-    DisconnectAll,
     HidePets,
     Dnd30,
-    NameTags,
-    ConflictWarnings,
-    LoginItem,
+    /// 설정 창을 연다(⌘,).
     OpenSettings,
     OpenUpdate,
     Quit,
@@ -78,16 +68,8 @@ impl MenuId {
     /// 메뉴 라이브러리에 넘기는 문자열 id.
     pub fn key(&self) -> String {
         match self {
-            MenuId::PetType(p) => format!("pet:{p}"),
-            MenuId::PetSize(k) => format!("pet-size:{}", k.as_str()),
-            MenuId::TextSize(k) => format!("text-size:{}", k.as_str()),
-            MenuId::ConnectAgent(a) => format!("connect:{a}"),
-            MenuId::DisconnectAll => "disconnect-all".into(),
             MenuId::HidePets => "hide-pets".into(),
             MenuId::Dnd30 => "dnd30".into(),
-            MenuId::NameTags => "name-tags".into(),
-            MenuId::ConflictWarnings => "conflict-warnings".into(),
-            MenuId::LoginItem => "login-item".into(),
             MenuId::OpenSettings => "open-settings".into(),
             MenuId::OpenUpdate => "open-update".into(),
             MenuId::Quit => "quit".into(),
@@ -96,25 +78,9 @@ impl MenuId {
 
     /// [`MenuId::key`]의 반대. 모르는 id(정보 행 등)는 None.
     pub fn from_key(key: &str) -> Option<MenuId> {
-        if let Some(p) = key.strip_prefix("pet:") {
-            return Some(MenuId::PetType(p.to_string()));
-        }
-        if let Some(k) = key.strip_prefix("pet-size:") {
-            return SizeStep::parse(k).map(MenuId::PetSize);
-        }
-        if let Some(k) = key.strip_prefix("text-size:") {
-            return SizeStep::parse(k).map(MenuId::TextSize);
-        }
-        if let Some(a) = key.strip_prefix("connect:") {
-            return a.parse().ok().map(MenuId::ConnectAgent);
-        }
         Some(match key {
-            "disconnect-all" => MenuId::DisconnectAll,
             "hide-pets" => MenuId::HidePets,
             "dnd30" => MenuId::Dnd30,
-            "name-tags" => MenuId::NameTags,
-            "conflict-warnings" => MenuId::ConflictWarnings,
-            "login-item" => MenuId::LoginItem,
             "open-settings" => MenuId::OpenSettings,
             "open-update" => MenuId::OpenUpdate,
             "quit" => MenuId::Quit,
@@ -126,7 +92,7 @@ impl MenuId {
 /// 메뉴 행 하나.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum MenuItem {
-    /// 정보 행(설정 파일 오류, 옮기기 안내).
+    /// 정보 행(설정 파일 오류).
     Header(String),
     Conflict {
         title: String,
@@ -143,7 +109,7 @@ pub enum MenuItem {
         id: MenuId,
         label: String,
         checked: bool,
-        /// false면 누를 수 없다(응용 프로그램 폴더 밖의 "로그인 시 실행").
+        /// false면 누를 수 없다.
         enabled: bool,
     },
     Action {
@@ -251,12 +217,12 @@ pub fn menubar_title(snap: &Snapshot) -> String {
     }
 }
 
-/// 메뉴 모델(스펙 5.5 순서). 순수 함수다.
+/// 메뉴 모델(스펙 5.5 순서): 설정 파일 오류, 충돌 카드, 세션, 펫 숨기기·방해 금지, 새 버전·설정…·종료.
+/// 순수 함수다.
 pub fn build_menu(
     snap: &Snapshot,
     cfg: &AppConfig,
     ui: &UiState,
-    agents: &[AgentRow],
     update: Option<&UpdateInfo>,
     now_ms: u64,
     lang: Lang,
@@ -291,44 +257,7 @@ pub fn build_menu(
         items.push(MenuItem::Separator);
     }
 
-    // 3. 펫 종류
-    items.push(MenuItem::Submenu {
-        label: t(Msg::PetType).to_string(),
-        items: PET_TYPES
-            .iter()
-            .map(|p| MenuItem::Toggle {
-                id: MenuId::PetType(p.to_string()),
-                label: pet_label(p, lang),
-                checked: cfg.pet == *p,
-                enabled: true,
-            })
-            .collect(),
-    });
-
-    // 펫 크기, 글자 크기(이름표와 말풍선)
-    let sizes = |label: Msg, current: SizeStep, id: fn(SizeStep) -> MenuId| MenuItem::Submenu {
-        label: t(label).to_string(),
-        items: SizeStep::ALL
-            .iter()
-            .map(|&k| MenuItem::Toggle {
-                id: id(k),
-                label: size_label(k, lang).to_string(),
-                checked: current == k,
-                enabled: true,
-            })
-            .collect(),
-    };
-    items.push(sizes(Msg::PetSize, cfg.pet_size, MenuId::PetSize));
-    items.push(sizes(Msg::TextSize, cfg.text_size, MenuId::TextSize));
-
-    // 4. 에이전트 연결
-    items.push(MenuItem::Submenu {
-        label: t(Msg::ConnectAgents).to_string(),
-        items: connect_items(ui, agents, lang),
-    });
-    items.push(MenuItem::Separator);
-
-    // 5. 펫 숨기기, 방해 금지
+    // 3. 펫 숨기기, 방해 금지
     let hide = if ui.hotkey_ok {
         Msg::HidePetsHotkey
     } else {
@@ -355,33 +284,7 @@ pub fn build_menu(
     });
     items.push(MenuItem::Separator);
 
-    // 6. 체크 항목
-    items.push(MenuItem::Toggle {
-        id: MenuId::NameTags,
-        label: t(Msg::NameTags).to_string(),
-        checked: cfg.name_tags,
-        enabled: true,
-    });
-    items.push(MenuItem::Toggle {
-        id: MenuId::ConflictWarnings,
-        label: t(Msg::ConflictWarnings).to_string(),
-        checked: cfg.conflict_warnings,
-        enabled: true,
-    });
-    items.push(MenuItem::Toggle {
-        id: MenuId::LoginItem,
-        label: match ui.login {
-            LoginState::NeedsApproval => t(Msg::LoginItemNeedsApproval),
-            LoginState::On | LoginState::Off => t(Msg::LoginItem),
-        }
-        .to_string(),
-        checked: ui.login == LoginState::On,
-        // 응용 프로그램 폴더 밖에서는 로그인 항목을 등록하지 않는다(누를 수 없게 둔다).
-        enabled: ui.can_connect,
-    });
-    items.push(MenuItem::Separator);
-
-    // 7. 새 버전, 설정, 종료
+    // 4. 새 버전, 설정, 종료
     if let Some(u) = update {
         items.push(MenuItem::Action {
             id: MenuId::OpenUpdate,
@@ -480,58 +383,6 @@ fn session_detail(s: &SessionView, now_ms: u64, lang: Lang) -> String {
         Some(e) => format!("{label} · {e}"),
         None => label.to_string(),
     }
-}
-
-fn capability_label(c: Capability, lang: Lang) -> &'static str {
-    tr(
-        match c {
-            Capability::Full => Msg::CapFull,
-            Capability::PostEditWarning => Msg::CapPostEditWarning,
-            Capability::NoWarning => Msg::CapNoWarning,
-            Capability::StateOnly => Msg::CapStateOnly,
-        },
-        lang,
-    )
-}
-
-fn connect_items(ui: &UiState, agents: &[AgentRow], lang: Lang) -> Vec<MenuItem> {
-    let mut items = Vec::new();
-    if !ui.can_connect {
-        items.push(MenuItem::Header(
-            tr(Msg::MoveToApplications, lang).to_string(),
-        ));
-        items.push(MenuItem::Separator);
-    }
-    for a in agents {
-        let (label, usable) = if a.installed {
-            (
-                format!("✓ {} — {}", a.name, capability_label(a.capability, lang)),
-                true,
-            )
-        } else if a.detected {
-            (
-                format!("{} — {}", a.name, tr(Msg::NotConnected, lang)),
-                true,
-            )
-        } else {
-            (
-                format!("{} — {}", a.name, tr(Msg::NotInstalled, lang)),
-                false,
-            )
-        };
-        items.push(MenuItem::Action {
-            id: MenuId::ConnectAgent(a.id),
-            label,
-            enabled: usable && ui.can_connect,
-        });
-    }
-    items.push(MenuItem::Separator);
-    items.push(MenuItem::Action {
-        id: MenuId::DisconnectAll,
-        label: tr(Msg::DisconnectAll, lang).to_string(),
-        enabled: ui.can_connect && agents.iter().any(|a| a.installed),
-    });
-    items
 }
 
 /// 행 종류와 동작 id가 같은가(같으면 그 자리의 메뉴 항목을 그대로 고쳐 쓸 수 있다).

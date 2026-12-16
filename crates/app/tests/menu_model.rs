@@ -4,15 +4,15 @@ use std::path::PathBuf;
 
 use busypets::l10n::{Lang, Msg, agent_note, tr};
 use busypets::ui::menu_model::{
-    AgentRow, LoginState, MenuDiff, MenuId, MenuItem, MenuModel, MenuPlan, UiState, UpdateInfo,
-    build_menu, diff, menubar_title, plan,
+    MenuDiff, MenuId, MenuItem, MenuModel, MenuPlan, UiState, UpdateInfo, build_menu, diff,
+    menubar_title, plan,
 };
-use pet_agents::{Capability, all_connectors};
+use pet_agents::all_connectors;
 use pet_core::event::{AgentId, SessionKey};
 use pet_core::session::{PetState, SessionInfo};
 use pet_core::view::{SessionView, Snapshot};
 use pet_core::warning::ConflictView;
-use pet_engine::{AppConfig, SizeStep};
+use pet_engine::AppConfig;
 
 const NOW: u64 = 1_000_000_000;
 
@@ -77,71 +77,14 @@ fn conflict_snapshot() -> Snapshot {
 
 fn ui() -> UiState {
     UiState {
-        can_connect: true,
         hidden: false,
-        login: LoginState::On,
         config_error: false,
         hotkey_ok: true,
     }
 }
 
-fn row(id: AgentId, name: &'static str, detected: bool, installed: bool) -> AgentRow {
-    let capability = match id {
-        AgentId::Antigravity => Capability::PostEditWarning,
-        _ => Capability::Full,
-    };
-    AgentRow {
-        id,
-        name,
-        detected,
-        installed,
-        capability,
-        has_note: matches!(id, AgentId::Codex | AgentId::Antigravity),
-    }
-}
-
-fn agents() -> Vec<AgentRow> {
-    vec![
-        row(AgentId::Claude, "Claude Code", true, true),
-        row(AgentId::Codex, "Codex CLI", true, false),
-        row(AgentId::Antigravity, "Antigravity CLI", false, false),
-        row(AgentId::Copilot, "Copilot CLI", true, true),
-    ]
-}
-
 fn ko(snap: &Snapshot) -> MenuModel {
-    build_menu(
-        snap,
-        &AppConfig::default(),
-        &ui(),
-        &agents(),
-        None,
-        NOW,
-        Lang::Ko,
-    )
-}
-
-fn submenu<'a>(model: &'a MenuModel, label: &str) -> &'a [MenuItem] {
-    model
-        .items
-        .iter()
-        .find_map(|i| match i {
-            MenuItem::Submenu { label: l, items } if l == label => Some(items.as_slice()),
-            _ => None,
-        })
-        .unwrap_or_else(|| panic!("submenu {label} 없음: {:#?}", model.items))
-}
-
-fn action<'a>(items: &'a [MenuItem], want: &MenuId) -> (&'a str, bool) {
-    items
-        .iter()
-        .find_map(|i| match i {
-            MenuItem::Action { id, label, enabled } if id == want => {
-                Some((label.as_str(), *enabled))
-            }
-            _ => None,
-        })
-        .unwrap_or_else(|| panic!("action {want:?} 없음: {items:#?}"))
+    build_menu(snap, &AppConfig::default(), &ui(), None, NOW, Lang::Ko)
 }
 
 /// 행 종류를 짧은 이름으로(순서 비교용).
@@ -166,7 +109,6 @@ fn menu_order_matches_spec() {
         &conflict_snapshot(),
         &AppConfig::default(),
         &ui(),
-        &agents(),
         Some(&update),
         NOW,
         Lang::Ko,
@@ -180,17 +122,8 @@ fn menu_order_matches_spec() {
             "session",
             "session",
             "-",
-            "submenu:펫 종류",
-            "submenu:펫 크기",
-            "submenu:글자 크기",
-            "submenu:에이전트 연결",
-            "-",
             "HidePets",
             "Dnd30",
-            "-",
-            "NameTags",
-            "ConflictWarnings",
-            "LoginItem",
             "-",
             "OpenUpdate",
             "OpenSettings",
@@ -210,70 +143,15 @@ fn menu_order_matches_spec() {
         [
             "펫 숨기기 (⌥⌘P)",
             "방해 금지 (30분)",
-            "이름표 표시",
-            "에이전트에게 충돌 경고 보내기",
-            "로그인 시 실행",
             "새 버전 0.2.0 있음",
             "설정…",
             "종료",
         ]
     );
 
-    // 펫 종류: v1은 slime 하나이고 체크되어 있다.
-    let pets = submenu(&model, "펫 종류");
-    assert_eq!(pets.len(), 1);
-    assert!(matches!(
-        &pets[0],
-        MenuItem::Toggle { id: MenuId::PetType(p), checked: true, .. } if p == "slime"
-    ));
-
-    // 에이전트 연결: 연결부 순서, 기능 수준 문구, 마지막에 모든 연결 해제.
-    let conn = submenu(&model, "에이전트 연결");
-    let conn_labels: Vec<String> = conn
-        .iter()
-        .map(|i| match i {
-            MenuItem::Action { label, .. } => label.clone(),
-            other => kind(other),
-        })
-        .collect();
-    assert_eq!(
-        conn_labels,
-        [
-            "✓ Claude Code — 전체",
-            "Codex CLI — 연결 안 됨",
-            "Antigravity CLI — 설치 안 됨",
-            "✓ Copilot CLI — 전체",
-            "-",
-            "모든 연결 해제",
-        ]
-    );
-    assert!(action(conn, &MenuId::ConnectAgent(AgentId::Codex)).1);
-    assert!(!action(conn, &MenuId::ConnectAgent(AgentId::Antigravity)).1);
-
     // 새 버전이 없으면 그 행도 없다.
     let plain = ko(&conflict_snapshot());
     assert!(!plain.items.iter().any(|i| kind(i) == "OpenUpdate"));
-}
-
-#[test]
-fn post_edit_warning_capability_label() {
-    let mut rows = agents();
-    rows[2].detected = true;
-    rows[2].installed = true;
-    let model = build_menu(
-        &Snapshot::default(),
-        &AppConfig::default(),
-        &ui(),
-        &rows,
-        None,
-        NOW,
-        Lang::Ko,
-    );
-    let conn = submenu(&model, "에이전트 연결");
-    assert_eq!(
-        action(conn, &MenuId::ConnectAgent(AgentId::Antigravity)).0,
-        "✓ Antigravity CLI — 전체(경고는 수정 직후)"
-    );
 }
 
 #[test]
@@ -432,7 +310,6 @@ fn open_menu_defers_structural_change() {
         &two,
         &AppConfig::default(),
         &ui(),
-        &agents(),
         None,
         NOW + 1_000,
         Lang::Ko,
@@ -457,36 +334,26 @@ fn open_menu_defers_structural_change() {
     assert_eq!(plan(&later, &later, true), MenuPlan::Patch(vec![]));
     // 열린 채 세션이 사라져도 미룬다. 체크가 바뀐 동작 행은 경로가 달라도 id로 찾아 고친다.
     let cfg = AppConfig {
-        name_tags: false,
+        dnd_until_ms: Some(NOW + 60_000),
         ..AppConfig::default()
     };
-    let gone = build_menu(
-        &Snapshot::default(),
-        &cfg,
-        &ui(),
-        &agents(),
-        None,
-        NOW,
-        Lang::Ko,
-    );
-    let name_tags = |m: &MenuModel| {
+    let gone = build_menu(&Snapshot::default(), &cfg, &ui(), None, NOW, Lang::Ko);
+    let dnd = |m: &MenuModel| {
         m.items
             .iter()
             .position(|i| {
                 matches!(
                     i,
                     MenuItem::Toggle {
-                        id: MenuId::NameTags,
+                        id: MenuId::Dnd30,
                         ..
                     }
                 )
             })
-            .expect("이름표 행")
+            .expect("방해 금지 행")
     };
     match plan(&shown, &gone, true) {
-        MenuPlan::Defer(pairs) => {
-            assert_eq!(pairs, [(vec![name_tags(&shown)], vec![name_tags(&gone)])])
-        }
+        MenuPlan::Defer(pairs) => assert_eq!(pairs, [(vec![dnd(&shown)], vec![dnd(&gone)])]),
         other => panic!("열린 메뉴를 바꾼다: {other:?}"),
     }
 }
@@ -510,78 +377,6 @@ fn menubar_title_counts() {
 }
 
 #[test]
-fn menu_reflects_installed_state_on_refresh() {
-    let snap = Snapshot::default();
-    let mut rows = agents();
-    let before = build_menu(
-        &snap,
-        &AppConfig::default(),
-        &ui(),
-        &rows,
-        None,
-        NOW,
-        Lang::Ko,
-    );
-    assert_eq!(
-        action(
-            submenu(&before, "에이전트 연결"),
-            &MenuId::ConnectAgent(AgentId::Claude)
-        )
-        .0,
-        "✓ Claude Code — 전체"
-    );
-    // 사용자가 설정 파일에서 hook을 지웠고, 5초마다 다시 부른 is_installed가 false를 돌려줬다.
-    rows[0].installed = false;
-    let after = build_menu(
-        &snap,
-        &AppConfig::default(),
-        &ui(),
-        &rows,
-        None,
-        NOW + 5_000,
-        Lang::Ko,
-    );
-    let (label, enabled) = action(
-        submenu(&after, "에이전트 연결"),
-        &MenuId::ConnectAgent(AgentId::Claude),
-    );
-    assert_eq!(label, "Claude Code — 연결 안 됨");
-    assert!(enabled);
-    assert!(matches!(diff(&before, &after), MenuDiff::Patch(ref rows) if rows.len() == 1));
-}
-
-#[test]
-fn cannot_connect_disables_connect() {
-    let ui = UiState {
-        can_connect: false,
-        ..ui()
-    };
-    let model = build_menu(
-        &Snapshot::default(),
-        &AppConfig::default(),
-        &ui,
-        &agents(),
-        None,
-        NOW,
-        Lang::Ko,
-    );
-    let conn = submenu(&model, "에이전트 연결");
-    assert!(matches!(
-        &conn[0],
-        MenuItem::Header(h) if h == "응용 프로그램 폴더로 옮긴 뒤 다시 열어 주세요"
-    ));
-    let actions: Vec<bool> = conn
-        .iter()
-        .filter_map(|i| match i {
-            MenuItem::Action { enabled, .. } => Some(*enabled),
-            _ => None,
-        })
-        .collect();
-    assert_eq!(actions.len(), 5);
-    assert!(actions.iter().all(|e| !e), "{conn:#?}");
-}
-
-#[test]
 fn menu_diff_only_text_changes_keeps_structure() {
     let mut s = session(
         AgentId::Claude,
@@ -600,7 +395,6 @@ fn menu_diff_only_text_changes_keeps_structure() {
         &snap,
         &AppConfig::default(),
         &ui(),
-        &agents(),
         None,
         NOW + 1_000,
         Lang::Ko,
@@ -626,20 +420,10 @@ fn toggles_and_dnd_reflect_state() {
     };
     let ui = UiState {
         hidden: true,
-        login: LoginState::NeedsApproval,
         hotkey_ok: false,
         config_error: true,
-        ..ui()
     };
-    let model = build_menu(
-        &Snapshot::default(),
-        &cfg,
-        &ui,
-        &agents(),
-        None,
-        NOW,
-        Lang::Ko,
-    );
+    let model = build_menu(&Snapshot::default(), &cfg, &ui, None, NOW, Lang::Ko);
     assert!(matches!(
         &model.items[0],
         MenuItem::Header(h) if h == "설정 파일 오류 — 기본값 사용 중"
@@ -659,92 +443,15 @@ fn toggles_and_dnd_reflect_state() {
         [
             (MenuId::HidePets, "펫 숨기기".to_string(), true),
             (MenuId::Dnd30, "방해 금지 · 12분 남음".to_string(), true),
-            (MenuId::NameTags, "이름표 표시".to_string(), false),
-            (
-                MenuId::ConflictWarnings,
-                "에이전트에게 충돌 경고 보내기".to_string(),
-                true
-            ),
-            (
-                MenuId::LoginItem,
-                tr(Msg::LoginItemNeedsApproval, Lang::Ko).to_string(),
-                false
-            ),
         ]
     );
-}
-
-/// 로그인 항목 체크 행의 `enabled`.
-fn login_toggle_enabled(model: &MenuModel) -> bool {
-    model
-        .items
-        .iter()
-        .find_map(|i| match i {
-            MenuItem::Toggle {
-                id: MenuId::LoginItem,
-                enabled,
-                ..
-            } => Some(*enabled),
-            _ => None,
-        })
-        .expect("로그인 항목 행")
-}
-
-#[test]
-fn login_toggle_disabled_outside_applications() {
-    // 응용 프로그램 폴더 밖에서는 눌러도 아무것도 하지 않으므로 누를 수 없게 둔다(체크가 혼자 뒤집히지 않게).
-    assert!(login_toggle_enabled(&ko(&Snapshot::default())));
-    let outside = UiState {
-        can_connect: false,
-        login: LoginState::Off,
-        ..ui()
-    };
-    let model = build_menu(
-        &Snapshot::default(),
-        &AppConfig::default(),
-        &outside,
-        &agents(),
-        None,
-        NOW,
-        Lang::Ko,
-    );
-    assert!(!login_toggle_enabled(&model));
-    // 다른 체크 행은 그대로 누를 수 있다.
-    let mut all = Vec::new();
-    collect_toggles(&model.items, &mut all);
-    assert!(
-        all.iter()
-            .filter(|(id, _)| *id != MenuId::LoginItem)
-            .all(|(_, enabled)| *enabled),
-        "{all:?}"
-    );
-}
-
-fn collect_toggles(items: &[MenuItem], out: &mut Vec<(MenuId, bool)>) {
-    for i in items {
-        match i {
-            MenuItem::Toggle { id, enabled, .. } => out.push((id.clone(), *enabled)),
-            MenuItem::Submenu { items, .. } => collect_toggles(items, out),
-            _ => {}
-        }
-    }
 }
 
 #[test]
 fn menu_ids_round_trip_through_keys() {
     let ids = [
-        MenuId::PetType("slime".into()),
-        MenuId::PetSize(SizeStep::Small),
-        MenuId::PetSize(SizeStep::Large),
-        MenuId::TextSize(SizeStep::Medium),
-        MenuId::TextSize(SizeStep::Large),
-        MenuId::ConnectAgent(AgentId::Antigravity),
-        MenuId::DisconnectAll,
         MenuId::HidePets,
         MenuId::Dnd30,
-        MenuId::NameTags,
-        MenuId::ConflictWarnings,
-        MenuId::LoginItem,
         MenuId::OpenSettings,
         MenuId::OpenUpdate,
         MenuId::Quit,
@@ -753,7 +460,16 @@ fn menu_ids_round_trip_through_keys() {
         assert_eq!(MenuId::from_key(&id.key()), Some(id.clone()), "{id:?}");
     }
     assert_eq!(MenuId::from_key("nope"), None);
-    assert_eq!(MenuId::from_key("pet-size:huge"), None);
+    // 설정 창으로 옮긴 행의 옛 id는 더 받지 않는다.
+    for old in [
+        "pet:slime",
+        "pet-size:small",
+        "connect:codex",
+        "name-tags",
+        "login-item",
+    ] {
+        assert_eq!(MenuId::from_key(old), None, "{old}");
+    }
 }
 
 #[test]
@@ -771,7 +487,6 @@ fn english_strings_exist_for_every_korean_string() {
         &conflict_snapshot(),
         &AppConfig::default(),
         &ui(),
-        &agents(),
         None,
         NOW,
         Lang::En,
@@ -846,136 +561,58 @@ fn collect_text(items: &[MenuItem], out: &mut Vec<String>) {
     }
 }
 
-/// 하위 메뉴 안 체크 행의 (문구, 체크).
-fn checks(items: &[MenuItem]) -> Vec<(String, bool)> {
-    items
-        .iter()
-        .map(|i| match i {
-            MenuItem::Toggle {
-                label,
-                checked,
-                enabled: true,
-                ..
-            } => (label.clone(), *checked),
-            other => panic!("체크 행이 아님: {other:?}"),
-        })
-        .collect()
-}
-
+/// 설정 창으로 옮긴 항목(2026-12-16 사용자 결정)은 메뉴에 없고, 자주 쓰는 항목만 남는다.
 #[test]
-fn size_submenus_check_the_current_choice() {
-    let cfg = AppConfig {
-        pet_size: SizeStep::Large,
-        text_size: SizeStep::Small,
-        ..AppConfig::default()
+fn moved_items_are_not_in_the_menu() {
+    let update = UpdateInfo {
+        version: "0.2.0".into(),
+        url: "https://github.com/junjuny0227/busypets/releases/tag/v0.2.0".into(),
     };
     let model = build_menu(
-        &Snapshot::default(),
-        &cfg,
-        &ui(),
-        &agents(),
-        None,
-        NOW,
-        Lang::Ko,
-    );
-    assert_eq!(
-        checks(submenu(&model, "펫 크기")),
-        [
-            ("작게".to_string(), false),
-            ("보통".to_string(), false),
-            ("크게".to_string(), true)
-        ]
-    );
-    assert_eq!(
-        checks(submenu(&model, "글자 크기")),
-        [
-            ("작게".to_string(), true),
-            ("보통".to_string(), false),
-            ("크게".to_string(), false)
-        ]
-    );
-    let ids: Vec<MenuId> = submenu(&model, "펫 크기")
-        .iter()
-        .chain(submenu(&model, "글자 크기"))
-        .map(|i| match i {
-            MenuItem::Toggle { id, .. } => id.clone(),
-            _ => unreachable!(),
-        })
-        .collect();
-    assert_eq!(
-        ids,
-        [
-            MenuId::PetSize(SizeStep::Small),
-            MenuId::PetSize(SizeStep::Medium),
-            MenuId::PetSize(SizeStep::Large),
-            MenuId::TextSize(SizeStep::Small),
-            MenuId::TextSize(SizeStep::Medium),
-            MenuId::TextSize(SizeStep::Large),
-        ]
-    );
-    let en = build_menu(
-        &Snapshot::default(),
+        &conflict_snapshot(),
         &AppConfig::default(),
         &ui(),
-        &agents(),
-        None,
-        NOW,
-        Lang::En,
-    );
-    assert_eq!(
-        checks(submenu(&en, "Pet size")),
-        [
-            ("Small".to_string(), false),
-            ("Medium".to_string(), true),
-            ("Large".to_string(), false)
-        ]
-    );
-    assert_eq!(
-        checks(submenu(&en, "Text size"))[1],
-        ("Medium".to_string(), true)
-    );
-}
-
-#[test]
-fn size_change_patches_checks_in_place_even_when_open() {
-    // 크기를 바꾸면 행 수가 같아 체크만 제자리에서 고친다(열린 메뉴도 다시 만들지 않는다).
-    let before = build_menu(
-        &Snapshot::default(),
-        &AppConfig::default(),
-        &ui(),
-        &agents(),
-        None,
+        Some(&update),
         NOW,
         Lang::Ko,
     );
-    let cfg = AppConfig {
-        pet_size: SizeStep::Small,
-        text_size: SizeStep::Large,
-        ..AppConfig::default()
-    };
-    let after = build_menu(
-        &Snapshot::default(),
-        &cfg,
-        &ui(),
-        &agents(),
-        None,
-        NOW,
-        Lang::Ko,
-    );
-    let at = |label: &str| {
-        before
+    let mut texts = Vec::new();
+    collect_text(&model.items, &mut texts);
+    for moved in [
+        Msg::PetType,
+        Msg::PetSize,
+        Msg::TextSize,
+        Msg::DisconnectAll,
+        Msg::NameTags,
+        Msg::ConflictWarnings,
+        Msg::LoginItem,
+    ] {
+        let label = tr(moved, Lang::Ko);
+        assert!(!texts.iter().any(|t| t == label), "{label} 행이 남음");
+    }
+    assert!(
+        !model
             .items
             .iter()
-            .position(|i| matches!(i, MenuItem::Submenu { label: l, .. } if l == label))
-            .unwrap()
-    };
-    let (p, t) = (at("펫 크기"), at("글자 크기"));
-    let want = vec![vec![p, 0], vec![p, 1], vec![t, 1], vec![t, 2]];
-    for open in [false, true] {
-        assert_eq!(
-            plan(&before, &after, open),
-            MenuPlan::Patch(want.clone()),
-            "open={open}"
-        );
+            .any(|i| matches!(i, MenuItem::Submenu { .. })),
+        "하위 메뉴가 남음"
+    );
+    // 남는 행: 세션, 펫 숨기기, 방해 금지, 새 버전, 설정…, 종료.
+    for kept in [
+        "펫 숨기기 (⌥⌘P)",
+        "방해 금지 (30분)",
+        "새 버전 0.2.0 있음",
+        "설정…",
+        "종료",
+    ] {
+        assert!(texts.iter().any(|t| t == kept), "{kept} 행이 없음");
     }
+    assert_eq!(
+        model
+            .items
+            .iter()
+            .filter(|i| matches!(i, MenuItem::Session { .. }))
+            .count(),
+        2
+    );
 }

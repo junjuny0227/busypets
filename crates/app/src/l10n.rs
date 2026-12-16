@@ -72,7 +72,6 @@ pub enum Msg {
     SizeSmall,
     SizeMedium,
     SizeLarge,
-    ConnectAgents,
     CapFull,
     CapPostEditWarning,
     CapNoWarning,
@@ -111,11 +110,28 @@ pub enum Msg {
     UpdateStepsBody,
     ContinueButton,
     AlreadyRunning,
+    SettingsTitle,
+    TabGeneral,
+    TabAgents,
+    TabAdvanced,
+    UpdateCheck,
+    LoginApprovalNote,
+    AgentConnected,
+    DisconnectButton,
+    AgentsHint,
+    BuildPatterns,
+    BuildPatternsHint,
+    IgnoreList,
+    IgnoreListHint,
+    UsingDefaults,
+    ResetToDefaults,
+    OpenConfigFile,
+    ListLineError,
 }
 
 impl Msg {
     /// 모든 문구(테스트가 두 언어를 함께 확인한다).
-    pub const ALL: [Msg; 61] = [
+    pub const ALL: [Msg; 77] = [
         Msg::ConfigError,
         Msg::WarnedAgo,
         Msg::WarnedJustNow,
@@ -138,7 +154,6 @@ impl Msg {
         Msg::SizeSmall,
         Msg::SizeMedium,
         Msg::SizeLarge,
-        Msg::ConnectAgents,
         Msg::CapFull,
         Msg::CapPostEditWarning,
         Msg::CapNoWarning,
@@ -177,6 +192,23 @@ impl Msg {
         Msg::UpdateStepsBody,
         Msg::ContinueButton,
         Msg::AlreadyRunning,
+        Msg::SettingsTitle,
+        Msg::TabGeneral,
+        Msg::TabAgents,
+        Msg::TabAdvanced,
+        Msg::UpdateCheck,
+        Msg::LoginApprovalNote,
+        Msg::AgentConnected,
+        Msg::DisconnectButton,
+        Msg::AgentsHint,
+        Msg::BuildPatterns,
+        Msg::BuildPatternsHint,
+        Msg::IgnoreList,
+        Msg::IgnoreListHint,
+        Msg::UsingDefaults,
+        Msg::ResetToDefaults,
+        Msg::OpenConfigFile,
+        Msg::ListLineError,
     ];
 }
 
@@ -208,7 +240,6 @@ pub fn tr(msg: Msg, lang: Lang) -> &'static str {
         Msg::SizeSmall => ("작게", "Small"),
         Msg::SizeMedium => ("보통", "Medium"),
         Msg::SizeLarge => ("크게", "Large"),
-        Msg::ConnectAgents => ("에이전트 연결", "Connect agents"),
         Msg::CapFull => ("전체", "Full"),
         Msg::CapPostEditWarning => ("전체(경고는 수정 직후)", "Full (warnings after edits)"),
         Msg::CapNoWarning => ("경고 없음", "No warnings"),
@@ -269,14 +300,17 @@ same file. Hooks in a workspace's .agents/hooks.json run only in folders you tru
         ),
         Msg::FirstRunBody => (
             "체크한 에이전트의 설정 파일에 busypets hook을 더합니다. 원본은 같은 폴더에 \
-.busypets.bak으로 백업합니다. 나중에 메뉴바 아이콘의 메뉴에서 연결하거나 모두 해제할 수 있습니다.",
+.busypets.bak으로 백업합니다. 나중에 메뉴바 아이콘의 메뉴 › 설정… › 에이전트에서 연결하거나 모두 해제할 \
+수 있습니다.",
             "busypets adds its hooks to the config files of the agents you check. The originals \
-are backed up next to them as .busypets.bak. You can connect or disconnect them later from the \
-menu bar icon's menu.",
+are backed up next to them as .busypets.bak. You can connect or disconnect them later in Settings… \
+› Agents from the menu bar icon's menu.",
         ),
         Msg::FirstRunNoAgents => (
-            "감지된 에이전트가 없습니다. 에이전트를 설치한 뒤 메뉴바 아이콘의 메뉴에서 연결할 수 있습니다.",
-            "No agents were found. After you install one, connect it from the menu bar icon's menu.",
+            "감지된 에이전트가 없습니다. 에이전트를 설치한 뒤 메뉴바 아이콘의 메뉴 › 설정… › 에이전트에서 연결할 수 \
+있습니다.",
+            "No agents were found. After you install one, connect it in Settings… › Agents from the \
+menu bar icon's menu.",
         ),
         Msg::MenubarOverflowHint => (
             "메뉴바 아이콘이 보이지 않으면 메뉴바 오른쪽의 ≪를 눌러 숨겨진 항목을 펼치세요.",
@@ -284,7 +318,7 @@ menu bar icon's menu.",
 hidden items.",
         ),
         Msg::ConnectButton => ("연결", "Connect"),
-        Msg::LaterButton => ("나중에 메뉴에서", "Later from the menu"),
+        Msg::LaterButton => ("나중에 설정에서", "Later in Settings"),
         Msg::OkButton => ("확인", "OK"),
         Msg::MoveTitle => (
             "응용 프로그램 폴더로 옮겨 주세요",
@@ -325,6 +359,39 @@ in System Settings › Privacy & Security.",
         ),
         Msg::ContinueButton => ("다운로드 페이지 열기", "Open download page"),
         Msg::AlreadyRunning => ("{app}가 이미 실행 중입니다", "{app} is already running"),
+        Msg::SettingsTitle => ("설정", "Settings"),
+        Msg::TabGeneral => ("일반", "General"),
+        Msg::TabAgents => ("에이전트", "Agents"),
+        Msg::TabAdvanced => ("고급", "Advanced"),
+        Msg::UpdateCheck => ("새 버전 자동 확인", "Check for updates automatically"),
+        Msg::LoginApprovalNote => (
+            "시스템 설정 › 일반 › 로그인 항목에서 허용해 주세요",
+            "Allow it in System Settings › General › Login Items",
+        ),
+        Msg::AgentConnected => ("연결됨", "Connected"),
+        Msg::DisconnectButton => ("연결 해제", "Disconnect"),
+        Msg::AgentsHint => (
+            "연결하면 에이전트 설정 파일에 busypets hook을 더하고 원본을 .busypets.bak으로 백업합니다.",
+            "Connecting adds busypets hooks to the agent's config file and backs up the original as \
+.busypets.bak.",
+        ),
+        Msg::BuildPatterns => ("Building 패턴", "Building patterns"),
+        Msg::BuildPatternsHint => (
+            "한 줄에 정규식 하나. 비우면 기본값. 앱을 다시 열면 적용됩니다.",
+            "One regex per line. Leave empty for the defaults. Applies after you reopen the app.",
+        ),
+        Msg::IgnoreList => ("충돌 무시 목록", "Conflict ignore list"),
+        Msg::IgnoreListHint => (
+            "한 줄에 glob 하나(예: *.lock, dist/**). 비우면 기본값.",
+            "One glob per line (e.g. *.lock, dist/**). Leave empty for the defaults.",
+        ),
+        Msg::UsingDefaults => ("기본값", "Defaults"),
+        Msg::ResetToDefaults => ("기본값으로", "Restore defaults"),
+        Msg::OpenConfigFile => ("설정 파일 열기…", "Open config file…"),
+        Msg::ListLineError => (
+            "{line}번째 줄 `{text}`: {error}",
+            "Line {line} `{text}`: {error}",
+        ),
     };
     match lang {
         Lang::Ko => ko,
@@ -350,7 +417,7 @@ pub fn agent_note(agent: AgentId, lang: Lang) -> Option<&'static str> {
     }
 }
 
-/// 크기 단계 이름(펫 크기·글자 크기 메뉴).
+/// 크기 단계 이름(설정 창의 펫 크기·글자 크기).
 pub fn size_label(step: SizeStep, lang: Lang) -> &'static str {
     tr(
         match step {

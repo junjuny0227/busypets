@@ -16,6 +16,10 @@ use crate::l10n::{Lang, Msg, fill, tr};
 /// 에셋 폴더를 덮어쓰는 환경 변수.
 pub const ASSETS_DIR_ENV: &str = "BUSYPETS_ASSETS_DIR";
 
+/// 화면 확인용: 시작하자마자 설정 창을 연다. 값은 탭(`general`, `agents`, `advanced`)이고, `advanced`면
+/// Building 패턴 칸에 키 입력을 준다. 메뉴바 아이콘을 누르는 전역 마우스 이벤트 없이 창을 찍기 위해 둔다.
+pub const OPEN_SETTINGS_ENV: &str = "BUSYPETS_OPEN_SETTINGS";
+
 /// 시작 단계. [`startup_order`]가 차례를 정하고 앱은 그 차례대로 한다.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Step {
@@ -118,7 +122,9 @@ mod macos {
     use winit::platform::macos::{ActivationPolicy, EventLoopBuilderExtMacOS};
     use winit::window::WindowId;
 
-    use super::{Step, assets_dir, duplicate_launch_message, overlay_pet, startup_order};
+    use super::{
+        OPEN_SETTINGS_ENV, Step, assets_dir, duplicate_launch_message, overlay_pet, startup_order,
+    };
     use crate::brand::{APP_NAME, REPO};
     use crate::hotkey::{HideHotkey, expire_dnd, pets_hidden, toggle_dnd};
     use crate::l10n::{Lang, Msg, agent_note, fill, tr};
@@ -134,26 +140,29 @@ mod macos {
     use crate::platform::macos::focus::procs::gui_app;
     use crate::platform::macos::login::MainAppLogin;
     use crate::platform::macos::overlay::WakeTimer;
+    use crate::platform::macos::settings_window::SettingsWindow;
     use crate::settings_watch::{self, reload_if_changed};
     use crate::ui::menu_model::{
         AgentRow, LoginState, MenuId, UiState, UpdateInfo, build_menu, menubar_title,
     };
     use crate::ui::menubar::MenuBar;
     use crate::ui::overlay_view::{OverlayView, Wake};
+    use crate::ui::settings_model::{
+        Applied, ListField, SettingsAction, SettingsUi, SettingsView, apply as apply_settings,
+        list_error_text, settings_view,
+    };
     use crate::update::{check_now, download_page, spawn_checker};
 
     /// 메뉴(경과 시간, 방해 금지 남은 시간)와 방해 금지 만료를 보는 간격.
     const MENU_REFRESH_MS: u64 = 1_000;
-    /// 메뉴가 열려 있는 동안 연결부 `is_installed`와 로그인 항목 상태를 다시 보는 간격(사용자가 밖에서 바꿀 수
-    /// 있다). 둘은 메뉴에만 보이므로 닫혀 있는 동안은 읽지 않고 메뉴가 열릴 때 바로 읽는다(로그인 항목 상태는
-    /// `SMAppService` XPC라 무겁다, 계획 4 Task 12 CPU 측정).
-    const AGENTS_REFRESH_MS: u64 = 5_000;
 
     enum UserEvent {
         Overlay(OverlayEvent),
         Snapshot(Snapshot),
         Menu(MenuId),
-        /// 메뉴가 열렸다. 메뉴에만 보이는 연결 상태와 로그인 항목을 다시 읽는다.
+        /// 설정 창의 조작.
+        Settings(SettingsAction),
+        /// 메뉴가 열렸다.
         MenuOpened,
         /// 메뉴가 닫혔다. 열려 있는 동안 미룬 구조 변경을 넣는다.
         MenuClosed,
@@ -196,13 +205,17 @@ mod macos {
         hotkey_ok: bool,
         /// 펫 숨기기(⌥⌘P, 메뉴). 방해 금지와 따로다.
         hidden: bool,
+        /// 로그인 항목 상태. 설정 창에만 보이므로 창을 열 때와 탭을 바꿀 때 읽는다(`SMAppService` XPC라
+        /// 무겁다, 계획 4 Task 12 CPU 측정).
         login: LoginState,
+        /// 연결 상태. 로그인 항목과 같이 설정 창을 열 때와 탭을 바꿀 때 읽는다.
         agents: Vec<AgentRow>,
+        /// 설정 창. 처음 열 때 만들고 닫아도 다시 쓴다.
+        settings: Option<SettingsWindow>,
         update: Option<UpdateInfo>,
         update_enabled: Arc<AtomicBool>,
         next_menu: u64,
         next_config: u64,
-        next_agents: u64,
         /// 이벤트 루프를 깨우는 타이머. 만들지 못하면 winit `WaitUntil`을 쓴다.
         timer: Option<WakeTimer>,
     }
@@ -312,10 +325,10 @@ mod macos {
             hotkey_ok: true,
             hidden: false,
             login: LoginState::Off,
+            settings: None,
             update: None,
             next_menu: now,
             next_config: now + settings_watch::CHECK_MS,
-            next_agents: now + AGENTS_REFRESH_MS,
             timer: MainThreadMarker::new().and_then(WakeTimer::new),
         };
         let result = event_loop.run_app(&mut app);
@@ -354,6 +367,26 @@ mod macos {
                 self.app_switch = Some(ack_on_app_switch(mtm, h.engine()));
             }
             self.refresh_menu(now_ms());
+            if let Some(tab) = std::env::var_os(OPEN_SETTINGS_ENV) {
+                self.open_settings_for_check(&tab.to_string_lossy());
+            }
+        }
+
+        /// [`OPEN_SETTINGS_ENV`]: 설정 창을 열고 그 탭을 고른 뒤 창 번호를 stderr에 남긴다.
+        fn open_settings_for_check(&mut self, tab: &str) {
+            self.open_settings();
+            let Some(w) = &self.settings else {
+                return;
+            };
+            match tab {
+                "agents" => w.select_tab(1),
+                "advanced" => {
+                    w.select_tab(2);
+                    w.focus_list(ListField::BuildPatterns);
+                }
+                _ => w.select_tab(0),
+            }
+            eprintln!("{APP_NAME}: settings window {}", w.window_number());
         }
 
         fn start_menubar(&mut self) {
@@ -485,9 +518,7 @@ mod macos {
 
         fn ui_state(&self) -> UiState {
             UiState {
-                can_connect: self.place.can_connect(),
                 hidden: self.hidden,
-                login: self.login,
                 config_error: self.config_error,
                 hotkey_ok: self.hotkey_ok,
             }
@@ -498,7 +529,6 @@ mod macos {
                 &self.snap,
                 &self.cfg,
                 &self.ui_state(),
-                &self.agents,
                 self.update.as_ref(),
                 now,
                 self.lang,
@@ -555,6 +585,26 @@ mod macos {
             }
             self.apply_view(now);
             self.refresh_menu(now);
+            self.refresh_settings();
+        }
+
+        fn settings_view(&self) -> SettingsView {
+            settings_view(
+                &self.cfg,
+                &SettingsUi {
+                    can_connect: self.place.can_connect(),
+                    login: self.login,
+                },
+                &self.agents,
+                self.lang,
+            )
+        }
+
+        /// 설정 창이 떠 있으면 값을 다시 채운다(저장, 손으로 고친 파일, 연결 상태).
+        fn refresh_settings(&self) {
+            if let Some(w) = self.settings.as_ref().filter(|w| w.is_visible()) {
+                w.update(&self.settings_view());
+            }
         }
 
         /// 지금 설정을 저장한다. 우리가 쓴 수정 시각은 다시 읽지 않는다.
@@ -589,7 +639,7 @@ mod macos {
             self.apply_config(now, &old_pet);
         }
 
-        /// 1초마다: 방해 금지 만료, 설정 파일(2초), 연결 상태(메뉴가 열려 있을 때 5초), 메뉴.
+        /// 1초마다: 방해 금지 만료, 설정 파일(2초), 메뉴.
         fn housekeeping(&mut self, now: u64) {
             if expire_dnd(&mut self.cfg, now) {
                 self.save_config();
@@ -598,16 +648,12 @@ mod macos {
                 self.next_config = now + settings_watch::CHECK_MS;
                 self.reload_config(now);
             }
-            if now >= self.next_agents && self.menubar.as_ref().is_some_and(MenuBar::is_open) {
-                self.refresh_agents(now);
-            }
             self.apply_view(now);
             self.refresh_menu(now);
         }
 
         /// 연결 상태와 로그인 항목 상태를 다시 읽는다.
-        fn refresh_agents(&mut self, now: u64) {
-            self.next_agents = now + AGENTS_REFRESH_MS;
+        fn refresh_agents(&mut self) {
             self.agents = agent_rows(&self.home, &self.exe);
             self.login = MainAppLogin.state();
         }
@@ -616,50 +662,10 @@ mod macos {
             let now = now_ms();
             let old_pet = self.cfg.pet.clone();
             match id {
-                MenuId::PetType(pet) => {
-                    if pet != self.cfg.pet {
-                        self.cfg.pet = pet;
-                        self.save_config();
-                    }
-                }
-                MenuId::PetSize(size) => {
-                    if size != self.cfg.pet_size {
-                        self.cfg.pet_size = size;
-                        self.save_config();
-                    }
-                }
-                MenuId::TextSize(size) => {
-                    if size != self.cfg.text_size {
-                        self.cfg.text_size = size;
-                        self.save_config();
-                    }
-                }
-                MenuId::ConnectAgent(agent) => self.toggle_agent(agent),
-                MenuId::DisconnectAll => self.disconnect_all(),
                 MenuId::HidePets => self.hidden = !self.hidden,
                 MenuId::Dnd30 => {
                     toggle_dnd(&mut self.cfg, now);
                     self.save_config();
-                }
-                MenuId::NameTags => {
-                    self.cfg.name_tags = !self.cfg.name_tags;
-                    self.save_config();
-                }
-                MenuId::ConflictWarnings => {
-                    self.cfg.conflict_warnings = !self.cfg.conflict_warnings;
-                    self.save_config();
-                }
-                MenuId::LoginItem => {
-                    // 응용 프로그램 폴더 밖(dmg, 개발 빌드)에서는 로그인 항목을 등록하지 않는다.
-                    if self.place.can_connect() {
-                        match toggle(&MainAppLogin) {
-                            Ok(state) => self.login = state,
-                            Err(e) => {
-                                eprintln!("{APP_NAME}: login item: {e}");
-                                self.login = MainAppLogin.state();
-                            }
-                        }
-                    }
                 }
                 MenuId::OpenSettings => self.open_settings(),
                 MenuId::OpenUpdate => self.open_update(),
@@ -669,10 +675,66 @@ mod macos {
                 }
             }
             self.apply_config(now, &old_pet);
-            // 동작이 아무것도 바꾸지 못했으면(로그인 항목 실패, 이미 고른 펫) 모델이 그대로라 `refresh_menu`가
-            // 메뉴를 건드리지 않는다. muda가 뒤집은 체크를 모델 값으로 되돌린다.
+            // 동작이 아무것도 바꾸지 못했으면 모델이 그대로라 `refresh_menu`가 메뉴를 건드리지 않는다.
+            // muda가 뒤집은 체크를 모델 값으로 되돌린다.
             if let Some(bar) = &self.menubar {
                 bar.resync_checks();
+            }
+        }
+
+        /// 설정 창의 조작. 설정 값은 `apply_settings`가 정하고 여기서 저장·반영한다(메뉴 동작과 같은 길).
+        fn on_settings(&mut self, action: SettingsAction) {
+            let now = now_ms();
+            let old_pet = self.cfg.pet.clone();
+            let list = match &action {
+                SettingsAction::SetList(field, _) | SettingsAction::ResetList(field) => {
+                    Some(*field)
+                }
+                _ => None,
+            };
+            match apply_settings(&self.cfg, &action) {
+                Applied::Config(cfg) => {
+                    self.cfg = cfg;
+                    self.save_config();
+                    self.clear_list_error(list);
+                }
+                Applied::Unchanged => self.clear_list_error(list),
+                Applied::Invalid(field, errors) => {
+                    // 저장하지 않고 앞 값을 둔다. 고치던 글은 창에 그대로 남는다.
+                    if let Some(w) = &self.settings {
+                        w.show_list_error(field, Some(&list_error_text(&errors, self.lang)));
+                    }
+                }
+                Applied::External => match action {
+                    SettingsAction::LoginItem(on) => self.set_login_item(on),
+                    SettingsAction::ToggleAgent(agent) => self.toggle_agent(agent),
+                    SettingsAction::DisconnectAll => self.disconnect_all(),
+                    SettingsAction::OpenConfigFile => self.open_config_file(),
+                    SettingsAction::Refresh => self.refresh_agents(),
+                    _ => {}
+                },
+            }
+            // 실패한 동작(로그인 항목 등)에서 AppKit이 먼저 뒤집은 체크도 여기서 실제 값으로 돌아간다.
+            self.apply_config(now, &old_pet);
+        }
+
+        fn clear_list_error(&self, field: Option<ListField>) {
+            if let (Some(field), Some(w)) = (field, &self.settings) {
+                w.show_list_error(field, None);
+            }
+        }
+
+        /// 로그인 시 실행. 응용 프로그램 폴더 밖(dmg, 개발 빌드)에서는 등록하지 않는다.
+        fn set_login_item(&mut self, on: bool) {
+            if !self.place.can_connect() || (self.login == LoginState::On) == on {
+                return;
+            }
+            match toggle(&MainAppLogin) {
+                Ok(state) => self.login = state,
+                Err(e) => {
+                    eprintln!("{APP_NAME}: login item: {e}");
+                    self.login = MainAppLogin.state();
+                }
             }
         }
 
@@ -744,8 +806,31 @@ mod macos {
             self.agents = agent_rows(&self.home, &self.exe);
         }
 
-        /// "설정…": `config.toml`을 기본 텍스트 편집기로 연다. 없으면 지금 값으로 먼저 만든다.
+        /// "설정…"(⌘,): 설정 창을 띄운다(이미 열려 있으면 앞으로). 연결 상태와 로그인 항목은 이때 읽는다.
         fn open_settings(&mut self) {
+            let Some(mtm) = MainThreadMarker::new() else {
+                return;
+            };
+            self.refresh_agents();
+            let view = self.settings_view();
+            let window = self.settings.get_or_insert_with(|| {
+                let proxy = self.proxy.clone();
+                SettingsWindow::new(
+                    mtm,
+                    &view,
+                    self.lang,
+                    Box::new(move |action| {
+                        let _ = proxy.send_event(UserEvent::Settings(action));
+                    }),
+                )
+            });
+            window.update(&view);
+            window.show();
+        }
+
+        /// 설정 창의 "설정 파일 열기…": `config.toml`을 기본 텍스트 편집기로 연다. 없으면 지금 값으로 먼저
+        /// 만든다.
+        fn open_config_file(&mut self) {
             if !self.config_path.exists() {
                 self.save_config();
             }
@@ -779,6 +864,7 @@ mod macos {
         fn shutdown(&mut self) {
             self.hotkey = None;
             self.app_switch = None;
+            self.settings = None;
             self.view = None;
             self.menubar = None;
             // 소켓 서버와 엔진 스레드를 멈추고 소켓 파일을 지운다.
@@ -819,11 +905,8 @@ mod macos {
                     }
                 }
                 UserEvent::Menu(id) => self.on_menu(el, id),
-                UserEvent::MenuOpened => {
-                    let now = now_ms();
-                    self.refresh_agents(now);
-                    self.refresh_menu(now);
-                }
+                UserEvent::Settings(action) => self.on_settings(action),
+                UserEvent::MenuOpened => self.refresh_menu(now_ms()),
                 UserEvent::MenuClosed => self.refresh_menu(now_ms()),
                 UserEvent::Hotkey => {
                     self.hidden = !self.hidden;
@@ -866,7 +949,7 @@ mod macos {
         }
     }
 
-    /// 에이전트 연결 메뉴의 행. 연결부의 감지·설치 여부를 읽기만 한다.
+    /// 에이전트 줄(첫 실행 알림, 설정 창). 연결부의 감지·설치 여부를 읽기만 한다.
     fn agent_rows(home: &Path, exe: &Path) -> Vec<AgentRow> {
         all_connectors()
             .iter()

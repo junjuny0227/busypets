@@ -34,6 +34,7 @@ use objc2_app_kit::{
 };
 use objc2_foundation::{NSNotification, NSNotificationCenter, NSObject, NSSize};
 
+use tray_icon::menu::accelerator::{Accelerator, Code, Modifiers};
 use tray_icon::menu::{
     CheckMenuItem, ContextMenu, IsMenuItem, Menu, MenuEvent, MenuEventHandler,
     MenuItem as TextItem, PredefinedMenuItem, Submenu,
@@ -434,7 +435,10 @@ fn build_rows(items: &[MenuItem], append: &Append) -> Result<Vec<Row>, String> {
                 Row::Check(c)
             }
             MenuItem::Action { id, label, enabled } => {
-                let t = TextItem::with_id(id.key(), label, *enabled, None);
+                // "설정…"은 macOS 관례대로 ⌘,(메뉴가 열려 있을 때).
+                let accel = (*id == MenuId::OpenSettings)
+                    .then(|| Accelerator::new(Modifiers::META, Code::Comma));
+                let t = TextItem::with_id(id.key(), label, *enabled, accel);
                 append(&t).map_err(err)?;
                 Row::Text(t)
             }
