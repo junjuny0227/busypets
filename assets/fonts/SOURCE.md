@@ -4,15 +4,17 @@
 
 | 파일 | 내용 |
 |---|---|
-| `Galmuri11.ttf` | Galmuri11 Regular, 버전 **v2.40.4** |
+| `Galmuri11.bdf` | Galmuri11 Regular 비트맵 글꼴(BDF 2.1), 버전 **v2.40.4** |
 | `OFL.txt` | 같은 릴리스의 `LICENSE.txt`를 이름만 바꿔 그대로 둔 것(저작권 줄과 SIL Open Font License 1.1 전문) |
 
 - 저장소: https://github.com/quiple/galmuri (제작 Lee Minseo, quiple)
 - 내려받은 URL: https://github.com/quiple/galmuri/releases/download/v2.40.4/Galmuri-v2.40.4.zip (2026-12-16, GitHub Releases의 latest)
 - zip SHA-256: `c8b3d9861a62ae73c8b1178091401cd79994812437ef386413f6dd54856e60e7`
-- `Galmuri11.ttf` SHA-256: `e24256f42e43713d2ea086a1e1669d78b968f5b3cc547e5c157f0606ffa5def1`
+- `Galmuri11.bdf` SHA-256: `98716d08aa5762e6ce440d5a757d107cb5d3f32a53861878be06c00aacc23304` (zip 안의 파일 그대로)
 - 라이선스: SIL Open Font License 1.1(`OFL.txt`). 글꼴 파일은 고치지 않았다.
 
-## 쓰는 크기
+## 쓰는 크기와 TTF 대신 BDF를 쓰는 이유
 
-Galmuri11은 글자 높이가 11px이고 em이 12px(`unitsPerEm` 1200, 픽셀 하나가 100 단위)이다. 그래서 **12px**(`pet_render::text::GALMURI11_PX`)로 래스터해야 글꼴의 픽셀 격자와 맞아 coverage가 0과 255뿐이다. 11px로 래스터하면 획이 뭉개진다(테스트 `native_size_has_no_partial_coverage`).
+BDF는 글꼴의 픽셀을 그대로 담은 비트맵이라 래스터 없이 제 크기로만 그린다. 픽셀 크기는 `FONT_ASCENT` 14 + `FONT_DESCENT` 2 = **16px**(`pet_render::text::GALMURI11_PX`)이고 한글 advance는 12px, 영문 대부분 8px이다.
+
+처음에는 같은 릴리스의 `Galmuri11.ttf`를 fontdue로 래스터했지만, fontdue가 글리프 20,968개의 외곽선을 모두 미리 읽어 앱 physical footprint가 1.1MB → 54.6MB로 늘었다(앱 예산 50MB). BDF는 글리프 색인과 줄마다 묶은 비트맵만 들고 있어 읽은 뒤 힙이 약 0.77MB다(테스트 `parsed_font_is_small`).

@@ -50,7 +50,7 @@ SOFTWARE.
 
 ## Galmuri 글꼴
 
-`assets/fonts/Galmuri11.ttf`는 Galmuri11 Regular **v2.40.4**다(https://github.com/quiple/galmuri, 내려받은 곳 https://github.com/quiple/galmuri/releases/download/v2.40.4/Galmuri-v2.40.4.zip). 고치지 않고 그대로 넣었으며 출처와 해시는 `assets/fonts/SOURCE.md`에 있다.
+`assets/fonts/Galmuri11.bdf`는 Galmuri11 Regular **v2.40.4**의 비트맵 글꼴(BDF)이다(https://github.com/quiple/galmuri, 내려받은 곳 https://github.com/quiple/galmuri/releases/download/v2.40.4/Galmuri-v2.40.4.zip). 고치지 않고 그대로 넣었으며 출처와 해시는 `assets/fonts/SOURCE.md`에 있다.
 
 ```
 Copyright (c) 2019–2025 Lee Minseo (quiple@quiple.dev)

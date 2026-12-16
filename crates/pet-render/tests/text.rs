@@ -1,4 +1,4 @@
-//! 계획 4 Task 3: 픽셀 글꼴 글자, 이름표, 호버 말풍선. 저장소의 `assets/fonts/Galmuri11.ttf`를 직접 읽는다.
+//! 계획 4 Task 3: 픽셀 글꼴 글자, 이름표, 호버 말풍선. 저장소의 `assets/fonts/Galmuri11.bdf`를 직접 읽는다.
 
 use std::path::Path;
 
@@ -6,7 +6,7 @@ use pet_render::tag::{TAG_DOT, TAG_GAP, TAG_PAD_X, place_bubble, render_bubble, 
 use pet_render::text::{GALMURI11_PX, TextRenderer};
 
 fn font_bytes() -> Vec<u8> {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/fonts/Galmuri11.ttf");
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/fonts/Galmuri11.bdf");
     std::fs::read(path).unwrap()
 }
 
@@ -37,7 +37,7 @@ fn hangul_and_ascii_measure() {
         let per_char = w as f32 / s.chars().count() as f32;
         assert!((3.0..=12.0).contains(&per_char), "{s}: 글자당 {per_char}px");
     }
-    // 한글은 전각(12px), 영문은 반각보다 좁지 않게.
+    // 한글은 전각(12px), 영문은 그보다 좁다.
     assert_eq!(t.measure("가나다").0, 3 * t.measure("가").0);
     assert!(t.measure("가").0 > t.measure("a").0);
 }
@@ -65,7 +65,7 @@ fn text_pixels_are_crisp() {
 
 #[test]
 fn native_size_has_no_partial_coverage() {
-    // 자르기 전 래스터 값이 이미 0/255뿐이어야 픽셀 모양이 글꼴 그대로다(잘못된 크기면 획이 뭉개진다).
+    // 글꼴의 비트맵 그대로 그리므로 0/255 사이 값이 없다.
     let t = renderer();
     for c in "api-server›feat-login문서초안가힣(codex)".chars() {
         assert!(t.coverage_is_binary(c), "{c}: 부분 coverage가 있다");
@@ -180,4 +180,47 @@ fn bubble_tail_can_move() {
 #[test]
 fn broken_font_is_error_not_panic() {
     assert!(TextRenderer::new(b"not a font", GALMURI11_PX).is_err());
+    // 글리프 줄이 잘린 BDF.
+    let cut = b"STARTFONT 2.1\nFONT_ASCENT 14\nFONT_DESCENT 2\nSTARTCHAR A\nENCODING 65\nDWIDTH 8 0\nBBX 7 11 0 0\nBITMAP\n10\n";
+    assert!(TextRenderer::new(cut, GALMURI11_PX).is_err());
+    // 비트맵 글꼴은 제 크기로만 그린다.
+    assert!(TextRenderer::new(&font_bytes(), 12.0).is_err());
+}
+
+#[test]
+fn bdf_parses_hangul_and_ascii() {
+    let t = renderer();
+    // FONT_ASCENT 14 + FONT_DESCENT 2.
+    assert_eq!(t.line_height(), 16);
+    assert_eq!(GALMURI11_PX, 16.0);
+    // DWIDTH: 한글 12, 'A' 8, 공백 5.
+    assert_eq!(t.measure("가").0, 12);
+    assert_eq!(t.measure("A").0, 8);
+    assert_eq!(t.measure(" ").0, 5);
+    // '문'(U+BB38)의 BBX는 11×11, 원점 (0, 0), 첫 줄 비트맵 7FC0 → x 1..=9.
+    // 기준선은 줄 맨 위에서 14px 아래이므로 글자 맨 윗줄은 y = 14 − 11 = 3.
+    let img = t.render("문", 0xffffff);
+    let row: Vec<u8> = (0..img.w).map(|x| alpha(&img, x, 3)).collect();
+    let want: Vec<u8> = (0..12)
+        .map(|x| if (1..=9).contains(&x) { 255 } else { 0 })
+        .collect();
+    assert_eq!(row, want);
+    assert!(
+        (0..img.w).all(|x| alpha(&img, x, 2) == 0),
+        "글자 위는 비어 있다"
+    );
+    // 'A' 첫 줄 비트맵 10 → x 3.
+    let a = t.render("A", 0xffffff);
+    let row: Vec<u8> = (0..a.w).map(|x| alpha(&a, x, 3)).collect();
+    assert_eq!(row, vec![0, 0, 0, 255, 0, 0, 0, 0]);
+    // 글꼴에 없는 글자는 .notdef(12px 상자)로 그린다.
+    assert_eq!(t.measure("\u{E000}").0, 12);
+}
+
+#[test]
+fn parsed_font_is_small() {
+    // 메모리 대신 쓰는 값: 읽은 글꼴이 들고 있는 힙 바이트(앱 footprint 예산 50MB, 계획 4 Task 12).
+    let t = renderer();
+    let bytes = t.heap_bytes();
+    assert!(bytes > 0 && bytes < 4 * 1024 * 1024, "{bytes} bytes");
 }
