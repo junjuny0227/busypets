@@ -6,6 +6,8 @@
 
 **A pixel pet for every AI coding agent session, and a fight when two of them touch the same code.**
 
+[Website](https://junjuny0227.github.io/busypets/) · [Download](https://github.com/junjuny0227/busypets/releases/latest)
+
 English · [한국어](README.ko.md) · [日本語](README.ja.md) · [简体中文](README.zh-Hans.md)
 
 </div>
@@ -38,7 +40,7 @@ busypets is a small macOS menu bar app. Every Claude Code, Codex CLI, Copilot CL
   3. A merge conflict is certain: lightning strikes.
 
   The agent about to make the edit also gets a warning in its context. busypets never blocks an edit.
-- **Click a pet** to bring that agent's terminal tab or editor window to the front. Hover over it to see its state, last tool and branch.
+- **Click a pet** to bring that agent's terminal tab or editor window to the front. Its name tag shows the folder and git branch, and the menu bar lists each session's state and last tool.
 - **Menu bar icon** with the session list, conflicts, Hide pets (⌥⌘P), Do not disturb and Settings…. Pet type, pet size, text size, name tags and agent connections live in the Settings window.
 
 ## Supported agents
