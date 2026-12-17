@@ -895,19 +895,20 @@ mod view {
     }
 
     impl OverlayView {
-        /// `assets`(저장소의 `assets/`나 번들의 리소스)에서 펫 팩 `pet`, 이펙트, 글꼴을 읽고 창을 띄운다.
+        /// 펫 팩 폴더 `pet`(`app::overlay_pet`)과 `assets`(저장소의 `assets/`나 번들의 리소스)의 이펙트, 글꼴을
+        /// 읽고 창을 띄운다.
         /// 화면이 아직 없으면(로그인 직후 등) 띠를 놓지 않고 시작한다. 1초 띠 확인이 화면을 찾으면 놓는다.
         pub fn new<T>(
             mtm: MainThreadMarker,
             proxy: EventLoopProxy<T>,
             assets: &Path,
-            pet: &str,
+            pet: &Path,
             lang: Lang,
         ) -> Result<OverlayView, String>
         where
             T: From<OverlayEvent> + 'static,
         {
-            let pack = load_pack(&assets.join("pets").join(pet)).map_err(|e| e.to_string())?;
+            let pack = load_pack(pet).map_err(|e| e.to_string())?;
             let effects = load_effects(&assets.join("effects")).map_err(|e| e.to_string())?;
             let font_path = assets.join("fonts").join("Galmuri11.bdf");
             let font =

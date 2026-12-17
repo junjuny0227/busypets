@@ -69,8 +69,6 @@ pub enum Msg {
     PetSlime,
     PetCat,
     PetDog,
-    PetHelloKitty,
-    PetKuromi,
     PetSize,
     TextSize,
     SizeSmall,
@@ -134,7 +132,7 @@ pub enum Msg {
 
 impl Msg {
     /// 모든 문구(테스트가 두 언어를 함께 확인한다).
-    pub const ALL: [Msg; 80] = [
+    pub const ALL: [Msg; 78] = [
         Msg::ConfigError,
         Msg::WarnedAgo,
         Msg::WarnedJustNow,
@@ -154,8 +152,6 @@ impl Msg {
         Msg::PetSlime,
         Msg::PetCat,
         Msg::PetDog,
-        Msg::PetHelloKitty,
-        Msg::PetKuromi,
         Msg::PetSize,
         Msg::TextSize,
         Msg::SizeSmall,
@@ -243,8 +239,6 @@ pub fn tr(msg: Msg, lang: Lang) -> &'static str {
         Msg::PetSlime => ("슬라임", "Slime"),
         Msg::PetCat => ("고양이", "Cat"),
         Msg::PetDog => ("강아지", "Dog"),
-        Msg::PetHelloKitty => ("헬로키티", "Hello Kitty"),
-        Msg::PetKuromi => ("쿠로미", "Kuromi"),
         Msg::PetSize => ("펫 크기", "Pet size"),
         Msg::TextSize => ("글자 크기", "Text size"),
         Msg::SizeSmall => ("작게", "Small"),
