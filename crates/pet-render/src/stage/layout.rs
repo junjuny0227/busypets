@@ -1,4 +1,4 @@
-//! 펫 기본 자리와 이름표 배치(계획 4 Task 4). 좌표는 띠 왼쪽 위 원점, y는 아래로 커지는 pt다.
+//! 새 펫 자리와 이름표 배치(계획 4 Task 4). 좌표는 띠 왼쪽 위 원점, y는 아래로 커지는 pt다.
 
 /// 펫 몸 폭(1배율 픽셀). 슬라임 idle 몸은 34px이고(계획 3 변경 기록), 웅덩이·출렁임 여유를 더했다.
 /// 펫끼리 겹침 판정과 띠 안쪽 한계에 쓴다.
@@ -16,14 +16,22 @@ pub const TAG_MAX_ROWS: usize = 3;
 /// 이름표를 자를 때 붙이는 말줄임.
 pub const ELLIPSIS: char = '…';
 
-/// 세션 `n`개의 기본 자리: 띠 폭을 고르게 나눈 칸의 가운데. `half`(펫 반폭) 안쪽으로 맞춘다.
-pub fn home_slots(n: usize, band_w: f64, half: f64) -> Vec<f64> {
-    (0..n)
-        .map(|i| {
-            let x = band_w * (2 * i + 1) as f64 / (2 * n) as f64;
-            clamp_x(x, band_w, half)
-        })
-        .collect()
+/// 새 펫이 들어설 빈 자리(2026-12-17 사용자 결정: 정해진 자리가 없다). 띠 양 끝(0, `band_w`)과 다른 펫들
+/// `xs` 사이의 가장 넓은 틈 가운데이고(같으면 왼쪽), `half`(펫 반폭) 안쪽으로 맞춘다. 펫이 없으면 띠 가운데다.
+/// 있던 펫은 옮기지 않으므로 틈이 펫 폭보다 좁으면 겹쳐 들어선다.
+pub fn free_spot(xs: &[f64], band_w: f64, half: f64) -> f64 {
+    let mut edges: Vec<f64> = xs.iter().map(|x| x.clamp(0.0, band_w)).collect();
+    edges.push(0.0);
+    edges.push(band_w);
+    edges.sort_by(f64::total_cmp);
+    let (mut best, mut width) = (band_w / 2.0, f64::NEG_INFINITY);
+    for w in edges.windows(2) {
+        if w[1] - w[0] > width + 1e-9 {
+            width = w[1] - w[0];
+            best = (w[0] + w[1]) / 2.0;
+        }
+    }
+    clamp_x(best, band_w, half)
 }
 
 /// 펫 x를 띠 안(몸이 잘리지 않게)으로. 띠가 펫보다 좁으면 가운데.

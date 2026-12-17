@@ -446,7 +446,8 @@ fn pet_list_has_english_names_and_switches_pet() {
     }
 }
 
-/// 목록의 펫마다 `assets/pets/<id>/`에 17개 상태 시트가 모두 있고 읽힌다.
+/// 목록의 펫마다 `assets/pets/<id>/`에 필수 상태 17개의 시트가 모두 있고 읽힌다(선택 상태 `held`는 있어도
+/// 없어도 된다).
 #[test]
 fn every_listed_pet_has_a_full_pack() {
     let assets = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/pets");
@@ -454,7 +455,10 @@ fn every_listed_pet_has_a_full_pack() {
         let pack =
             pet_render::load_pack(&assets.join(pet)).unwrap_or_else(|e| panic!("{pet}: {e}"));
         assert_eq!(pack.id, pet);
-        assert_eq!(pack.sheets.len(), 17, "{pet}");
+        for a in pet_render::PetAnim::ALL {
+            let optional = pet_render::PetAnim::OPTIONAL.iter().any(|(o, _)| *o == a);
+            assert!(optional || pack.sheets.contains_key(&a), "{pet} {a:?}");
+        }
         assert_eq!(pack.agent_palettes.len(), 8, "{pet}");
     }
 }

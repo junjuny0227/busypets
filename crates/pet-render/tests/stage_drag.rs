@@ -9,7 +9,7 @@ use pet_core::view::{SessionView, Snapshot};
 use pet_render::stage::{
     AnimSet, CALM_FPS, HELD_ANIM, Sprite, Stage, fall_ms, fall_y, gravity_pt_ms2, next_boundary,
 };
-use pet_render::{load_effects, load_pack};
+use pet_render::{PetAnim, load_effects, load_pack};
 
 /// 30fps 한 프레임.
 const FRAME_MS: u64 = 33;
@@ -152,7 +152,7 @@ fn release_falls_to_floor_in_bounded_frames_and_stays_at_that_x() {
     let (mut st, now) = settled(PetState::Typing);
     let rest = sprite(&st, "a");
     assert!(st.grab(&key("a"), (rest.x, rest.y - 10.0), now));
-    // 집에서 옆으로(Typing은 기본 자리에 선다), 위로 끌어 놓는다.
+    // 옆으로, 위로 끌어 놓는다.
     let drop_x = rest.x + 150.0;
     st.drag_to(&key("a"), (drop_x, rest.y - 10.0 - 120.0));
     st.step(now + FRAME_MS);
@@ -178,14 +178,114 @@ fn release_falls_to_floor_in_bounded_frames_and_stays_at_that_x() {
         }
         assert!(frames <= bound, "{bound}프레임 안에 바닥에 닿는다");
     }
-    // 내려앉은 뒤에는 평소 삶: Typing은 기본 자리로 걸어 돌아간다(놓은 x에서 출발).
-    st.step(t + FRAME_MS);
+    // 내려앉은 뒤에도 놓은 x에 머문다(정해진 자리가 없다, 2026-12-17 사용자 결정). Typing은 걷지 않는다.
+    for k in 1..=100 {
+        st.step(t + k * 100);
+        let sp = sprite(&st, "a");
+        assert_eq!(sp.x, drop_x, "돌아가지 않는다");
+        assert_eq!(sp.anim, PetAnim::Typing);
+    }
+}
+
+/// 화면 어디로든 끌기(2026-12-17 사용자 결정): 표시 계층이 준 높이만큼 띠 위로 올릴 수 있고, 높은 곳에서 놓아도
+/// 같은 중력으로 바닥까지 떨어져 그 x에 선다.
+#[test]
+fn lift_room_allows_dragging_above_band_and_drop_falls_to_floor() {
+    let (mut st, now) = settled(PetState::Idle);
+    let rest = sprite(&st, "a");
+    // 기본(0)은 띠 안: 띠 위 끝보다 위로 가지 않는다.
+    assert!(st.grab(&key("a"), (rest.x, rest.y - 10.0), now));
+    st.drag_to(&key("a"), (rest.x, -400.0));
+    st.step(now + FRAME_MS);
+    let capped = sprite(&st, "a");
+    assert!(capped.y > 0.0, "{}", capped.y);
+    // 화면 높이만큼 올릴 수 있으면 커서를 따라 띠 위(음수 y)까지 간다.
+    let room = 700.0;
+    st.set_lift_room(room);
+    st.drag_to(&key("a"), (rest.x + 200.0, -400.0 - 10.0));
+    st.step(now + 2 * FRAME_MS);
+    let high = sprite(&st, "a");
+    assert_eq!(high.anim, HELD_ANIM);
+    assert!((high.y - (-400.0)).abs() < 1e-9, "{}", high.y);
+    assert!(st.aloft());
+    // 그래도 이름표 위 끝은 화면 위 끝(띠 위 끝 - room) 아래다.
+    st.drag_to(&key("a"), (rest.x + 200.0, -5_000.0));
+    st.step(now + 3 * FRAME_MS);
+    let top = sprite(&st, "a");
+    let (text, _, tag_bottom) = top.tag.clone().expect("이름표");
+    assert!(!text.is_empty());
+    assert!(tag_bottom - 32.0 >= -room - 1e-9, "{tag_bottom}");
+    assert!(top.y < -room + 200.0);
+    // 놓으면 바닥까지 떨어지고(정해진 프레임 안), x는 그대로다.
+    let drop_x = top.x;
+    let t0 = now + 3 * FRAME_MS;
+    st.release(&key("a"), t0);
+    let bound = fall_ms(rest.y - top.y, gravity_pt_ms2(SCALE)).div_ceil(FRAME_MS) + 1;
+    let mut t = t0;
+    let mut last = top.y;
+    for frame in 1.. {
+        t += FRAME_MS;
+        st.step(t);
+        let sp = sprite(&st, "a");
+        assert!(sp.y >= last);
+        assert_eq!(sp.x, drop_x);
+        last = sp.y;
+        if !st.aloft() {
+            assert_eq!(sp.y, rest.y);
+            assert_eq!(sp.anim, PetAnim::Idle);
+            break;
+        }
+        assert!(frame <= bound, "{bound}프레임 안에 바닥");
+    }
+    // 화면 위 끝에서도 1초 안에 닿는다.
+    assert!(t - t0 <= 1_000, "{}", t - t0);
+}
+
+/// 잡힌 모습은 `held`다. `held` 시트가 없는 팩(예전 사용자 팩)은 idle 시트로 그리고 이펙트를 얹지 않는다.
+#[test]
+fn held_falls_back_to_idle_without_a_held_sheet() {
+    let src = assets().join("pets/slime");
+    let tmp = tempfile::tempdir().unwrap();
+    for entry in std::fs::read_dir(&src).unwrap() {
+        let path = entry.unwrap().path();
+        let name = path.file_name().unwrap().to_string_lossy().into_owned();
+        if name.starts_with("held.") {
+            continue;
+        }
+        if name.ends_with(".png") {
+            std::fs::write(tmp.path().join(&name), b"").unwrap();
+        } else {
+            std::fs::copy(&path, tmp.path().join(&name)).unwrap();
+        }
+    }
+    let toml = std::fs::read_to_string(tmp.path().join("pet.toml")).unwrap();
+    let toml: String = toml
+        .lines()
+        .filter(|l| !l.trim_start().starts_with("held"))
+        .map(|l| format!("{l}\n"))
+        .collect();
+    std::fs::write(tmp.path().join("pet.toml"), toml).unwrap();
+    let pack = load_pack(tmp.path()).unwrap();
+    let effects = load_effects(&assets().join("effects")).unwrap();
+    let anims = AnimSet::new(&pack, &effects);
+    assert_eq!(anims.sheet(PetAnim::Held), anims.sheet(PetAnim::Idle));
+    assert_eq!(anims.fallback_effect(PetAnim::Held), None);
+
+    let mut st = Stage::new(BAND_W, BAND_H, SCALE, anims);
+    st.update(&snap(vec![view("a", PetState::Idle)]), 0);
+    let mut now = 0;
+    while now < SETTLE_MS {
+        now += 10;
+        st.step(now);
+    }
+    let rest = sprite(&st, "a");
+    assert!(st.grab(&key("a"), (rest.x, rest.y - 10.0), now));
+    st.drag_to(&key("a"), (rest.x, rest.y - 60.0));
+    st.step(now + FRAME_MS);
     let sp = sprite(&st, "a");
-    assert!(
-        sp.x < drop_x && sp.x > rest.x,
-        "놓은 x에서 걷기 시작: {}",
-        sp.x
-    );
+    assert_eq!(sp.anim, HELD_ANIM);
+    assert_eq!(HELD_ANIM, PetAnim::Held);
+    assert!(sp.overlays.is_empty(), "{:?}", sp.overlays);
 }
 
 #[test]

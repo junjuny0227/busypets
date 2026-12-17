@@ -5,7 +5,7 @@ use busypets::platform::BandGeometry;
 use busypets::ui::overlay_view::{
     BUBBLE_MAX_LINES, BandMetrics, HOVER_DELAY_MS, HoverChange, Pointer, ScreenInfo, SheetPlan,
     SheetSlot, WAKE_SLACK_MS, Wake, band_height_pt, band_metrics, bottom_band, bubble_lines,
-    bubble_place, pet_sheet_plan, state_label,
+    bubble_place, lift_room_pt, pet_sheet_plan, state_label,
 };
 use pet_core::event::{AgentId, SessionKey};
 use pet_core::session::PetState;
@@ -403,6 +403,30 @@ fn band_metrics_come_from_the_art() {
             line_px: 16,
         }
     );
+}
+
+/// 끄는 펫이 띠 위로 올라갈 수 있는 높이(2026-12-17 화면 어디로든 끌기): 띠 위 끝부터 visibleFrame 위 끝까지,
+/// 물리 픽셀에 맞춰 내린다. held 시트(끄는 동안만 그린다)는 띠 높이에 들지 않는다(위 `band_metrics` 값 그대로).
+#[test]
+fn lift_room_reaches_visible_top_on_pixel_grid() {
+    let band = |sf: f64| BandGeometry {
+        origin_pt: (0.0, 0.0),
+        size_pt: (1512.0, 212.0),
+        scale_factor: sf,
+    };
+    // 1512×982 노치 화면, 메뉴 막대 37pt: visibleFrame 위 끝 945.
+    assert_eq!(lift_room_pt(&band(2.0), 945.0), 733.0);
+    assert_eq!(lift_room_pt(&band(2.0), 945.3), 733.0);
+    assert_eq!(lift_room_pt(&band(2.0), 945.75), 733.5);
+    assert_eq!(lift_room_pt(&band(1.0), 945.75), 733.0);
+    // 띠가 화면보다 높으면 0.
+    assert_eq!(lift_room_pt(&band(2.0), 100.0), 0.0);
+    // 띠가 위쪽 모니터에서 시작해도 띠 위 끝 기준이다.
+    let high = BandGeometry {
+        origin_pt: (0.0, 1000.0),
+        ..band(2.0)
+    };
+    assert_eq!(lift_room_pt(&high, 1900.0), 688.0);
 }
 
 #[test]

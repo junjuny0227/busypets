@@ -22,17 +22,19 @@ pub use anim::{
 };
 pub use layout::{
     ELLIPSIS, MIN_PET_GAP_PT, PET_W_PX, TAG_GAP_PT, TAG_HEAD_GAP_PT, TAG_MAX_ROWS, TAG_ROW_GAP_PT,
+    clamp_x, free_spot,
 };
 pub use motion::{
-    GRAVITY_PX_S2, SCENE_GAP_PX, WANDER_PT, fall_ms, fall_y, gravity_pt_ms2, scene_gap_px,
-    walk_speed,
+    GRAVITY_PX_S2, IDLE_EVENT_MAX_MS, IDLE_EVENT_MIN_MS, SCENE_GAP_PX, WANDER_MIN_PT, WANDER_PT,
+    fall_ms, fall_y, gravity_pt_ms2, scene_gap_px, walk_speed,
 };
 
-use layout::{PlacedTag, TagMetrics, clamp_x, home_slots, layout_tags};
-use motion::{ARRIVE_EPS, IDLE_EVENT_MAX_MS, IDLE_EVENT_MIN_MS, Rng, allowed_target};
+use layout::{PlacedTag, TagMetrics, layout_tags};
+use motion::{ARRIVE_EPS, Rng, allowed_target};
 
-/// 잡혀 있거나 떨어지는 펫의 애니메이션(2026-12-16 끌어 옮기기, 새 그림 없이 있는 시트를 쓴다).
-pub const HELD_ANIM: PetAnim = PetAnim::Shocked;
+/// 잡혀 있거나 떨어지는 펫의 애니메이션(2026-12-17 사용자 결정: 매달려 늘어진 `held`). `held` 시트가 없는 팩은
+/// idle로 그린다(`PetAnim::OPTIONAL`).
+pub const HELD_ANIM: PetAnim = PetAnim::Held;
 
 /// 확인 전 완료(done 한 번 뒤)에 idle 위로 얹는 이펙트(스펙 6.3 "완료 확인").
 pub const HELD_DONE_FX: &str = "sparkle";
@@ -84,7 +86,6 @@ struct Pet {
     color: u8,
     state: PetState,
     tag_text: String,
-    home: f64,
     x: f64,
     flip: bool,
     rng: Rng,
@@ -100,8 +101,9 @@ struct Pet {
     calm: (PetAnim, u64),
     /// 걷기 시작 시각(걷는 중일 때만).
     walk_ms: Option<u64>,
-    /// Idle 산책으로 기본 자리에서 벗어난 거리(pt).
-    wander: f64,
+    /// Idle 산책으로 가려는 x(pt). 닿거나 막혀 멈추면 지운다(그 뒤로는 선 자리에 머문다). 정해진 자리는 없다
+    /// (2026-12-17 사용자 결정).
+    goal: Option<f64>,
     next_idle_ms: u64,
     tag: Option<PlacedTag>,
     /// 사용자가 잡고 있거나 놓아서 떨어지는 중(바닥이 아닌 곳에 있다).
@@ -127,6 +129,8 @@ struct Pair {
     left: SessionKey,
     right: SessionKey,
     level: u8,
+    /// 두 펫이 만나는 가운데 x. 짝지은 때의 두 펫 가운데이고 장면이 끝날 때까지 그대로다.
+    meet: f64,
     /// 두 펫이 모두 멈춘 시각. 장면 애니메이션과 이펙트가 이 시각에 프레임 0부터 함께 시작한다.
     start: Option<u64>,
 }
@@ -162,6 +166,8 @@ pub struct Stage {
     loops_offloaded: bool,
     /// 지난 `step` 뒤 모든 펫이 반복만 돌았다(그동안 프레임마다 `step`하지 않았다).
     all_looping: bool,
+    /// 잡은 펫을 띠 위 끝(y = 0)보다 더 올릴 수 있는 높이(pt). 표시 계층이 화면 높이로 준다([`Stage::set_lift_room`]).
+    lift_room: f64,
 }
 
 impl Stage {
@@ -185,7 +191,19 @@ impl Stage {
             tag_cache: HashMap::new(),
             loops_offloaded: false,
             all_looping: false,
+            lift_room: 0.0,
         }
+    }
+
+    /// 잡은 펫을 띠 위 끝보다 `room_pt`만큼 더 올릴 수 있게 한다(2026-12-17 사용자 결정: 화면 어디로든 끌기).
+    /// 표시 계층은 끄는 동안 창을 그만큼 위로 키운다. 기본 0(띠 안).
+    pub fn set_lift_room(&mut self, room_pt: f64) {
+        self.lift_room = room_pt.max(0.0);
+    }
+
+    /// 잡혀 있거나 떨어지는 펫이 있다(표시 계층은 그동안 키운 창을 줄이지 않는다).
+    pub fn aloft(&self) -> bool {
+        self.pets.values().any(|p| p.air.is_some())
     }
 
     /// 표시 계층이 멈춘 펫의 시트 재생(반복, 한 번 재생)을 스스로(예: Core Animation) 하는지. 켜면 그런 펫의
@@ -208,7 +226,6 @@ impl Stage {
     pub fn resize(&mut self, band_w: u32, band_h: u32) {
         self.band_w = band_w as f64;
         self.band_h = band_h as f64;
-        self.place_homes();
         let (w, half) = (self.band_w, self.half());
         for pet in self.pets.values_mut() {
             pet.x = clamp_x(pet.x, w, half);
@@ -245,7 +262,6 @@ impl Stage {
                     color: info.color,
                     state: info.state,
                     tag_text: String::new(),
-                    home: f64::NAN,
                     x: f64::NAN,
                     flip: false,
                     rng,
@@ -255,7 +271,7 @@ impl Stage {
                     pending_done: info.state == PetState::Done,
                     calm: (state_anim(info.state), now),
                     walk_ms: None,
-                    wander: 0.0,
+                    goal: None,
                     next_idle_ms,
                     tag: None,
                     air: None,
@@ -275,7 +291,8 @@ impl Stage {
                 if info.state == PetState::Idle {
                     pet.next_idle_ms = now + pet.rng.range(IDLE_EVENT_MIN_MS, IDLE_EVENT_MAX_MS);
                 } else {
-                    pet.wander = 0.0;
+                    // Idle이 아닌 상태는 그 자리에 선다(산책 중이면 멈춘다).
+                    pet.goal = None;
                 }
                 if state_anim(old) != state_anim(info.state) {
                     pet.calm = (state_anim(info.state), now);
@@ -299,7 +316,7 @@ impl Stage {
             }
         }
 
-        self.place_homes();
+        self.place_new();
         self.pair_up(snap);
         self.layout_tags();
     }
@@ -333,6 +350,7 @@ impl Stage {
         let y = Self::air_y(pet.air, ground, self.scale, now);
         pet.enter_ms = None;
         pet.walk_ms = None;
+        pet.goal = None;
         if let Some((a, _)) = pet.oneshot.take()
             && a == PetAnim::Done
         {
@@ -349,10 +367,11 @@ impl Stage {
     }
 
     /// 잡은 펫을 커서 `at`(띠 기준 pt, 띠 밖 값도 받는다)으로 옮긴다. 잡은 점이 커서 아래에 오게 하되 몸은 띠
-    /// 안, 발은 바닥 위, 머리 위 이름표는 띠 위 끝 아래에 둔다. 잡지 않은 펫이면 아무것도 하지 않는다.
+    /// 폭 안, 발은 바닥 위, 머리 위 이름표는 띠 위 끝에서 [`Stage::set_lift_room`]만큼 위까지 둔다. 잡지 않은
+    /// 펫이면 아무것도 하지 않는다.
     pub fn drag_to(&mut self, key: &SessionKey, at: (f64, f64)) {
         let (w, half, ground) = (self.band_w, self.half(), self.ground_y());
-        let top = self.lift_top(key);
+        let top = self.lift_top(key) - self.lift_room;
         let Some(pet) = self.pets.get_mut(key) else {
             return;
         };
@@ -523,20 +542,25 @@ impl Stage {
             .unwrap_or((0, -(meta.frame_h as i32 / 2)))
     }
 
-    fn place_homes(&mut self) {
-        let live: Vec<SessionKey> = self
+    /// 새 펫(아직 자리가 없는 펫)을 세션 키 순으로 빈 자리([`free_spot`])에 둔다. 있던 펫은 옮기지 않는다
+    /// (2026-12-17 사용자 결정: 정해진 자리가 없다).
+    fn place_new(&mut self) {
+        let (w, half) = (self.band_w, self.half());
+        let new: Vec<SessionKey> = self
             .pets
             .iter()
-            .filter(|(_, p)| p.exit_ms.is_none())
+            .filter(|(_, p)| p.x.is_nan())
             .map(|(k, _)| k.clone())
             .collect();
-        let slots = home_slots(live.len(), self.band_w, self.half());
-        for (key, home) in live.iter().zip(slots) {
-            let pet = self.pets.get_mut(key).unwrap();
-            pet.home = home;
-            if pet.x.is_nan() {
-                pet.x = home;
-            }
+        for key in new {
+            let xs: Vec<f64> = self
+                .pets
+                .values()
+                .filter(|p| p.exit_ms.is_none() && !p.x.is_nan())
+                .map(|p| p.x)
+                .collect();
+            let x = free_spot(&xs, w, half);
+            self.pets.get_mut(&key).unwrap().x = x;
         }
     }
 
@@ -561,21 +585,33 @@ impl Stage {
             }
             taken.push(&c.a);
             taken.push(&c.b);
-            let (ha, hb) = (self.pets[&c.a].home, self.pets[&c.b].home);
-            let (left, right) = if (ha, &c.a) <= (hb, &c.b) {
-                (c.a.clone(), c.b.clone())
-            } else {
-                (c.b.clone(), c.a.clone())
-            };
-            let start = self
+            // 이미 있던 쌍은 왼쪽·오른쪽과 만나는 자리를 그대로 둔다(걷는 동안 순서가 바뀌어도 흔들리지 않게).
+            let old = self
                 .pairs
                 .iter()
-                .find(|p| p.left == left && p.right == right && p.level == c.level)
-                .and_then(|p| p.start);
+                .find(|p| (p.left == c.a && p.right == c.b) || (p.left == c.b && p.right == c.a));
+            let (left, right, meet, start) = match old {
+                Some(p) => (
+                    p.left.clone(),
+                    p.right.clone(),
+                    p.meet,
+                    p.start.filter(|_| p.level == c.level),
+                ),
+                None => {
+                    let (xa, xb) = (self.pets[&c.a].x, self.pets[&c.b].x);
+                    let (left, right) = if (xa, &c.a) <= (xb, &c.b) {
+                        (c.a.clone(), c.b.clone())
+                    } else {
+                        (c.b.clone(), c.a.clone())
+                    };
+                    (left, right, (xa + xb) / 2.0, None)
+                }
+            };
             pairs.push(Pair {
                 left,
                 right,
                 level: c.level,
+                meet,
                 start,
             });
         }
@@ -598,13 +634,13 @@ impl Stage {
     /// 막힘을 보기 전 가려는 곳.
     fn target(&self, key: &SessionKey, pet: &Pet) -> f64 {
         let (w, half) = (self.band_w, self.half());
-        // 들어오고 나가는 동안과 done을 재생하는 동안은 그 자리에 선다(done이 끝난 뒤 돌아간다).
+        // 들어오고 나가는 동안과 done을 재생하는 동안은 그 자리에 선다.
         let done = pet.pending_done || matches!(pet.oneshot, Some((PetAnim::Done, _)));
         if pet.exit_ms.is_some() || pet.enter_ms.is_some() || done || pet.air.is_some() {
             return pet.x;
         }
         if let Some((pair, left)) = self.pair_of(key) {
-            let mid = (self.pets[&pair.left].home + self.pets[&pair.right].home) / 2.0;
+            let mid = pair.meet;
             let gap = scene_gap_px(pair.level) as f64 * self.s();
             let mid = if w > 2.0 * half + gap {
                 mid.clamp(half + gap / 2.0, w - half - gap / 2.0)
@@ -622,12 +658,13 @@ impl Stage {
                 Some(c) => clamp_x(c as f64, w, half),
                 None => pet.x,
             },
-            PetState::Idle => clamp_x(pet.home + pet.wander, w, half),
-            _ => pet.home,
+            PetState::Idle => clamp_x(pet.goal.unwrap_or(pet.x), w, half),
+            // 그 밖의 상태는 선 자리에 머문다(정해진 자리가 없다, 2026-12-17 사용자 결정).
+            _ => pet.x,
         }
     }
 
-    /// 다른 펫(나가는 펫과 충돌 상대는 빼고)을 뚫지 않고 갈 수 있는 곳. 지금 위치 기준.
+    /// 다른 펫(나가는 펫과 공중 펫은 빼고)을 뚫지 않고 갈 수 있는 곳. 지금 위치 기준. 충돌 쌍은 막히지 않는다.
     fn allowed_targets(&self) -> HashMap<SessionKey, f64> {
         let xs: BTreeMap<&SessionKey, f64> = self.pets.iter().map(|(k, p)| (k, p.x)).collect();
         self.pets
@@ -646,12 +683,14 @@ impl Stage {
         target: f64,
         xs: &BTreeMap<&SessionKey, f64>,
     ) -> f64 {
-        let partner = self
-            .pair_of(key)
-            .map(|(p, left)| if left { &p.right } else { &p.left });
+        // 충돌 쌍은 사이에 선 펫을 지나쳐 서로에게 간다(정해진 자리가 없어 둘 사이에 다른 펫이 있을 수 있다).
+        // 둘은 가운데 양쪽에 서므로 서로 겹치지 않는다.
+        if self.pair_of(key).is_some() {
+            return target;
+        }
         let others = xs
             .iter()
-            .filter(|(k, _)| **k != key && Some(**k) != partner)
+            .filter(|(k, _)| **k != key)
             .filter(|(k, _)| self.pets[**k].exit_ms.is_none() && self.pets[**k].air.is_none())
             .map(|(_, x)| *x);
         allowed_target(x, target, others, self.min_gap())
@@ -704,12 +743,20 @@ impl Stage {
         }
     }
 
-    /// Idle 펫은 8–20초마다 기본 자리 ±40pt 안으로 걷거나 idle-hop을 한 번 한다.
+    /// Idle 펫은 8–20초마다 지금 자리에서 [`WANDER_MIN_PT`]–[`WANDER_PT`] 떨어진 곳(띠 안, 다른 펫에 막히지
+    /// 않는 쪽)으로 걷거나 idle-hop을 한 번 한다. 양쪽 다 막혀 그만큼 갈 수 없으면 idle-hop을 한다.
     fn idle_events(&mut self, now: u64) {
         let paired: Vec<SessionKey> = self
             .pairs
             .iter()
             .flat_map(|p| [p.left.clone(), p.right.clone()])
+            .collect();
+        let (w, half, gap) = (self.band_w, self.half(), self.min_gap());
+        let xs: Vec<(SessionKey, f64)> = self
+            .pets
+            .iter()
+            .filter(|(_, p)| p.exit_ms.is_none() && p.air.is_none())
+            .map(|(k, p)| (k.clone(), p.x))
             .collect();
         for (key, pet) in &mut self.pets {
             let calm = pet.state == PetState::Idle
@@ -723,10 +770,25 @@ impl Stage {
                 continue;
             }
             pet.next_idle_ms = now + pet.rng.range(IDLE_EVENT_MIN_MS, IDLE_EVENT_MAX_MS);
-            if pet.rng.next_u64() % 2 == 0 {
-                pet.wander = pet.rng.range(0, 2 * WANDER_PT as u64) as f64 - WANDER_PT;
+            let goal = if pet.rng.next_u64() % 2 == 0 {
+                let d = pet.rng.range(WANDER_MIN_PT as u64, WANDER_PT as u64) as f64;
+                let first = if pet.rng.next_u64() % 2 == 0 {
+                    1.0
+                } else {
+                    -1.0
+                };
+                let x = pet.x;
+                let others = || xs.iter().filter(|(k, _)| k != key).map(|(_, x)| *x);
+                [first, -first]
+                    .into_iter()
+                    .map(|dir| allowed_target(x, clamp_x(x + dir * d, w, half), others(), gap))
+                    .find(|t| (t - x).abs() >= WANDER_MIN_PT - ARRIVE_EPS)
             } else {
-                pet.oneshot = Some((PetAnim::IdleHop, now));
+                None
+            };
+            match goal {
+                Some(t) => pet.goal = Some(t),
+                None => pet.oneshot = Some((PetAnim::IdleHop, now)),
             }
         }
     }
@@ -773,6 +835,8 @@ impl Stage {
             }
             if (allowed - pet.x).abs() <= ARRIVE_EPS {
                 pet.x = allowed;
+                // 산책은 닿거나 막혀 멈추면 끝난다: 그 자리에 머물고 다음 Idle 행동을 기다린다.
+                pet.goal = None;
                 if pet.walk_ms.take().is_some() {
                     pet.calm.1 = now;
                 }

@@ -79,7 +79,8 @@ pub fn band_metrics(pack: &PetPack, effects: &Effects, line_px: u32) -> BandMetr
     let pets = pack
         .sheets
         .iter()
-        .filter(|(a, _)| **a != PetAnim::Mini)
+        // mini는 작은 펫이고, held는 끄는 동안(창을 화면 높이로 키운 동안)만 그린다.
+        .filter(|(a, _)| **a != PetAnim::Mini && **a != PetAnim::Held)
         .map(|(_, s)| &s.meta);
     let head = pets
         .clone()
@@ -114,6 +115,15 @@ pub fn band_height_pt(m: &BandMetrics, pet_scale: u32, text_scale: u32) -> f64 {
     let bubble = BUBBLE_GAP_PT + bubble_height(m.line_px, BUBBLE_MAX_LINES) as f64 * t;
     let above_head = m.head_px as f64 * p + tags.max(bubble);
     (m.art_top_px as f64 * p).max(above_head).ceil()
+}
+
+/// 끄는 펫을 띠 위 끝보다 더 올릴 수 있는 높이(pt, 2026-12-17 사용자 결정: 화면 어디로든 끌기). 띠 위 끝에서
+/// `visible_top_pt`(주 모니터 `visibleFrame` 위 끝, AppKit 전역 좌표)까지이고, 물리 픽셀에 맞춰 내린다(키운 창
+/// 안에서 띠 그림을 이만큼 내려도 픽셀 정렬이 그대로다). 음수면 0.
+pub fn lift_room_pt(band: &BandGeometry, visible_top_pt: f64) -> f64 {
+    let top = band.origin_pt.1 + band.size_pt.1;
+    let sf = band.scale_factor.max(1.0);
+    (((visible_top_pt - top) * sf).floor() / sf).max(0.0)
 }
 
 // ---- 클릭 통과와 hover 말풍선 ----
@@ -901,6 +911,10 @@ mod view {
         /// 다음 커서 폴링이 30Hz(띠 안·기다리는 펫)인지. 아니면 늦어도 되는 일이다([`Wake::lazy`]).
         poll_near: bool,
         next_band: u64,
+        /// 띠 위로 펫을 올릴 수 있는 높이(pt, [`super::lift_room_pt`]).
+        lift_room: f64,
+        /// 지금 창을 띠 위로 키운 높이(pt). 끄는 동안과 놓은 펫이 떨어지는 동안만 `lift_room`이고 평소 0이다.
+        lift: f64,
     }
 
     impl OverlayView {
@@ -939,6 +953,8 @@ mod view {
                 pet_scale,
                 AnimSet::new(&pack, &effects),
             );
+            let lift_room = window.lift_room(&band);
+            stage.set_lift_room(lift_room);
             let measure = text.clone();
             stage.set_tag_measure(move |s| tag_size(&measure, s));
             // 멈춘 펫의 반복 시트는 레이어(Core Animation)가 돌린다: 그동안 앱은 프레임마다 깨지 않는다.
@@ -975,6 +991,8 @@ mod view {
                 next_poll: 0,
                 poll_near: false,
                 next_band: 0,
+                lift_room,
+                lift: 0.0,
             })
         }
 
@@ -1031,11 +1049,7 @@ mod view {
             self.text_scale = text_scale;
             self.stage.set_scales(pet_scale, text_scale);
             // 화면이 없으면 다음 띠 확인이 새 높이로 놓는다.
-            if let Some(placed) = self.window.place_bottom_band(self.band_height()) {
-                self.band = placed;
-                self.stage
-                    .resize(self.band.size_pt.0 as u32, self.band.size_pt.1 as u32);
-            }
+            self.place_band();
             self.next_draw = Some(now_ms);
             self.next_band = now_ms + BAND_CHECK_MS;
             if !self.sprites.is_empty() {
@@ -1120,11 +1134,21 @@ mod view {
             if let Some((k, target)) = request {
                 self.focus.request(k, target);
             }
-            match &change {
+            self.apply_drag(&change, now_ms);
+            change
+        }
+
+        /// 끌기 결과([`PressChange`]의 잡기·끌기·놓기)를 무대와 창에 반영한다. 잡으면 창을 화면 위쪽까지 키우고
+        /// (내려앉으면 `redraw`가 줄인다), 클릭은 아무것도 하지 않는다. `on_mouse`가 쓰고, 화면 확인용 예제
+        /// (`overlay_demo --drag`)는 마우스 없이 이것을 바로 불러 같은 경로를 본다(그때는 창이 클릭을 받지 않는다).
+        pub fn apply_drag(&mut self, change: &PressChange, now_ms: u64) {
+            match change {
                 PressChange::DragStart { key, from, to } => {
                     self.hide_bubble();
                     if self.stage.grab(key, *from, now_ms) {
                         self.stage.drag_to(key, *to);
+                        // 화면 어디로든 끌 수 있게 창을 위로 키운다. 내려앉으면 `redraw`가 다시 줄인다.
+                        self.set_lift(self.lift_room);
                     }
                     self.next_draw = Some(now_ms);
                 }
@@ -1139,7 +1163,14 @@ mod view {
                 }
                 PressChange::None | PressChange::Click(_) => {}
             }
-            change
+        }
+
+        /// 그 펫의 지금 pivot 자리(띠 기준 pt). 그려져 있지 않으면 None. 화면 확인용(`overlay_demo --drag`).
+        pub fn pet_at(&self, key: &SessionKey) -> Option<(f64, f64)> {
+            self.sprites
+                .iter()
+                .find(|s| &s.key == key)
+                .map(|s| (s.x, s.y))
         }
 
         /// 그 펫 말풍선을 커서와 관계없이 잠시(펫 클릭의 `NothingKnown`과 같은 시간) 띄운다. 화면 확인용
@@ -1200,11 +1231,37 @@ mod view {
             }
         }
 
-        /// 커서 위치(띠 왼쪽 위 원점 pt). 띠 밖도 준다(기다리는 펫은 커서 x 쪽으로 걷는다). 권한이 필요 없다.
+        /// 커서 위치(띠 왼쪽 위 원점 pt). 띠 밖도 준다(기다리는 펫은 커서 x 쪽으로 걷는다). 창을 키운 동안에도
+        /// 띠 기준이다. 권한이 필요 없다.
         fn cursor_rel(&self) -> (f64, f64) {
-            let f = self.window.panel().frame();
-            let p = NSEvent::mouseLocation();
-            (p.x - f.origin.x, f.origin.y + f.size.height - p.y)
+            self.window.cursor_rel()
+        }
+
+        /// 창을 띠 위로 `lift`만큼 키우거나(0이면 띠로) 줄이고, 레이어를 새 창 좌표에 바로 다시 놓는다.
+        fn set_lift(&mut self, lift: f64) {
+            if lift == self.lift {
+                return;
+            }
+            self.lift = lift;
+            self.window.set_lift(&self.band, lift);
+            self.present();
+        }
+
+        /// 지금 펫·글자 크기로 띠를 다시 놓는다(화면이 없으면 그대로). 끄는 중이면 키운 창을 새 띠 위로 다시 키운다.
+        fn place_band(&mut self) -> bool {
+            let Some(placed) = self.window.place_bottom_band(self.band_height()) else {
+                return false;
+            };
+            self.band = placed;
+            self.stage
+                .resize(self.band.size_pt.0 as u32, self.band.size_pt.1 as u32);
+            self.lift_room = self.window.lift_room(&self.band);
+            self.stage.set_lift_room(self.lift_room);
+            if self.lift > 0.0 {
+                self.lift = 0.0;
+                self.set_lift(self.lift_room);
+            }
+            true
         }
 
         fn poll_cursor(&mut self, now_ms: u64) {
@@ -1218,7 +1275,8 @@ mod view {
             }
             let (x, y) = self.cursor_rel();
             let (w, h) = self.band.size_pt;
-            let inside = (x >= 0.0 && x < w && y >= 0.0 && y < h).then_some((x, y));
+            // 창을 키운 동안은 띠 위(음수 y)도 창 안이다.
+            let inside = (x >= 0.0 && x < w && y >= -self.lift && y < h).then_some((x, y));
             if self.sprites.is_empty() {
                 self.set_accepts(false);
                 self.hide_bubble();
@@ -1245,14 +1303,8 @@ mod view {
             let Some(band) = bottom_band(&screens, height) else {
                 return;
             };
-            if band != self.band {
-                // 그사이 화면이 없어졌으면 다음 확인에서 다시 본다.
-                let Some(placed) = self.window.place_bottom_band(height) else {
-                    return;
-                };
-                self.band = placed;
-                self.stage
-                    .resize(self.band.size_pt.0 as u32, self.band.size_pt.1 as u32);
+            // 그사이 화면이 없어졌으면 다음 확인에서 다시 본다.
+            if band != self.band && self.place_band() {
                 self.next_draw = Some(now_ms);
             }
         }
@@ -1264,7 +1316,12 @@ mod view {
             self.stage.step(now_ms);
             self.sprites = self.stage.sprites();
             self.sync();
-            self.present();
+            // 놓은 펫이 내려앉으면 키운 창을 띠로 되돌린다(`set_lift`가 다시 놓으므로 한 번만 그린다).
+            if self.lift > 0.0 && !self.stage.aloft() && self.pointer.dragging().is_none() {
+                self.set_lift(0.0);
+            } else {
+                self.present();
+            }
             self.next_draw = self.stage.next_wake_ms();
         }
 
@@ -1591,6 +1648,12 @@ mod view {
                 bubble_rect = Some((place.origin_pt.0, place.origin_pt.1, size.0, size.1));
             }
             self.pointer.set_bubble_rect(bubble_rect);
+            // 띠 좌표 → 창 좌표: 창을 위로 키운 만큼 내린다(`lift`는 물리 픽셀에 맞춘 값이다).
+            if self.lift > 0.0 {
+                for q in &mut quads {
+                    q.origin_pt.1 += self.lift;
+                }
+            }
             self.presenter.present(&quads);
         }
 
@@ -1635,13 +1698,9 @@ mod view {
         }
     }
 
-    /// 그 애니메이션을 그리는 시트의 애니메이션(시트가 없으면 fallback의 base).
+    /// 그 애니메이션을 그리는 시트의 애니메이션(시트가 없으면 fallback의 base, held 같은 선택 상태는 idle).
     fn sheet_anim(pack: &PetPack, anim: PetAnim) -> PetAnim {
-        if pack.sheets.contains_key(&anim) {
-            anim
-        } else {
-            pack.fallback.get(&anim).map_or(PetAnim::Idle, |f| f.0)
-        }
+        pack.sheet_anim(anim)
     }
 
     /// 올린 시트 기준 프레임. 새 시트를 올리지 못해 이전 시트가 남아 있으면 그 시트의 첫 프레임이다.

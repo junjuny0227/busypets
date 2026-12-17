@@ -31,10 +31,16 @@ pub enum PetAnim {
     Glare,
     Fight,
     Shocked,
+    /// 잡혀 있는 모습(2026-12-17 사용자 결정). 선택 상태다: 시트가 없는 팩은 idle로 그린다([`PetAnim::OPTIONAL`]).
+    Held,
 }
 
 impl PetAnim {
-    pub const ALL: [PetAnim; 17] = [
+    /// 팩에 시트도 `[fallback]`도 없어도 되는 상태와 그때 그릴 시트(이펙트 없음). 사용자 펫 폴더의 예전 팩이
+    /// 새 상태 때문에 읽히지 않게 하지 않는다.
+    pub const OPTIONAL: [(PetAnim, PetAnim); 1] = [(PetAnim::Held, PetAnim::Idle)];
+
+    pub const ALL: [PetAnim; 18] = [
         PetAnim::Idle,
         PetAnim::IdleHop,
         PetAnim::Walk,
@@ -52,6 +58,7 @@ impl PetAnim {
         PetAnim::Glare,
         PetAnim::Fight,
         PetAnim::Shocked,
+        PetAnim::Held,
     ];
 
     /// `pet.toml`의 상태 이름(`idle-hop` 등).
@@ -74,6 +81,7 @@ impl PetAnim {
             PetAnim::Glare => "glare",
             PetAnim::Fight => "fight",
             PetAnim::Shocked => "shocked",
+            PetAnim::Held => "held",
         }
     }
 
@@ -120,15 +128,39 @@ impl PetPack {
             .map(|p| p[BODY_SHADE])
     }
 
-    /// 그 상태를 그릴 시트와 얹을 이펙트. 시트가 있으면 이펙트는 None이고, 없으면 fallback의 base 시트와 이펙트다.
+    /// 그 상태를 그릴 시트와 얹을 이펙트. 시트가 있으면 이펙트는 None이고, 없으면 fallback의 base 시트와 이펙트,
+    /// 그것도 없는 선택 상태([`PetAnim::OPTIONAL`])면 그 대신 그릴 시트(이펙트 없음)다.
     /// `load_pack`이 모든 `PetAnim`이 이렇게 해결되는지 검사했으므로 실패하지 않는다.
     pub fn resolve(&self, anim: PetAnim) -> (&PetSheet, Option<&str>) {
         if let Some(sheet) = self.sheets.get(&anim) {
             return (sheet, None);
         }
-        let (base, effect) = &self.fallback[&anim];
-        (&self.sheets[base], Some(effect.as_str()))
+        if let Some((base, effect)) = self.fallback.get(&anim)
+            && let Some(sheet) = self.sheets.get(base)
+        {
+            return (sheet, Some(effect.as_str()));
+        }
+        (&self.sheets[&optional_base(anim)], None)
     }
+
+    /// 그 상태를 그리는 시트의 상태: 시트가 있으면 그 상태, 없으면 fallback의 base나 선택 상태의 대신 그릴 시트.
+    pub fn sheet_anim(&self, anim: PetAnim) -> PetAnim {
+        if self.sheets.contains_key(&anim) {
+            return anim;
+        }
+        match self.fallback.get(&anim) {
+            Some((base, _)) if self.sheets.contains_key(base) => *base,
+            _ => optional_base(anim),
+        }
+    }
+}
+
+/// 선택 상태의 대신 그릴 시트. 선택 상태가 아니면 idle(검사를 통과한 팩에서는 쓰이지 않는다).
+fn optional_base(anim: PetAnim) -> PetAnim {
+    PetAnim::OPTIONAL
+        .iter()
+        .find(|(a, _)| *a == anim)
+        .map_or(PetAnim::Idle, |(_, base)| *base)
 }
 
 #[derive(Deserialize)]
@@ -181,7 +213,8 @@ fn read_toml<T: serde::de::DeserializeOwned>(path: &Path) -> Result<T, RenderErr
 }
 
 /// 펫 팩 폴더를 읽는다. `[states]`의 시트 중 `<이름>.json`과 `<이름>.png`가 둘 다 있는 것만 시트로 쓰고,
-/// 없는 상태는 `[fallback]`으로 해결한다. 어느 쪽으로도 해결되지 않는 `PetAnim`이 있으면 오류다.
+/// 없는 상태는 `[fallback]`으로 해결한다. 선택 상태([`PetAnim::OPTIONAL`], `held`)는 둘 다 없으면 대신 그릴
+/// 시트(idle)로 해결한다. 어느 쪽으로도 해결되지 않는 `PetAnim`이 있으면 오류다.
 pub fn load_pack(dir: &Path) -> Result<PetPack, RenderError> {
     let toml_path = dir.join("pet.toml");
     let raw: RawPack = read_toml(&toml_path)?;
@@ -234,7 +267,11 @@ pub fn load_pack(dir: &Path) -> Result<PetPack, RenderError> {
     }
 
     for a in PetAnim::ALL {
+        let optional = PetAnim::OPTIONAL
+            .iter()
+            .any(|(o, base)| *o == a && sheets.contains_key(base));
         let ok = sheets.contains_key(&a)
+            || optional
             || fallback
                 .get(&a)
                 .is_some_and(|(base, _)| sheets.contains_key(base));
