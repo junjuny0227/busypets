@@ -11,6 +11,11 @@ use pet_core::warning::ConflictView;
 use pet_engine::AppConfig;
 
 use crate::l10n::{Lang, Msg, fill, state_msg, tr};
+use crate::ui::overlay_view::tag_with_branch;
+
+/// 세션 행 세부에 넣는 마지막 도구·명령(`도구: 명령`)의 최대 글자 수(넘으면 `…`로 자른다). 메뉴 행이 화면 폭을
+/// 넘지 않게 한다.
+pub const SESSION_TOOL_CHARS: usize = 32;
 
 /// 메뉴에 필요한 화면 상태 중 설정 파일에 없는 것.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -248,7 +253,7 @@ pub fn build_menu(
         items.extend(visible.iter().map(|s| MenuItem::Session {
             key: s.info.key.clone(),
             color: s.info.color,
-            text: format!("{} · {}", s.info.key.agent, session_tag(s)),
+            text: session_text(s),
             detail: session_detail(s, now_ms, lang),
         }));
         items.push(MenuItem::Separator);
@@ -359,27 +364,68 @@ fn session_tag(s: &SessionView) -> &str {
         .unwrap_or(&s.tag)
 }
 
-/// `Building · cargo test`, `승인 대기 · 0:42`.
-fn session_detail(s: &SessionView, now_ms: u64, lang: Lang) -> String {
+/// 세션 행의 글: `<에이전트 id> · <이름표> · <브랜치>`(예: `claude · api-server · main`). 브랜치는 이름표 설정
+/// (`tag_branch`)과 관계없이 늘 붙인다(git이 아니면 이름표만, detached HEAD는 `(detached)`, [`tag_with_branch`]).
+pub fn session_text(s: &SessionView) -> String {
+    let tag = tag_with_branch(session_tag(s), s.repo.as_deref(), s.branch.as_deref(), true);
+    format!("{} · {tag}", s.info.key.agent)
+}
+
+/// 세션 행의 세부(2026-12-17 사용자 결정, 호버 말풍선 대신): 상태 이름([`state_label`]), 승인 대기면 기다린 시간,
+/// 확인 전 완료면 `확인 전`, 그 뒤에 마지막 도구와 명령(`도구: 명령`, [`SESSION_TOOL_CHARS`]자에서 `…`).
+/// 예: `Typing · Bash: cargo test`, `승인 대기 · 0:42`, `완료 · 확인 전`.
+pub fn session_detail(s: &SessionView, now_ms: u64, lang: Lang) -> String {
     let info = &s.info;
-    let extra = match info.state {
-        PetState::Thinking | PetState::Typing => info.last_tool.clone(),
-        PetState::Building => info.last_command.clone(),
-        PetState::Conducting { n } => Some(n.to_string()),
-        PetState::Waiting => info.waiting_since_ms.map(|since| {
+    let mut parts = vec![state_label(info.state, lang)];
+    match info.state {
+        PetState::Waiting => parts.extend(info.waiting_since_ms.map(|since| {
             let secs = now_ms.saturating_sub(since) / 1000;
             format!("{}:{:02}", secs / 60, secs % 60)
-        }),
-        PetState::Done => info
-            .done_since_ms
-            .map(|_| tr(Msg::DoneUnacked, lang).to_string()),
-        PetState::Idle | PetState::Juggling | PetState::Error | PetState::Conflict { .. } => None,
-    };
-    let label = tr(state_msg(info.state), lang);
-    match extra.filter(|e| !e.is_empty()) {
-        Some(e) => format!("{label} · {e}"),
-        None => label.to_string(),
+        })),
+        PetState::Done => parts.extend(
+            info.done_since_ms
+                .map(|_| tr(Msg::DoneUnacked, lang).to_string()),
+        ),
+        _ => {}
     }
+    let tool = match (&info.last_tool, &info.last_command) {
+        (Some(t), Some(c)) => Some(format!("{t}: {c}")),
+        (Some(t), None) => Some(t.clone()),
+        (None, Some(c)) => Some(c.clone()),
+        (None, None) => None,
+    };
+    parts.extend(
+        tool.map(|t| truncate(&t, SESSION_TOOL_CHARS))
+            .filter(|t| !t.trim().is_empty()),
+    );
+    parts.join(" · ")
+}
+
+/// 상태 이름. [`state_msg`] 문구에 지휘 수와 충돌 단계를 붙인다.
+pub fn state_label(state: PetState, lang: Lang) -> String {
+    let label = tr(state_msg(state), lang);
+    match state {
+        PetState::Conducting { n } => format!("{label} ({n})"),
+        PetState::Conflict { level } => fill(
+            tr(Msg::StateConflictLevel, lang),
+            &[("level", &level.to_string())],
+        ),
+        _ => label.to_string(),
+    }
+}
+
+/// 한 줄로 만들고(제어 문자는 공백) `max`자를 넘으면 `…`로 자른다.
+fn truncate(s: &str, max: usize) -> String {
+    let one_line: String = s
+        .chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect();
+    if one_line.chars().count() <= max {
+        return one_line;
+    }
+    let mut out: String = one_line.chars().take(max.saturating_sub(1)).collect();
+    out.push('…');
+    out
 }
 
 /// 행 종류와 동작 id가 같은가(같으면 그 자리의 메뉴 항목을 그대로 고쳐 쓸 수 있다).

@@ -255,7 +255,8 @@ mod macos {
         view: Option<OverlayView>,
         /// 오버레이에 마지막으로 준 값(같은 값을 다시 주면 다시 그린다).
         shown_hidden: Option<bool>,
-        shown_tags: Option<bool>,
+        /// 오버레이에 준 (이름표, 이름표 브랜치).
+        shown_tags: Option<(bool, bool)>,
         /// 오버레이에 마지막으로 준 (펫 배율, 글자 배율).
         shown_sizes: Option<(u32, u32)>,
         hotkey: Option<HideHotkey>,
@@ -514,7 +515,7 @@ mod macos {
                 return;
             };
             let pet = overlay_pet(&self.assets, &paths::user_pets_dir(), &self.cfg.pet);
-            match OverlayView::new(mtm, self.proxy.clone(), &self.assets, &pet, self.lang) {
+            match OverlayView::new(mtm, self.proxy.clone(), &self.assets, &pet) {
                 Ok(mut view) => {
                     view.update(&self.snap, now_ms());
                     self.view = Some(view);
@@ -648,9 +649,11 @@ mod macos {
                 view.set_hidden(hidden);
                 self.shown_hidden = Some(hidden);
             }
-            if self.shown_tags != Some(self.cfg.name_tags) {
-                view.set_name_tags(self.cfg.name_tags);
-                self.shown_tags = Some(self.cfg.name_tags);
+            let tags = (self.cfg.name_tags, self.cfg.tag_branch);
+            if self.shown_tags != Some(tags) {
+                view.set_name_tags(tags.0);
+                view.set_tag_branch(tags.1, now);
+                self.shown_tags = Some(tags);
             }
             let sizes = (self.cfg.pet_size.scale(), self.cfg.text_size.scale());
             if self.shown_sizes != Some(sizes) {

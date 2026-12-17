@@ -1,6 +1,6 @@
-//! 오버레이 화면: 무대와 레이어 연결, 클릭·hover 판정 (계획 4 Task 7).
+//! 오버레이 화면: 무대와 레이어 연결, 클릭 판정 (계획 4 Task 7).
 //!
-//! OS와 무관한 판단(띠 계산, 클릭 통과와 hover 말풍선, 레이어 사각형, 말풍선 자리와 글)은 이 파일 위쪽의
+//! OS와 무관한 판단(띠 계산, 클릭 통과와 끌기, 레이어 사각형, 이름표 글)은 이 파일 위쪽의
 //! 순수 함수와 [`Pointer`]이고 `tests/overlay_logic.rs`가 창 없이 확인한다. macOS의 `OverlayView`는 아래
 //! `view` 모듈이다: 엔진 `Snapshot` → `Stage` → 펫마다 CALayer + IOSurface(`LayerPresenter`).
 //!
@@ -9,30 +9,20 @@
 use std::collections::HashMap;
 
 use pet_core::event::SessionKey;
-use pet_core::session::PetState;
-use pet_core::view::SessionView;
+use pet_core::view::{SessionView, Snapshot, TAG_SEPARATOR};
 use pet_render::stage::{TAG_HEAD_GAP_PT, TAG_MAX_ROWS, TAG_ROW_GAP_PT};
 use pet_render::{
-    Anchor, Effects, PetAnim, PetPack, Placed, Rect, SheetMeta, bubble_height, frame_origin,
-    hit_test, place_bubble, snap_to_pixel, tag_height,
+    Anchor, Effects, PetAnim, PetPack, Placed, Rect, SheetMeta, frame_origin, hit_test, tag_height,
 };
 
-use crate::focus::{FocusOutcome, FocusTarget};
-use crate::l10n::{Lang, Msg, fill, state_msg, tr};
+use crate::focus::FocusTarget;
 use crate::platform::{BandGeometry, OverlayEvent};
-/// 같은 펫 몸 위에 이만큼 머무르면 말풍선을 띄운다.
-pub const HOVER_DELAY_MS: u64 = 400;
+
 /// 띠 자리(해상도, 모니터 연결·해제, 주 모니터 변경)를 다시 계산하는 간격.
 pub const BAND_CHECK_MS: u64 = 1_000;
 /// 커서 폴링 간격: 띠 안이거나 기다리는 펫이 있으면 30Hz, 아니면 4Hz.
 pub const POLL_NEAR_MS: u64 = 33;
 pub const POLL_FAR_MS: u64 = 250;
-/// 말풍선 꼬리 끝과 펫 머리 사이(pt).
-pub const BUBBLE_GAP_PT: f64 = 2.0;
-/// 말풍선 한 줄 최대 글자 수(넘으면 `…`로 자른다).
-pub const BUBBLE_LINE_CHARS: usize = 40;
-/// 펫을 눌렀는데 가져올 창을 모르면(`FocusOutcome::NothingKnown`) 그 펫 말풍선을 이만큼 띄운다(Task 7a).
-pub const NOTHING_KNOWN_BUBBLE_MS: u64 = 3_000;
 /// 누른 자리에서 이 거리(pt)보다 멀리 움직이면 클릭이 아니라 끌기다(2026-12-16 끌어 옮기기). 클릭 중 손떨림은 넘지 않는다.
 pub const DRAG_THRESHOLD_PT: f64 = 3.0;
 
@@ -57,15 +47,12 @@ pub fn bottom_band(screens: &[ScreenInfo], height_pt: f64) -> Option<BandGeometr
 
 // ---- 띠 높이 (펫 크기·글자 크기, 2026-12-16 사용자 결정) ----
 
-/// 말풍선 최대 줄 수(이름표를 끄면 이름 줄이 더해진다, [`bubble_lines`]).
-pub const BUBBLE_MAX_LINES: u32 = 3;
-
 /// 띠 높이를 정하는 그림·글꼴 치수(1배율 px). [`band_metrics`]가 펫 팩, 이펙트, 글꼴에서 읽는다.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct BandMetrics {
     /// 띠 아래 끝에서 가장 높은 그림(펫 프레임, 이펙트) 꼭대기까지.
     pub art_top_px: u32,
-    /// 띠 아래 끝에서 가장 높은 머리(펫 시트의 `anchors.head`, mini 제외)까지. 이름표와 말풍선은 이 위에 놓인다.
+    /// 띠 아래 끝에서 가장 높은 머리(펫 시트의 `anchors.head`, mini 제외)까지. 이름표는 이 위에 놓인다.
     pub head_px: u32,
     /// 글꼴 한 줄 높이.
     pub line_px: u32,
@@ -106,14 +93,13 @@ pub fn band_metrics(pack: &PetPack, effects: &Effects, line_px: u32) -> BandMetr
 }
 
 /// 띠 높이(pt). 펫 배율 `pet_scale`의 그림 전체와, 가장 높은 머리 위에 글자 배율 `text_scale`의 이름표
-/// [`TAG_MAX_ROWS`]줄이나 [`BUBBLE_MAX_LINES`]줄 말풍선 중 큰 쪽이 들어가는 높이다. 띠 높이는 여기서만 정한다.
+/// [`TAG_MAX_ROWS`]줄이 들어가는 높이 중 큰 쪽이다. 띠 높이는 여기서만 정한다.
 pub fn band_height_pt(m: &BandMetrics, pet_scale: u32, text_scale: u32) -> f64 {
     let (p, t) = (pet_scale.max(1) as f64, text_scale.max(1) as f64);
     let rows = TAG_MAX_ROWS as f64;
     let tags =
         TAG_HEAD_GAP_PT + rows * tag_height(m.line_px) as f64 * t + (rows - 1.0) * TAG_ROW_GAP_PT;
-    let bubble = BUBBLE_GAP_PT + bubble_height(m.line_px, BUBBLE_MAX_LINES) as f64 * t;
-    let above_head = m.head_px as f64 * p + tags.max(bubble);
+    let above_head = m.head_px as f64 * p + tags;
     (m.art_top_px as f64 * p).max(above_head).ceil()
 }
 
@@ -126,30 +112,7 @@ pub fn lift_room_pt(band: &BandGeometry, visible_top_pt: f64) -> f64 {
     (((visible_top_pt - top) * sf).floor() / sf).max(0.0)
 }
 
-// ---- 클릭 통과와 hover 말풍선 ----
-
-/// 커서 폴링 한 번이 말풍선에 일으키는 변화.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum HoverChange {
-    None,
-    /// 그 펫의 말풍선을 띄운다.
-    Show(SessionKey),
-    Hide,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct CursorOutcome {
-    /// 오버레이 창이 클릭을 받을지(`set_accepts_mouse`). 몸이나 말풍선 위일 때만 true다.
-    pub accepts_mouse: bool,
-    pub hover: HoverChange,
-}
-
-/// 떠 있는 말풍선. `rect`(x, y, 폭, 높이 pt)는 표시 계층이 자리를 정한 뒤 [`Pointer::set_bubble_rect`]로 준다.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Bubble {
-    pub key: SessionKey,
-    pub rect: Option<(f64, f64, f64, f64)>,
-}
+// ---- 클릭 통과와 끌기 ----
 
 /// 누르기 하나가 낸 결과(2026-12-16 끌어 옮기기). 클릭은 뗄 때 정해진다.
 #[derive(Clone, Debug, PartialEq)]
@@ -188,22 +151,15 @@ impl PressChange {
 /// 눌러 있는 마우스.
 #[derive(Clone, Debug)]
 struct Press {
-    /// 누른 펫(말풍선 위면 그 말풍선의 펫).
+    /// 누른 펫(빈 곳이면 None, 끌지 않는다).
     key: Option<SessionKey>,
     at: (f64, f64),
-    /// 펫 몸을 눌렀다(말풍선·빈 곳은 끌지 않는다).
-    draggable: bool,
     dragging: bool,
 }
 
-/// 커서 판정: 클릭 통과(몸 알파와 말풍선만 받는다)와 hover 말풍선, 클릭과 끌기 가르기.
+/// 커서 판정: 클릭 통과(몸 알파만 받는다)와 클릭과 끌기 가르기.
 #[derive(Debug, Default)]
 pub struct Pointer {
-    /// 커서가 머무는 펫 몸과 머물기 시작한 시각.
-    hover: Option<(SessionKey, u64)>,
-    bubble: Option<Bubble>,
-    /// 클릭 결과로 띄운 말풍선을 이 시각까지 커서와 관계없이 둔다.
-    pinned_until: Option<u64>,
     accepts: bool,
     press: Option<Press>,
 }
@@ -213,63 +169,22 @@ impl Pointer {
         Pointer::default()
     }
 
-    /// 커서 위치(띠 밖이면 None)로 클릭 통과와 말풍선을 정한다. `placed`는 지금 그려진 펫들(위에 그린 것이 뒤).
-    /// 말풍선은 같은 펫 몸 위에 [`HOVER_DELAY_MS`] 머무르면 뜨고, 커서가 그 펫 몸과 말풍선을 모두 떠나면 닫힌다.
+    /// 커서 위치(띠 밖이면 None)로 클릭 통과를 정한다: 창이 클릭을 받을지(`set_accepts_mouse`). 펫 몸 위일 때만
+    /// true다. `placed`는 지금 그려진 펫들(위에 그린 것이 뒤).
     pub fn on_cursor(
         &mut self,
         placed: &[Placed],
         cursor: Option<(f64, f64)>,
         scale_factor: f64,
-        now_ms: u64,
-    ) -> CursorOutcome {
-        if self.press.is_some() {
-            // 누르고 있는 동안은 커서가 몸·띠 밖이어도 마우스를 받는다(통과로 바꾸면 끌기·떼기가 아래 창으로
-            // 갈 수 있다). 말풍선도 바꾸지 않는다(끌기가 시작되면 이미 닫혔다).
-            self.accepts = true;
-            self.hover = None;
-            return CursorOutcome {
-                accepts_mouse: true,
-                hover: HoverChange::None,
-            };
-        }
-        let (body, on_bubble) = match cursor {
-            Some((x, y)) => (hit_test(placed, x, y, scale_factor), self.over_bubble(x, y)),
-            None => (None, false),
-        };
-        self.accepts = body.is_some() || on_bubble;
-        match &body {
-            Some(k) if self.hover.as_ref().is_some_and(|(h, _)| h == k) => {}
-            Some(k) => self.hover = Some((k.clone(), now_ms)),
-            None => self.hover = None,
-        }
-        if self.pinned_until.is_some_and(|t| now_ms >= t) {
-            self.pinned_until = None;
-        }
-        let hover = match &self.bubble {
-            Some(_) if on_bubble || self.pinned_until.is_some() => HoverChange::None,
-            Some(b) if body.as_ref() == Some(&b.key) => HoverChange::None,
-            Some(_) => {
-                self.bubble = None;
-                HoverChange::Hide
-            }
-            None => match &self.hover {
-                Some((k, since)) if now_ms >= since + HOVER_DELAY_MS => {
-                    self.bubble = Some(Bubble {
-                        key: k.clone(),
-                        rect: None,
-                    });
-                    HoverChange::Show(k.clone())
-                }
-                _ => HoverChange::None,
-            },
-        };
-        CursorOutcome {
-            accepts_mouse: self.accepts,
-            hover,
-        }
+    ) -> bool {
+        // 누르고 있는 동안은 커서가 몸·띠 밖이어도 마우스를 받는다(통과로 바꾸면 끌기·떼기가 아래 창으로 갈 수
+        // 있다).
+        self.accepts = self.press.is_some()
+            || cursor.is_some_and(|(x, y)| hit_test(placed, x, y, scale_factor).is_some());
+        self.accepts
     }
 
-    /// 누른 펫. 말풍선 위 클릭은 그 말풍선의 펫이다.
+    /// 누른 펫.
     pub fn on_click(
         &self,
         placed: &[Placed],
@@ -277,9 +192,6 @@ impl Pointer {
         y: f64,
         scale_factor: f64,
     ) -> Option<SessionKey> {
-        if self.over_bubble(x, y) {
-            return self.bubble.as_ref().map(|b| b.key.clone());
-        }
         hit_test(placed, x, y, scale_factor)
     }
 
@@ -287,22 +199,20 @@ impl Pointer {
     /// 정한다.
     pub fn on_press(&mut self, placed: &[Placed], x: f64, y: f64, scale_factor: f64) {
         let key = self.on_click(placed, x, y, scale_factor);
-        let draggable = key.is_some() && !self.over_bubble(x, y);
         self.press = Some(Press {
             key,
             at: (x, y),
-            draggable,
             dragging: false,
         });
     }
 
-    /// 누른 채 `(x, y)`로 움직였다. 펫 몸을 누르고 [`DRAG_THRESHOLD_PT`]를 넘으면 끌기가 시작되고(말풍선을
-    /// 닫는다), 그 뒤로는 문턱 안으로 돌아와도 끌기다.
+    /// 누른 채 `(x, y)`로 움직였다. 펫 몸을 누르고 [`DRAG_THRESHOLD_PT`]를 넘으면 끌기가 시작되고, 그 뒤로는
+    /// 문턱 안으로 돌아와도 끌기다.
     pub fn on_drag(&mut self, x: f64, y: f64) -> PressChange {
         let Some(press) = &mut self.press else {
             return PressChange::None;
         };
-        let Some(key) = press.key.clone().filter(|_| press.draggable) else {
+        let Some(key) = press.key.clone() else {
             return PressChange::None;
         };
         if press.dragging {
@@ -314,8 +224,6 @@ impl Pointer {
         }
         press.dragging = true;
         let from = press.at;
-        self.close_bubble();
-        self.hover = None;
         PressChange::DragStart {
             key,
             from,
@@ -357,54 +265,9 @@ impl Pointer {
     pub fn accepts(&self) -> bool {
         self.accepts
     }
-
-    pub fn bubble(&self) -> Option<&Bubble> {
-        self.bubble.as_ref()
-    }
-
-    /// 표시 계층이 정한 말풍선 자리. 말풍선이 없으면 무시한다.
-    pub fn set_bubble_rect(&mut self, rect: Option<(f64, f64, f64, f64)>) {
-        if let Some(b) = &mut self.bubble {
-            b.rect = rect;
-        }
-    }
-
-    /// 말풍선을 닫는다(펫이 사라졌거나 숨겼을 때).
-    pub fn close_bubble(&mut self) {
-        self.bubble = None;
-        self.pinned_until = None;
-    }
-
-    /// 그 펫 말풍선을 커서와 관계없이 [`NOTHING_KNOWN_BUBBLE_MS`] 띄운다(펫을 눌렀는데 가져올 창을 모를 때).
-    /// 그 뒤로는 hover 규칙대로 닫힌다.
-    pub fn pin_bubble(&mut self, key: &SessionKey, now_ms: u64) -> HoverChange {
-        self.bubble = Some(Bubble {
-            key: key.clone(),
-            rect: None,
-        });
-        self.pinned_until = Some(now_ms + NOTHING_KNOWN_BUBBLE_MS);
-        HoverChange::Show(key.clone())
-    }
-
-    /// 다음에 말풍선을 바꿀 시각: 몸 위에서 기다리는 중이면 띄울 시각, 고정한 말풍선이면 풀 시각.
-    pub fn hover_deadline(&self) -> Option<u64> {
-        match (&self.bubble, &self.hover) {
-            (None, Some((_, since))) => Some(since + HOVER_DELAY_MS),
-            (Some(_), _) => self.pinned_until,
-            _ => None,
-        }
-    }
-
-    fn over_bubble(&self, x: f64, y: f64) -> bool {
-        self.bubble
-            .as_ref()
-            .and_then(|b| b.rect)
-            .is_some_and(|(bx, by, w, h)| x >= bx && x < bx + w && y >= by && y < by + h)
-    }
 }
 
-/// 펫 클릭 하나(Task 7a): 누른 펫(말풍선 위 클릭은 그 말풍선의 펫)과 그 창 가져오기 요청. 클릭은 말풍선을
-/// 열지도 닫지도 않는다(말풍선은 hover와 `NothingKnown` 결과만 띄운다). `OverlayView::on_click`이 쓴다.
+/// 펫 클릭 하나(Task 7a): 누른 펫과 그 창 가져오기 요청.
 pub fn on_pet_click(
     pointer: &mut Pointer,
     placed: &[Placed],
@@ -442,23 +305,7 @@ pub fn on_pet_mouse(
     (change, request)
 }
 
-/// 창 가져오기 결과 하나(Task 7a). 가져올 창을 몰랐고(`NothingKnown`) 그 펫이 아직 그려져 있으면(`drawn`) 그 펫
-/// 말풍선을 [`NOTHING_KNOWN_BUBBLE_MS`] 고정해 띄운다. 앞 앱은 클릭 전 그대로다. `OverlayView::tick`이 쓴다.
-pub fn on_focus_done(
-    pointer: &mut Pointer,
-    key: &SessionKey,
-    out: &FocusOutcome,
-    drawn: bool,
-    now_ms: u64,
-) -> HoverChange {
-    if *out == FocusOutcome::NothingKnown && drawn {
-        pointer.pin_bubble(key, now_ms)
-    } else {
-        HoverChange::None
-    }
-}
-
-/// 펫 클릭이 내는 창 가져오기 요청(Task 7a). 클릭은 말풍선을 열지 않는다. 충돌 상태 펫도 같다.
+/// 펫 클릭이 내는 창 가져오기 요청(Task 7a). 충돌 상태 펫도 같다.
 /// 빈 곳 클릭이나 snapshot에 없는 펫이면 None.
 pub fn focus_request(
     clicked: Option<&SessionKey>,
@@ -486,11 +333,10 @@ pub fn click_ack(
 
 // ---- 레이어 ----
 
-/// 작은 이미지(이름표, 말풍선).
+/// 작은 이미지(이름표).
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum ImageId {
     Tag(SessionKey),
-    Bubble,
 }
 
 /// 레이어 하나(화면에 그려지는 사각형 하나).
@@ -517,13 +363,12 @@ pub enum SheetId {
 }
 
 /// 레이어 앞뒤 순서. 펫 시트에는 상태 그림(생각 구름, 땀방울 등)이 머리 위로 그려져 이름표 자리와 겹치므로
-/// 펫·mini·이펙트를 모두 이름표보다 앞에 둔다(2026-12-17 사용자 결정). 말풍선은 맨 앞이다.
+/// 펫·mini·이펙트를 모두 이름표보다 앞에 둔다(2026-12-17 사용자 결정).
 pub const Z_TAG: f64 = 0.0;
 pub const Z_PET: f64 = 1.0;
 pub const Z_MINI: f64 = 2.0;
 pub const Z_EFFECT: f64 = 3.0;
-pub const Z_BUBBLE: f64 = 4.0;
-const _: () = assert!(Z_TAG < Z_PET && Z_PET < Z_MINI && Z_MINI < Z_EFFECT && Z_EFFECT < Z_BUBBLE);
+const _: () = assert!(Z_TAG < Z_PET && Z_PET < Z_MINI && Z_MINI < Z_EFFECT);
 
 /// 레이어 하나를 놓는 법: 시트 안 사각형(`src`, 시트 픽셀)을 띠의 사각형(물리 픽셀에 맞춘 pt)에 그린다.
 #[derive(Clone, Debug, PartialEq)]
@@ -536,7 +381,7 @@ pub struct Quad {
     pub size_pt: (f64, f64),
     /// 좌우 뒤집기(사각형 가운데 축).
     pub flip: bool,
-    /// 위에 그릴수록 크다([`Z_TAG`] < [`Z_PET`] < [`Z_MINI`] < [`Z_EFFECT`] < [`Z_BUBBLE`]).
+    /// 위에 그릴수록 크다([`Z_TAG`] < [`Z_PET`] < [`Z_MINI`] < [`Z_EFFECT`]).
     pub z: f64,
     /// 레이어가 스스로 돌리는 반복([`QuadLoop`]). 있으면 `src`는 지금 프레임이다.
     pub looped: Option<QuadLoop>,
@@ -577,100 +422,40 @@ pub fn sheet_rect(
     Some((src, origin, (src.w as f64 * s, src.h as f64 * s)))
 }
 
-/// 말풍선 자리.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct BubblePlace {
-    /// 왼쪽 위(pt, 맞춘 값).
-    pub origin_pt: (f64, f64),
-    /// 표시 배율(이미지 1픽셀 = `scale`pt).
-    pub scale: u32,
-    /// 이미지 안의 꼬리 꼭짓점 x(이미지 픽셀).
-    pub tail_px: i32,
-}
+// ---- 이름표 글 ----
 
-/// 펫(가운데 x `pet_x`, 머리 y `head_y`) 위에 `img_w`×`img_h`(이미지 픽셀) 말풍선을 놓는다. 꼬리 끝이 머리 위
-/// [`BUBBLE_GAP_PT`]에 오고, 띠 밖으로 나가지 않게 x를 옮긴다(`place_bubble`). 배율은 글자 배율이다. 띠 높이
-/// ([`band_height_pt`])가 [`BUBBLE_MAX_LINES`]줄을 넣으므로 줄지 않지만, 머리 위 공간이 모자라면 들어가는 가장
-/// 큰 정수로 내리고 그래도 넘치면 위쪽을 띠 위 끝에 붙인다.
-pub fn bubble_place(
-    band_w: f64,
-    pet_x: f64,
-    head_y: f64,
-    (img_w, img_h): (u32, u32),
-    text_scale: u32,
-    scale_factor: f64,
-) -> BubblePlace {
-    let room = head_y - BUBBLE_GAP_PT;
-    let scale = (1..=text_scale.max(1))
-        .rev()
-        .find(|k| (img_h * k) as f64 <= room)
-        .unwrap_or(1);
-    let s = scale as f64;
-    let band_px = (band_w / s).floor().max(0.0) as u32;
-    let (x_px, tail) = place_bubble(band_px, (pet_x / s).round() as i32, img_w);
-    let y = (room - img_h as f64 * s).max(0.0);
-    BubblePlace {
-        origin_pt: (
-            snap_to_pixel(x_px as f64 * s, scale_factor),
-            snap_to_pixel(y, scale_factor),
-        ),
-        scale,
-        tail_px: tail - x_px,
-    }
-}
+/// 이름표와 브랜치 사이(이름표 끝에 붙는 브랜치, 2026-12-17 사용자 결정).
+pub const TAG_BRANCH_SEPARATOR: &str = " · ";
 
-/// hover 말풍선의 글: 이름표에 없는 것만 넣는다(2026-12-16 사용자 결정). `상태 · 마지막 도구`(명령이 있으면
-/// 붙인다)와 `<에이전트 id> · <브랜치>`(git이 아니면 에이전트 id만, detached HEAD는 `(detached)`). 이름표를 껐으면
-/// (`name_tags` false) 이름(이름표 글자)을 첫 줄에 더한다. 줄 수는 최대 [`BUBBLE_MAX_LINES`]다.
-pub fn bubble_lines(view: &SessionView, lang: Lang, name_tags: bool) -> Vec<String> {
-    let mut status = state_label(view.info.state, lang);
-    let tool = match (&view.info.last_tool, &view.info.last_command) {
-        (Some(t), Some(c)) => Some(format!("{t}: {c}")),
-        (Some(t), None) => Some(t.clone()),
-        (None, Some(c)) => Some(c.clone()),
-        (None, None) => None,
+/// 이름표에 보일 글(2026-12-17 사용자 결정). `with_branch`(설정 `tag_branch`)가 켜져 있고 git 폴더면 이름표 끝에
+/// ` · <브랜치>`를 붙인다(detached HEAD는 `(detached)`). git이 아니면(`repo` None) 이름표 그대로다. 엔진 이름표가
+/// 이미 `레포 › 브랜치`(같은 레포에 세션이 둘 이상)이면 브랜치를 다시 붙이지 않고 구분자만 ` · `로 바꾼다
+/// (`busypets › main (claude)` → `busypets · main (claude)`).
+pub fn tag_with_branch(
+    tag: &str,
+    repo: Option<&str>,
+    branch: Option<&str>,
+    with_branch: bool,
+) -> String {
+    let Some(repo) = repo.filter(|_| with_branch) else {
+        return tag.to_string();
     };
-    if let Some(t) = tool {
-        status.push_str(" · ");
-        status.push_str(&t);
-    }
-    let agent = view.info.key.agent.to_string();
-    let place = match (&view.repo, &view.branch) {
-        (Some(_), Some(b)) => format!("{agent} · {b}"),
-        (Some(_), None) => format!("{agent} · (detached)"),
-        (None, _) => agent,
-    };
-    let name = (!name_tags).then(|| view.tag.clone());
-    name.into_iter()
-        .chain([status, place])
-        .map(|l| truncate(&l, BUBBLE_LINE_CHARS))
-        .collect()
-}
-
-/// 상태 이름(말풍선용). 메뉴와 같은 문구([`state_msg`])에 지휘 수와 충돌 단계를 붙인다.
-pub fn state_label(state: PetState, lang: Lang) -> String {
-    let label = tr(state_msg(state), lang);
-    match state {
-        PetState::Conducting { n } => format!("{label} ({n})"),
-        PetState::Conflict { level } => fill(
-            tr(Msg::StateConflictLevel, lang),
-            &[("level", &level.to_string())],
-        ),
-        _ => label.to_string(),
+    let branch = branch.unwrap_or("(detached)");
+    let shown = format!("{repo}{TAG_SEPARATOR}{branch}");
+    match tag.strip_prefix(&shown) {
+        Some(rest) if rest.is_empty() || rest.starts_with(' ') => {
+            format!("{repo}{TAG_BRANCH_SEPARATOR}{branch}{rest}")
+        }
+        _ => format!("{tag}{TAG_BRANCH_SEPARATOR}{branch}"),
     }
 }
 
-/// 한 줄로 만들고(제어 문자는 공백) `max`자를 넘으면 `…`로 자른다.
-fn truncate(s: &str, max: usize) -> String {
-    let one_line: String = s
-        .chars()
-        .map(|c| if c.is_control() { ' ' } else { c })
-        .collect();
-    if one_line.chars().count() <= max {
-        return one_line;
+/// 무대에 줄 snapshot: 세션마다 이름표 글을 [`tag_with_branch`]로 바꾼다.
+pub fn branch_tags(snap: &Snapshot, with_branch: bool) -> Snapshot {
+    let mut out = snap.clone();
+    for s in &mut out.sessions {
+        s.tag = tag_with_branch(&s.tag, s.repo.as_deref(), s.branch.as_deref(), with_branch);
     }
-    let mut out: String = one_line.chars().take(max.saturating_sub(1)).collect();
-    out.push('…');
     out
 }
 
@@ -680,7 +465,7 @@ fn truncate(s: &str, max: usize) -> String {
 /// 프레임마다(12fps면 84ms) 깨므로 이 일들은 그 프레임에 같이 한다(계획 4 Task 12 CPU).
 pub const WAKE_SLACK_MS: u64 = 100;
 
-/// 다음에 할 일의 기한. `exact`는 그 시각에 해야 하는 일(그리기, 띠 안 커서 폴링, hover), `lazy`는 [`WAKE_SLACK_MS`]만큼
+/// 다음에 할 일의 기한. `exact`는 그 시각에 해야 하는 일(그리기, 띠 안 커서 폴링), `lazy`는 [`WAKE_SLACK_MS`]만큼
 /// 늦어도 되는 일이다. 깨면 기한이 지난 일을 모두 한다.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Wake {
@@ -789,21 +574,20 @@ mod view {
     use pet_core::view::{SessionView, Snapshot};
     use pet_render::stage::{frame_at, state_anim};
     use pet_render::{
-        AnimSet, BodyMask, Effects, GALMURI11_PX, PaletteMap, PetAnim, PetPack, Placed, Rect, Rgba,
+        AnimSet, BodyMask, Effects, GALMURI11_PX, PaletteMap, PetAnim, PetPack, Placed, Rect,
         SheetMeta, Sprite, Stage, TextRenderer, compose_into, decode_into, load_effects, load_pack,
-        render_bubble, render_tag, set_bubble_tail, snap_to_pixel, tag_size,
+        render_tag, snap_to_pixel, tag_size,
     };
     use winit::event_loop::EventLoopProxy;
 
     use super::{
-        BAND_CHECK_MS, BandMetrics, HoverChange, ImageId, LayerId, POLL_FAR_MS, POLL_NEAR_MS,
-        Pointer, PressChange, Quad, QuadLoop, ScreenInfo, SheetId, SheetSlot, Wake, Z_BUBBLE,
-        Z_EFFECT, Z_MINI, Z_PET, Z_TAG, band_height_pt, band_metrics, bottom_band, bubble_lines,
-        bubble_place, on_focus_done, on_pet_mouse, pet_sheet_plan, sheet_rect,
+        BAND_CHECK_MS, BandMetrics, ImageId, LayerId, POLL_FAR_MS, POLL_NEAR_MS, Pointer,
+        PressChange, Quad, QuadLoop, ScreenInfo, SheetId, SheetSlot, Wake, Z_EFFECT, Z_MINI, Z_PET,
+        Z_TAG, band_height_pt, band_metrics, bottom_band, branch_tags, on_pet_mouse,
+        pet_sheet_plan, sheet_rect,
     };
     use crate::brand::APP_NAME;
     use crate::focus::{FocusOutcome, FocusWorker};
-    use crate::l10n::Lang;
     use crate::platform::macos::focus::activate::{self, ActivationInbox};
     use crate::platform::macos::focus::run_chain;
     use crate::platform::macos::layers::LayerPresenter;
@@ -858,13 +642,6 @@ mod view {
         }
     }
 
-    struct BubbleImage {
-        key: SessionKey,
-        lines: Vec<String>,
-        img: Rgba,
-        tail: i32,
-    }
-
     /// 화면이 없어 띠를 놓지 못한 동안의 자리. 띠 확인(`check_band`)이 화면을 찾으면 바꾼다.
     const UNPLACED: BandGeometry = BandGeometry {
         origin_pt: (0.0, 0.0),
@@ -875,7 +652,6 @@ mod view {
     /// 오버레이 창 + 레이어 + 무대. 메인 스레드에서만 쓴다.
     pub struct OverlayView {
         mtm: MainThreadMarker,
-        lang: Lang,
         window: OverlayWindow,
         presenter: LayerPresenter,
         stage: Stage,
@@ -888,16 +664,17 @@ mod view {
         metrics: BandMetrics,
         /// 펫 배율(메뉴 펫 크기). 처음은 펫 팩의 배율이다.
         pet_scale: u32,
-        /// 이름표·말풍선 배율(메뉴 글자 크기).
+        /// 이름표 배율(메뉴 글자 크기).
         text_scale: u32,
-        /// 이름표가 켜져 있는지(꺼져 있으면 말풍선에 이름 줄을 더한다).
-        name_tags: bool,
+        /// 이름표 끝에 브랜치를 붙이는지(설정 `tag_branch`, [`super::tag_with_branch`]).
+        tag_branch: bool,
+        /// 마지막으로 받은 엔진 snapshot(이름표 글을 바꾸기 전). `tag_branch`가 바뀌면 다시 무대에 준다.
+        snap: Snapshot,
         slots: HashMap<SessionKey, PetSlot>,
         /// 올리다 실패한 (시트, 색). 같은 것을 매 프레임 다시 시도하지 않는다.
         failed: HashMap<SessionKey, (PetAnim, u8)>,
         sprites: Vec<Sprite>,
         views: HashMap<SessionKey, SessionView>,
-        bubble: Option<BubbleImage>,
         /// 펫 클릭 → 창 가져오기 작업 스레드(Task 7a).
         focus: FocusWorker,
         /// 작업 스레드가 맡긴 앱 활성화(메인 스레드에서 한다).
@@ -926,7 +703,6 @@ mod view {
             proxy: EventLoopProxy<T>,
             assets: &Path,
             pet: &Path,
-            lang: Lang,
         ) -> Result<OverlayView, String>
         where
             T: From<OverlayEvent> + 'static,
@@ -964,7 +740,6 @@ mod view {
             let focus = FocusWorker::spawn(move |t| run_chain(t, &activator));
             Ok(OverlayView {
                 mtm,
-                lang,
                 window,
                 presenter,
                 stage,
@@ -976,12 +751,12 @@ mod view {
                 metrics,
                 pet_scale,
                 text_scale,
-                name_tags: true,
+                tag_branch: true,
+                snap: Snapshot::default(),
                 slots: HashMap::new(),
                 failed: HashMap::new(),
                 sprites: Vec::new(),
                 views: HashMap::new(),
-                bubble: None,
                 focus,
                 activations,
                 any_waiting: false,
@@ -1019,9 +794,10 @@ mod view {
                 // 펫이 없는 동안은 띠를 확인하지 않았다.
                 self.next_band = now_ms;
             }
-            self.stage.update(snap, now_ms);
+            self.stage
+                .update(&branch_tags(snap, self.tag_branch), now_ms);
+            self.snap = snap.clone();
             self.next_draw = Some(now_ms);
-            self.refresh_bubble();
         }
 
         /// 펫 숨기기·방해 금지.
@@ -1030,16 +806,26 @@ mod view {
             self.next_draw = Some(0);
         }
 
-        /// 이름표 켜기/끄기. 말풍선이 떠 있으면 이름 줄을 더하거나 빼서 다시 만든다.
+        /// 이름표 켜기/끄기.
         pub fn set_name_tags(&mut self, on: bool) {
-            self.name_tags = on;
             self.stage.set_name_tags(on);
             self.next_draw = Some(0);
-            self.refresh_bubble();
+        }
+
+        /// 이름표 끝에 브랜치를 붙일지(설정 `tag_branch`). 바뀌면 마지막 snapshot의 이름표 글을 다시 무대에 준다.
+        pub fn set_tag_branch(&mut self, on: bool, now_ms: u64) {
+            if on == self.tag_branch {
+                return;
+            }
+            self.tag_branch = on;
+            if !self.snap.sessions.is_empty() {
+                self.stage.update(&branch_tags(&self.snap, on), now_ms);
+                self.next_draw = Some(now_ms);
+            }
         }
 
         /// 펫 배율과 글자 배율(메뉴 펫 크기·글자 크기, 1·2·3). 띠 높이를 다시 정해 창을 옮기고 바로 다시 그린다.
-        /// 이름표·말풍선 이미지는 1배율이라 다시 만들지 않는다(표시 크기만 바뀐다).
+        /// 이름표 이미지는 1배율이라 다시 만들지 않는다(표시 크기만 바뀐다).
         pub fn set_sizes(&mut self, pet_scale: u32, text_scale: u32, now_ms: u64) {
             let (pet_scale, text_scale) = (pet_scale.max(1), text_scale.max(1));
             if (pet_scale, text_scale) == (self.pet_scale, self.text_scale) {
@@ -1053,7 +839,7 @@ mod view {
             self.next_draw = Some(now_ms);
             self.next_band = now_ms + BAND_CHECK_MS;
             if !self.sprites.is_empty() {
-                // 띠와 펫 크기가 바뀌었으니 클릭 통과·hover를 새 자리로 바로 다시 판정한다.
+                // 띠와 펫 크기가 바뀌었으니 클릭 통과를 새 자리로 바로 다시 판정한다.
                 self.redraw(now_ms);
                 self.poll_cursor(now_ms);
             }
@@ -1079,13 +865,7 @@ mod view {
                         FocusOutcome::NothingKnown => "nothing known",
                     }
                 );
-                // 앞 앱은 클릭 전 그대로다. 오류 창 대신 그 펫 말풍선을 잠시 띄운다.
-                let drawn = self.slots.contains_key(&key);
-                if let HoverChange::Show(k) =
-                    on_focus_done(&mut self.pointer, &key, &out, drawn, now_ms)
-                {
-                    self.show_bubble(&k);
-                }
+                // 가져올 창을 몰랐으면 앞 앱은 클릭 전 그대로다(오류 창을 띄우지 않는다).
             }
             if !self.idle() && now_ms >= self.next_band {
                 self.check_band(now_ms);
@@ -1107,18 +887,15 @@ mod view {
             } else {
                 Wake::lazy(self.next_poll)
             };
-            let exact = [self.next_draw, self.pointer.hover_deadline()]
-                .into_iter()
-                .flatten()
-                .fold(Wake::default(), |w, t| w.merge(Wake::exact(t)));
+            let exact = self.next_draw.map_or(Wake::default(), Wake::exact);
             Some(exact.merge(poll).merge(Wake::lazy(self.next_band)))
         }
 
-        /// 오버레이 마우스 이벤트(누르기·끌기·떼기, [`on_pet_mouse`]). 끌지 않고 뗀 클릭이면 누른 펫(말풍선 위
-        /// 클릭은 그 말풍선의 펫)의 창 가져오기를 작업 스레드에 맡기고 기다리지 않는다(Task 7a). 결과가
-        /// `NothingKnown`이면 다음 `tick`에서 그 펫 말풍선을 3초 띄운다. 끌기는 말풍선을 닫고 펫을 커서로 옮기며,
-        /// 놓으면 그 자리에서 떨어뜨린다. 창 가져오기는 하지 않는다. 패널은 key가 되지 않고 앱을 활성화하지
-        /// 않는다: 앞으로 오는 것은 클릭한 펫 에이전트의 앱뿐이다. 완료 확인은 [`PressChange::clicked`]로 앱이 한다.
+        /// 오버레이 마우스 이벤트(누르기·끌기·떼기, [`on_pet_mouse`]). 끌지 않고 뗀 클릭이면 누른 펫의 창
+        /// 가져오기를 작업 스레드에 맡기고 기다리지 않는다(Task 7a). 가져올 창을 모르면(`NothingKnown`) 아무것도
+        /// 하지 않는다. 끌기는 펫을 커서로 옮기며, 놓으면 그 자리에서 떨어뜨린다. 창 가져오기는 하지 않는다.
+        /// 패널은 key가 되지 않고 앱을 활성화하지 않는다: 앞으로 오는 것은 클릭한 펫 에이전트의 앱뿐이다. 완료
+        /// 확인은 [`PressChange::clicked`]로 앱이 한다.
         pub fn on_mouse(&mut self, event: OverlayEvent, now_ms: u64) -> PressChange {
             self.advance_loops(now_ms);
             let (change, request) = {
@@ -1144,7 +921,6 @@ mod view {
         pub fn apply_drag(&mut self, change: &PressChange, now_ms: u64) {
             match change {
                 PressChange::DragStart { key, from, to } => {
-                    self.hide_bubble();
                     if self.stage.grab(key, *from, now_ms) {
                         self.stage.drag_to(key, *to);
                         // 화면 어디로든 끌 수 있게 창을 위로 키운다. 내려앉으면 `redraw`가 다시 줄인다.
@@ -1173,36 +949,20 @@ mod view {
                 .map(|s| (s.x, s.y))
         }
 
-        /// 그 펫 말풍선을 커서와 관계없이 잠시(펫 클릭의 `NothingKnown`과 같은 시간) 띄운다. 화면 확인용
-        /// (`overlay_demo --bubble`)이다. 그 펫이 그려져 있지 않으면 아무것도 하지 않는다.
-        pub fn pin_bubble(&mut self, key: &SessionKey, now_ms: u64) {
-            if !self.slots.contains_key(key) {
-                return;
-            }
-            if let HoverChange::Show(k) = self.pointer.pin_bubble(key, now_ms) {
-                self.show_bubble(&k);
-            }
-        }
-
         /// 누른 펫에 확인 안 된 완료가 있으면 그 세션 키([`click_ack`]). 앱이 엔진 `acknowledge`로 보낸다.
         pub fn click_ack(&self, clicked: Option<&SessionKey>) -> Option<SessionKey> {
             super::click_ack(clicked, &self.views)
         }
 
-        /// 커서 위치(띠 기준 pt, 띠 밖이면 None)로 클릭 통과와 hover 말풍선을 정한다.
+        /// 커서 위치(띠 기준 pt, 띠 밖이면 None)로 클릭 통과를 정한다.
         pub fn on_cursor(&mut self, cursor: Option<(f64, f64)>, now_ms: u64) {
             self.advance_loops(now_ms);
-            let out = {
+            let accepts = {
                 let placed = placed(&self.sprites, &self.slots, &self.pack, self.pet_scale);
                 self.pointer
-                    .on_cursor(&placed, cursor, self.band.scale_factor, now_ms)
+                    .on_cursor(&placed, cursor, self.band.scale_factor)
             };
-            self.set_accepts(out.accepts_mouse);
-            match out.hover {
-                HoverChange::Show(k) => self.show_bubble(&k),
-                HoverChange::Hide => self.hide_bubble(),
-                HoverChange::None => {}
-            }
+            self.set_accepts(accepts);
         }
 
         // ---- 내부 ----
@@ -1279,7 +1039,6 @@ mod view {
             let inside = (x >= 0.0 && x < w && y >= -self.lift && y < h).then_some((x, y));
             if self.sprites.is_empty() {
                 self.set_accepts(false);
-                self.hide_bubble();
             } else {
                 self.on_cursor(inside, now_ms);
             }
@@ -1342,9 +1101,6 @@ mod view {
                 self.presenter.release(&SheetId::Image(ImageId::Tag(k)));
             }
             self.failed.retain(|k, _| live.contains(k));
-            if self.bubble.as_ref().is_some_and(|b| !live.contains(&b.key)) {
-                self.hide_bubble();
-            }
 
             let sprites = std::mem::take(&mut self.sprites);
             for sp in &sprites {
@@ -1510,7 +1266,6 @@ mod view {
             let ts = self.text_scale;
             let sf = self.band.scale_factor;
             let mut quads = Vec::new();
-            let mut bubble_at = None;
             for sp in &self.sprites {
                 let Some(slot) = self.slots.get(&sp.key) else {
                     continue;
@@ -1607,47 +1362,8 @@ mod view {
                         looped: None,
                     });
                 }
-                if self.bubble.as_ref().is_some_and(|b| b.key == sp.key) {
-                    let head = shown
-                        .meta
-                        .anchors
-                        .get("head")
-                        .map_or(-(shown.meta.frame_h as i32) / 2, |h| h.1);
-                    bubble_at = Some((sp.x, sp.y + head as f64 * s as f64));
-                }
             }
 
-            let mut bubble_rect = None;
-            if let (Some(b), Some((px, head_y))) = (&mut self.bubble, bubble_at) {
-                let place =
-                    bubble_place(self.band.size_pt.0, px, head_y, (b.img.w, b.img.h), ts, sf);
-                if place.tail_px != b.tail {
-                    set_bubble_tail(&mut b.img, place.tail_px);
-                    b.tail = place.tail_px;
-                    if let Err(e) = self.presenter.set_image(ImageId::Bubble, &b.img) {
-                        eprintln!("{APP_NAME}: bubble: {e}");
-                    }
-                }
-                let bs = place.scale as f64;
-                let size = (b.img.w as f64 * bs, b.img.h as f64 * bs);
-                quads.push(Quad {
-                    layer: LayerId::Image(ImageId::Bubble),
-                    sheet: SheetId::Image(ImageId::Bubble),
-                    src: Rect {
-                        x: 0,
-                        y: 0,
-                        w: b.img.w,
-                        h: b.img.h,
-                    },
-                    origin_pt: place.origin_pt,
-                    size_pt: size,
-                    flip: false,
-                    z: Z_BUBBLE,
-                    looped: None,
-                });
-                bubble_rect = Some((place.origin_pt.0, place.origin_pt.1, size.0, size.1));
-            }
-            self.pointer.set_bubble_rect(bubble_rect);
             // 띠 좌표 → 창 좌표: 창을 위로 키운 만큼 내린다(`lift`는 물리 픽셀에 맞춘 값이다).
             if self.lift > 0.0 {
                 for q in &mut quads {
@@ -1655,46 +1371,6 @@ mod view {
                 }
             }
             self.presenter.present(&quads);
-        }
-
-        fn show_bubble(&mut self, key: &SessionKey) {
-            let Some(view) = self.views.get(key) else {
-                self.pointer.close_bubble();
-                return;
-            };
-            let lines = bubble_lines(view, self.lang, self.name_tags);
-            let (img, tail) = render_bubble(&self.text, &lines);
-            if let Err(e) = self.presenter.set_image(ImageId::Bubble, &img) {
-                eprintln!("{APP_NAME}: bubble: {e}");
-                self.pointer.close_bubble();
-                return;
-            }
-            self.bubble = Some(BubbleImage {
-                key: key.clone(),
-                lines,
-                img,
-                tail,
-            });
-            self.present();
-        }
-
-        /// 떠 있는 말풍선의 글이 바뀌었으면 다시 만든다.
-        fn refresh_bubble(&mut self) {
-            if let Some(b) = &self.bubble
-                && let Some(v) = self.views.get(&b.key)
-                && bubble_lines(v, self.lang, self.name_tags) != b.lines
-            {
-                let key = b.key.clone();
-                self.show_bubble(&key);
-            }
-        }
-
-        fn hide_bubble(&mut self) {
-            self.pointer.close_bubble();
-            if self.bubble.take().is_some() {
-                self.presenter.release(&SheetId::Image(ImageId::Bubble));
-                self.present();
-            }
         }
     }
 

@@ -6,7 +6,7 @@ pub mod macos;
 /// 오버레이 창이 이벤트 루프에 보내는 이벤트.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum OverlayEvent {
-    /// 펫(또는 말풍선)을 눌렀다. 좌표는 띠 왼쪽 위가 원점인 pt다(y는 아래로 커진다). 클릭인지 끌기인지는
+    /// 펫을 눌렀다. 좌표는 띠 왼쪽 위가 원점인 pt다(y는 아래로 커진다). 클릭인지 끌기인지는
     /// 이어지는 `Drag`·`Release`로 정한다(`overlay_view::Pointer`).
     Press { x_pt: f64, y_pt: f64 },
     /// 누른 채 움직였다. 커서가 띠 밖이어도 온다(좌표가 띠 밖 값일 수 있다).

@@ -85,6 +85,7 @@ pub enum Msg {
     Dnd30,
     DndLeft,
     NameTags,
+    TagBranch,
     ConflictWarnings,
     LoginItem,
     UpdateAvailable,
@@ -130,7 +131,7 @@ pub enum Msg {
 
 impl Msg {
     /// 모든 문구(테스트가 두 언어를 함께 확인한다).
-    pub const ALL: [Msg; 76] = [
+    pub const ALL: [Msg; 77] = [
         Msg::ConfigError,
         Msg::WarnedAgo,
         Msg::WarnedJustNow,
@@ -166,6 +167,7 @@ impl Msg {
         Msg::Dnd30,
         Msg::DndLeft,
         Msg::NameTags,
+        Msg::TagBranch,
         Msg::ConflictWarnings,
         Msg::LoginItem,
         Msg::UpdateAvailable,
@@ -257,6 +259,7 @@ pub fn tr(msg: Msg, lang: Lang) -> &'static str {
             "Do not disturb · {min} min left",
         ),
         Msg::NameTags => ("이름표 표시", "Show name tags"),
+        Msg::TagBranch => ("이름표에 브랜치 표시", "Show branch in name tags"),
         Msg::ConflictWarnings => (
             "에이전트에게 충돌 경고 보내기",
             "Send conflict warnings to agents",
@@ -423,7 +426,7 @@ pub fn size_label(step: SizeStep, lang: Lang) -> &'static str {
     )
 }
 
-/// 상태 이름 문구(메뉴와 말풍선이 같이 쓴다).
+/// 상태 이름 문구(메뉴 세션 행).
 pub fn state_msg(state: PetState) -> Msg {
     match state {
         PetState::Idle => Msg::StateIdle,

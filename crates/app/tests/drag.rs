@@ -6,7 +6,7 @@ use std::path::PathBuf;
 
 use busypets::platform::OverlayEvent;
 use busypets::ui::overlay_view::{
-    DRAG_THRESHOLD_PT, HOVER_DELAY_MS, Pointer, PressChange, click_ack, on_pet_mouse,
+    DRAG_THRESHOLD_PT, Pointer, PressChange, click_ack, on_pet_mouse,
 };
 use pet_core::event::{AgentId, SessionKey};
 use pet_core::session::{PetState, SessionInfo};
@@ -200,30 +200,21 @@ fn drag_moves_pet_and_never_focuses_or_acks() {
 }
 
 #[test]
-fn press_keeps_mouse_and_drag_closes_bubble_and_blocks_hover() {
+fn press_keeps_mouse_while_dragging() {
     let (m, mk, a) = (meta(), mask(), key("a"));
     let pl = [placed(&a, &mk, &m)];
     let vs = views(&a);
     let mut p = Pointer::new();
-    // hover로 말풍선을 띄운 뒤 그 펫을 잡는다.
-    p.on_cursor(&pl, Some(BODY), SF, 0);
-    p.on_cursor(&pl, Some(BODY), SF, HOVER_DELAY_MS);
-    assert!(p.bubble().is_some());
+    assert!(p.on_cursor(&pl, Some(BODY), SF));
     on_pet_mouse(&mut p, &pl, press(BODY.0, BODY.1), SF, &vs);
     on_pet_mouse(&mut p, &pl, drag(BODY.0 + 20.0, BODY.1), SF, &vs);
-    // 끌기가 시작되면 말풍선은 닫힌다.
-    assert!(p.bubble().is_none());
     // 누르고 있는 동안은 커서가 몸 밖·띠 밖이어도 창이 마우스를 받는다(놓는 이벤트를 놓치지 않게).
-    // 말풍선은 다시 뜨지 않는다.
-    for (t, cur) in [(500, Some((300.0, 10.0))), (600, None), (2_000, Some(BODY))] {
-        let out = p.on_cursor(&pl, cur, SF, t);
-        assert!(out.accepts_mouse, "t={t}");
-        assert!(p.bubble().is_none(), "t={t}");
+    for cur in [Some((300.0, 10.0)), None, Some(BODY)] {
+        assert!(p.on_cursor(&pl, cur, SF), "{cur:?}");
     }
     on_pet_mouse(&mut p, &pl, release(300.0, 10.0), SF, &vs);
     // 놓은 뒤에는 평소처럼: 몸 밖이면 통과.
-    let out = p.on_cursor(&pl, Some((300.0, 10.0)), SF, 3_000);
-    assert!(!out.accepts_mouse);
+    assert!(!p.on_cursor(&pl, Some((300.0, 10.0)), SF));
 }
 
 #[test]

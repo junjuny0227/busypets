@@ -1,8 +1,8 @@
 //! 펫 클릭으로 에이전트 창 가져오기: OS와 무관한 판단 (계획 4 Task 7a).
 //!
 //! 방법(`Focuser`)은 정해진 차례(cmux → iTerm2 → Terminal.app → Orca → VS Code·Cursor → 앱 활성화)로,
-//! 맞는 것(`applies`)만 부르고 실패하면 다음으로 간다. 모두 안 되면 `NothingKnown`이고 화면은 그 펫의 말풍선을
-//! 띄운다. 실제 방법(AppleScript, CLI, `NSRunningApplication`)은 `platform::macos::focus`에 있다.
+//! 맞는 것(`applies`)만 부르고 실패하면 다음으로 간다. 모두 안 되면 `NothingKnown`이고 앞 앱은 클릭 전
+//! 그대로다(로그만 남긴다). 실제 방법(AppleScript, CLI, `NSRunningApplication`)은 `platform::macos::focus`에 있다.
 
 pub mod codex;
 pub mod ids;

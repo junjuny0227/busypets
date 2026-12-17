@@ -1,11 +1,8 @@
-//! 계획 4 Task 3: 픽셀 글꼴 글자, 이름표, 호버 말풍선. 저장소의 `assets/fonts/Galmuri11.bdf`를 직접 읽는다.
+//! 계획 4 Task 3: 픽셀 글꼴 글자, 이름표. 저장소의 `assets/fonts/Galmuri11.bdf`를 직접 읽는다.
 
 use std::path::Path;
 
-use pet_render::tag::{
-    TAG_DOT, TAG_GAP, TAG_PAD_X, bubble_height, place_bubble, render_bubble, render_tag,
-    tag_height, tag_size,
-};
+use pet_render::tag::{TAG_DOT, TAG_GAP, TAG_PAD_X, render_tag, tag_height, tag_size};
 use pet_render::text::{GALMURI11_PX, TextRenderer};
 
 fn font_bytes() -> Vec<u8> {
@@ -134,55 +131,6 @@ fn tag_image_contains_text() {
 }
 
 #[test]
-fn bubble_stays_inside_band() {
-    let t = renderer();
-    let lines = vec![
-        "api-server › feat-login".to_string(),
-        "상태: 작업 중".to_string(),
-        "마지막 도구: Bash (cargo test)".to_string(),
-    ];
-    let (img, tail) = render_bubble(&t, &lines);
-    let widest = lines.iter().map(|l| t.measure(l).0).max().unwrap();
-    assert!(img.w > widest);
-    assert!(img.h > 3 * t.measure("가").1);
-    assert!(tail > 0 && (tail as u32) < img.w);
-    // 꼬리는 이미지 맨 아래 줄에 있다.
-    assert_eq!(alpha(&img, tail as u32, img.h - 1), 255);
-
-    let band_w = 800;
-    for pet_x in [780, 799, 795] {
-        let (x, tail_x) = place_bubble(band_w, pet_x, img.w);
-        assert!(x >= 0 && x as u32 + img.w <= band_w, "pet_x {pet_x}: x {x}");
-        assert!(tail_x > x && tail_x < x + img.w as i32);
-        assert!(
-            (tail_x - pet_x).abs() <= 24,
-            "꼬리 {tail_x}가 펫 {pet_x} 위가 아니다"
-        );
-    }
-    // 왼쪽 끝도 같다.
-    let (x, tail_x) = place_bubble(band_w, 10, img.w);
-    assert_eq!(x, 0);
-    assert!((tail_x - 10).abs() <= 24);
-    // 가운데 펫은 말풍선 가운데가 펫 위다.
-    let (x, tail_x) = place_bubble(band_w, 400, img.w);
-    assert_eq!(tail_x, 400);
-    assert!((x + img.w as i32 / 2 - 400).abs() <= 1);
-    // 띠보다 넓은 말풍선은 왼쪽에 붙인다(패닉 없음).
-    let (x, _) = place_bubble(50, 25, img.w);
-    assert_eq!(x, 0);
-}
-
-#[test]
-fn bubble_tail_can_move() {
-    let t = renderer();
-    let (mut img, tail) = render_bubble(&t, &["main".to_string()]);
-    let bottom = img.h - 1;
-    pet_render::tag::set_bubble_tail(&mut img, tail - 3);
-    assert_eq!(alpha(&img, (tail - 3) as u32, bottom), 255);
-    assert_eq!(alpha(&img, (tail + 1) as u32, bottom), 0);
-}
-
-#[test]
 fn broken_font_is_error_not_panic() {
     assert!(TextRenderer::new(b"not a font", GALMURI11_PX).is_err());
     // 글리프 줄이 잘린 BDF.
@@ -236,13 +184,5 @@ fn image_heights_follow_the_line_height() {
     let t = renderer();
     let lh = t.line_height();
     assert_eq!(tag_height(lh), render_tag(&t, "api-server", 0xff0000).h);
-    for n in 1..=3usize {
-        let lines: Vec<String> = (0..n).map(|i| format!("line {i}")).collect();
-        let (img, _) = render_bubble(&t, &lines);
-        assert_eq!(bubble_height(lh, n as u32), img.h, "{n} lines");
-    }
-    assert_eq!(
-        (tag_height(16), bubble_height(16, 2), bubble_height(16, 3)),
-        (18, 47, 64)
-    );
+    assert_eq!(tag_height(16), 18);
 }

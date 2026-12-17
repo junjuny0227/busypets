@@ -957,6 +957,7 @@ fn config_round_trip() {
     assert_eq!(load_config(&path).pet, "my-pet", "unknown keys are ignored");
     let cfg = AppConfig {
         name_tags: false,
+        tag_branch: false,
         conflict_warnings: false,
         dnd_until_ms: Some(1_797_311_498_499),
         pet: "slime".into(),
@@ -971,6 +972,7 @@ fn config_round_trip() {
     assert_eq!(load_config(&path), cfg);
     let text = std::fs::read_to_string(&path).unwrap();
     assert!(text.contains("pet_size = \"large\""), "{text}");
+    assert!(text.contains("tag_branch = false"), "{text}");
     assert!(text.contains("text_size = \"small\""), "{text}");
     assert!(text.contains("future_key = \"keep me\""), "{text}");
     assert!(text.contains("# user note"), "{text}");

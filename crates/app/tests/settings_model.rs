@@ -86,6 +86,31 @@ fn general_values_come_from_config() {
     assert_eq!(v.login_note, None);
 }
 
+/// 이름표에 브랜치 표시(2026-12-17 사용자 결정): 기본은 켜짐, 이름표를 끄면 누를 수 없다(값은 남는다).
+#[test]
+fn tag_branch_follows_name_tags() {
+    let on = ko(&AppConfig::default());
+    assert!(on.tag_branch && on.tag_branch_enabled);
+    let off = ko(&AppConfig {
+        name_tags: false,
+        ..AppConfig::default()
+    });
+    assert!(off.tag_branch && !off.tag_branch_enabled);
+    let no_branch = ko(&AppConfig {
+        tag_branch: false,
+        ..AppConfig::default()
+    });
+    assert!(!no_branch.tag_branch && no_branch.tag_branch_enabled);
+    // 이름표 끄기와 브랜치 끄기는 서로를 바꾸지 않는다.
+    let cfg = config(apply(
+        &AppConfig::default(),
+        &SettingsAction::NameTags(false),
+    ));
+    assert!(cfg.tag_branch);
+    let cfg = config(apply(&cfg, &SettingsAction::TagBranch(false)));
+    assert!(!cfg.name_tags && !cfg.tag_branch);
+}
+
 #[test]
 fn login_row_follows_state_and_place() {
     let approval = settings_view(
@@ -218,6 +243,10 @@ fn each_action_updates_its_key() {
         ),
         (SettingsAction::NameTags(false), Box::new(|c| !c.name_tags)),
         (
+            SettingsAction::TagBranch(false),
+            Box::new(|c| !c.tag_branch),
+        ),
+        (
             SettingsAction::ConflictWarnings(false),
             Box::new(|c| !c.conflict_warnings),
         ),
@@ -234,6 +263,7 @@ fn each_action_updates_its_key() {
         back.pet_size = base.pet_size;
         back.text_size = base.text_size;
         back.name_tags = base.name_tags;
+        back.tag_branch = base.tag_branch;
         back.conflict_warnings = base.conflict_warnings;
         back.update_check = base.update_check;
         assert_eq!(back, base, "{action:?}");

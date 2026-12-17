@@ -111,6 +111,8 @@ pub enum SettingsAction {
     PetSize(SizeStep),
     TextSize(SizeStep),
     NameTags(bool),
+    /// 이름표에 브랜치 표시(`tag_branch`).
+    TagBranch(bool),
     ConflictWarnings(bool),
     UpdateCheck(bool),
     /// 로그인 시 실행(`SMAppService`, 설정 파일 밖).
@@ -233,6 +235,9 @@ pub struct SettingsView {
     pub pet_size: SizeStep,
     pub text_size: SizeStep,
     pub name_tags: bool,
+    /// 이름표에 브랜치 표시. 이름표가 꺼져 있으면 누를 수 없다([`SettingsView::tag_branch_enabled`]).
+    pub tag_branch: bool,
+    pub tag_branch_enabled: bool,
     pub conflict_warnings: bool,
     pub update_check: bool,
     pub login_on: bool,
@@ -342,6 +347,8 @@ pub fn settings_view(
         pet_size: cfg.pet_size,
         text_size: cfg.text_size,
         name_tags: cfg.name_tags,
+        tag_branch: cfg.tag_branch,
+        tag_branch_enabled: cfg.name_tags,
         conflict_warnings: cfg.conflict_warnings,
         update_check: cfg.update_check,
         login_on: ui.login == LoginState::On,
@@ -510,6 +517,7 @@ pub fn apply(cfg: &AppConfig, action: &SettingsAction) -> Applied {
         SettingsAction::PetSize(k) => new.pet_size = *k,
         SettingsAction::TextSize(k) => new.text_size = *k,
         SettingsAction::NameTags(on) => new.name_tags = *on,
+        SettingsAction::TagBranch(on) => new.tag_branch = *on,
         SettingsAction::ConflictWarnings(on) => new.conflict_warnings = *on,
         SettingsAction::UpdateCheck(on) => new.update_check = *on,
         SettingsAction::SetList(field, text) => match parse_list(*field, text) {

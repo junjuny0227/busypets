@@ -1,5 +1,5 @@
 //! 오버레이 화면 확인용 예제(계획 4 Task 7 Step 5). 엔진을 띄우고 `OverlayView`로 hook 세션의 펫을 그린다.
-//! 메뉴는 없다. 펫(몸이나 말풍선)을 누르면 stdout에 `clicked <agent>:<id>`를 찍는다. 펫을 누른 채 끌면
+//! 메뉴는 없다. 펫을 누르면 stdout에 `clicked <agent>:<id>`를 찍는다. 펫을 누른 채 끌면
 //! `drag <agent>:<id>`, 놓으면 `drop <agent>:<id> at (x, y)`를 찍는다(끌기는 창 가져오기를 하지 않는다). Ctrl+C로 끝낸다.
 //!
 //! ```sh
@@ -12,7 +12,7 @@
 //! `--scene`이면 엔진 대신 상태 표본(여러 상태, mini, 기다림, 1단계 충돌 한 쌍)을 바로 그린다(hook 없이 화면 확인).
 //!
 //! 크기 확인(2026-12-16 사용자 결정): `--pet-size small|medium|large`, `--text-size small|medium|large`(기본 medium),
-//! `--no-tags`(이름표 끄기), `--bubble <id>`(그 claude 세션의 말풍선을 커서와 관계없이 2초마다 다시 띄운다).
+//! `--no-tags`(이름표 끄기), `--no-branch`(이름표 끝의 브랜치 끄기, 설정 `tag_branch = false`와 같다).
 //! `--pet <id>`: 펫 종류(내장 slime 또는 `$BUSYPETS_DATA_DIR/pets/<id>/`의 사용자 펫. 기본 slime).
 //! `--drag <id>`(2026-12-17 화면 어디로든 끌기 확인): 마우스 없이 그 claude 세션 펫을 3초 뒤에 잡아 1.5초 동안
 //! 오른쪽 위(띠 위 300pt)로 끌고, 3초 들고 있다가 놓는다. `OverlayView::apply_drag`로 마우스 끌기와 같은 무대·창
@@ -25,7 +25,6 @@ mod app {
     use std::path::PathBuf;
     use std::time::{Duration, Instant};
 
-    use busypets::l10n::Lang;
     use busypets::platform::OverlayEvent;
     use busypets::platform::macos::app_switch::{AppSwitchWatch, ack_on_app_switch};
     use busypets::platform::macos::focus::procs::gui_app;
@@ -79,8 +78,6 @@ mod app {
         app_switch: Option<AppSwitchWatch>,
         timer: Option<WakeTimer>,
         opts: Opts,
-        /// `--bubble`의 말풍선을 다시 띄울 시각.
-        next_pin: Option<u64>,
         drag: Option<DragSim>,
     }
 
@@ -90,7 +87,7 @@ mod app {
         pet_size: SizeStep,
         text_size: SizeStep,
         no_tags: bool,
-        bubble: Option<String>,
+        no_branch: bool,
         /// `--drag <id>`: 마우스 없이 끌어 볼 claude 세션.
         drag: Option<String>,
         /// `--pet <id>`: 펫 종류(기본 slime). 앱과 같이 `busypets::app::overlay_pet`으로 팩 폴더를 고른다.
@@ -115,15 +112,12 @@ mod app {
                 pet_size: size("--pet-size"),
                 text_size: size("--text-size"),
                 no_tags: args.iter().any(|a| a == "--no-tags"),
-                bubble: value("--bubble"),
+                no_branch: args.iter().any(|a| a == "--no-branch"),
                 drag: value("--drag"),
                 pet: value("--pet").unwrap_or_else(|| "slime".to_string()),
             }
         }
     }
-
-    /// 말풍선을 다시 띄우는 간격(펫 클릭 `NothingKnown` 고정 시간 3초보다 짧게).
-    const PIN_EVERY_MS: u64 = 2_000;
 
     impl App {
         fn init(&mut self, el: &ActiveEventLoop) {
@@ -134,29 +128,25 @@ mod app {
                 &busypets::paths::user_pets_dir(),
                 &self.opts.pet,
             );
-            let view =
-                match OverlayView::new(mtm, self.proxy.clone(), &assets, &pet, Lang::system()) {
-                    Ok(mut v) => {
-                        let o = &self.opts;
-                        v.set_sizes(o.pet_size.scale(), o.text_size.scale(), now_ms());
-                        v.set_name_tags(!o.no_tags);
-                        v
-                    }
-                    Err(e) => {
-                        eprintln!("overlay_demo: {e}");
-                        el.exit();
-                        return;
-                    }
-                };
+            let view = match OverlayView::new(mtm, self.proxy.clone(), &assets, &pet) {
+                Ok(mut v) => {
+                    let o = &self.opts;
+                    v.set_sizes(o.pet_size.scale(), o.text_size.scale(), now_ms());
+                    v.set_name_tags(!o.no_tags);
+                    v.set_tag_branch(!o.no_branch, now_ms());
+                    v
+                }
+                Err(e) => {
+                    eprintln!("overlay_demo: {e}");
+                    el.exit();
+                    return;
+                }
+            };
             let band = view.band();
             println!(
                 "ready band origin={:?} size={:?} scale={}",
                 band.origin_pt, band.size_pt, band.scale_factor
             );
-            if self.opts.bubble.is_some() {
-                // enter(약 1.6초)가 끝난 뒤 띄운다.
-                self.next_pin = Some(now_ms() + 2_500);
-            }
             println!("overlay window {}", view.window().panel().windowNumber());
             if let Some(id) = &self.opts.drag {
                 self.drag = Some(DragSim {
@@ -232,16 +222,10 @@ mod app {
                 return;
             };
             let now = now_ms();
-            if let (Some(t), Some(id)) = (self.next_pin, &self.opts.bubble)
-                && now >= t
-            {
-                view.pin_bubble(&key(id), now);
-                self.next_pin = Some(now + PIN_EVERY_MS);
-            }
             let drag_wake = self.drag.as_mut().and_then(|d| step_drag(view, d, now));
             let _ = std::io::stdout().flush();
             let at = view.tick(now).and_then(|w| w.at());
-            let at = [at, self.next_pin, drag_wake].into_iter().flatten().min();
+            let at = [at, drag_wake].into_iter().flatten().min();
             // winit의 `WaitUntil` 타이머 대신 `WakeTimer`로 깨운다(앱과 같다).
             el.set_control_flow(ControlFlow::Wait);
             match &mut self.timer {
@@ -393,6 +377,9 @@ mod app {
     }
 
     /// 상태 표본: idle, thinking, typing, building, conducting(3), waiting, error, 1단계 충돌 한 쌍.
+    /// 이름표(2026-12-17 브랜치 표시 확인): idle은 레포에 혼자인 세션(`Developer` → `Developer · main`), thinking은
+    /// git이 아닌 폴더(`notes`), typing은 detached HEAD(`webapp · (detached)`), 나머지는 같은 레포 `demo`의 세션들
+    /// (`demo › <id>` → `demo · <id>`)이다.
     fn scene() -> Snapshot {
         let states = [
             ("idle", PetState::Idle, 0),
@@ -407,11 +394,19 @@ mod app {
         ];
         let sessions = states
             .iter()
-            .map(|&(id, state, color)| SessionView {
-                info: info(id, state, color),
-                tag: format!("demo › {id}"),
-                repo: Some("demo".into()),
-                branch: Some(id.into()),
+            .map(|&(id, state, color)| {
+                let (tag, repo, branch) = match id {
+                    "idle" => ("Developer".into(), Some("Developer"), Some("main")),
+                    "thinking" => ("notes".into(), None, None),
+                    "typing" => ("webapp".into(), Some("webapp"), None),
+                    _ => (format!("demo › {id}"), Some("demo"), Some(id)),
+                };
+                SessionView {
+                    info: info(id, state, color),
+                    tag,
+                    repo: repo.map(String::from),
+                    branch: branch.map(String::from),
+                }
             })
             .collect();
         Snapshot {
@@ -468,7 +463,6 @@ mod app {
             app_switch: None,
             timer: MainThreadMarker::new().and_then(WakeTimer::new),
             opts: Opts::parse(),
-            next_pin: None,
             drag: None,
         };
         event_loop.run_app(&mut app).expect("run");
