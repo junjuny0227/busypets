@@ -506,6 +506,15 @@ pub enum SheetId {
     Image(ImageId),
 }
 
+/// 레이어 앞뒤 순서. 펫 시트에는 상태 그림(생각 구름, 땀방울 등)이 머리 위로 그려져 이름표 자리와 겹치므로
+/// 펫·mini·이펙트를 모두 이름표보다 앞에 둔다(2026-12-17 사용자 결정). 말풍선은 맨 앞이다.
+pub const Z_TAG: f64 = 0.0;
+pub const Z_PET: f64 = 1.0;
+pub const Z_MINI: f64 = 2.0;
+pub const Z_EFFECT: f64 = 3.0;
+pub const Z_BUBBLE: f64 = 4.0;
+const _: () = assert!(Z_TAG < Z_PET && Z_PET < Z_MINI && Z_MINI < Z_EFFECT && Z_EFFECT < Z_BUBBLE);
+
 /// 레이어 하나를 놓는 법: 시트 안 사각형(`src`, 시트 픽셀)을 띠의 사각형(물리 픽셀에 맞춘 pt)에 그린다.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Quad {
@@ -517,7 +526,7 @@ pub struct Quad {
     pub size_pt: (f64, f64),
     /// 좌우 뒤집기(사각형 가운데 축).
     pub flip: bool,
-    /// 위에 그릴수록 크다(펫 0, mini 1, 이펙트 2, 이름표 3, 말풍선 4).
+    /// 위에 그릴수록 크다([`Z_TAG`] < [`Z_PET`] < [`Z_MINI`] < [`Z_EFFECT`] < [`Z_BUBBLE`]).
     pub z: f64,
     /// 레이어가 스스로 돌리는 반복([`QuadLoop`]). 있으면 `src`는 지금 프레임이다.
     pub looped: Option<QuadLoop>,
@@ -778,9 +787,9 @@ mod view {
 
     use super::{
         BAND_CHECK_MS, BandMetrics, HoverChange, ImageId, LayerId, POLL_FAR_MS, POLL_NEAR_MS,
-        Pointer, PressChange, Quad, QuadLoop, ScreenInfo, SheetId, SheetSlot, Wake, band_height_pt,
-        band_metrics, bottom_band, bubble_lines, bubble_place, on_focus_done, on_pet_mouse,
-        pet_sheet_plan, sheet_rect,
+        Pointer, PressChange, Quad, QuadLoop, ScreenInfo, SheetId, SheetSlot, Wake, Z_BUBBLE,
+        Z_EFFECT, Z_MINI, Z_PET, Z_TAG, band_height_pt, band_metrics, bottom_band, bubble_lines,
+        bubble_place, on_focus_done, on_pet_mouse, pet_sheet_plan, sheet_rect,
     };
     use crate::brand::APP_NAME;
     use crate::focus::{FocusOutcome, FocusWorker};
@@ -1474,7 +1483,7 @@ mod view {
                         origin_pt: origin,
                         size_pt: size,
                         flip: sp.flip,
-                        z: 0.0,
+                        z: Z_PET,
                         looped,
                     });
                 }
@@ -1491,7 +1500,7 @@ mod view {
                                 origin_pt: origin,
                                 size_pt: size,
                                 flip: sp.flip,
-                                z: 1.0,
+                                z: Z_MINI,
                                 looped: None,
                             });
                         }
@@ -1511,9 +1520,8 @@ mod view {
                             origin_pt: origin,
                             size_pt: size,
                             flip: false,
-                            // 머리 이펙트(반짝임, 느낌표 등)는 이름표 바로 위 자리와 겹친다.
-                            // 이름표 뒤에 가리지 않게 이름표(3.0)보다 앞에 둔다(2026-12-16 화면 확인).
-                            z: 3.5,
+                            // 머리 이펙트(반짝임, 느낌표 등)는 이름표 자리와 겹친다(2026-12-16 화면 확인).
+                            z: Z_EFFECT,
                             looped: None,
                         });
                     }
@@ -1538,7 +1546,7 @@ mod view {
                         ),
                         size_pt: (w, h),
                         flip: false,
-                        z: 3.0,
+                        z: Z_TAG,
                         looped: None,
                     });
                 }
@@ -1577,7 +1585,7 @@ mod view {
                     origin_pt: place.origin_pt,
                     size_pt: size,
                     flip: false,
-                    z: 4.0,
+                    z: Z_BUBBLE,
                     looped: None,
                 });
                 bubble_rect = Some((place.origin_pt.0, place.origin_pt.1, size.0, size.1));
