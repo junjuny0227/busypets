@@ -1,7 +1,11 @@
 # 버전 태그(v*)를 push하면 draft 릴리스를 만든다(계획 5 Task 4).
 #   check  태그가 workspace Cargo.toml 버전과 같은지(scripts/check-version.mjs). 다르면 여기서 멈춘다.
-#   build  유니버설 .app → .dmg와 .sha256 → draft 릴리스 "busypets <버전> (beta)"에 올린다.
-# 릴리스는 draft로만 만든다. 공개는 사용자가 한다. 서명·공증은 하지 않는다(ad-hoc).
+#   build  유니버설 .app → .dmg와 .sha256 → 자동 업데이트 파일(.app.tar.gz, .sig, latest.json)
+#          → draft 릴리스 "busypets <버전> (beta)"에 올린다.
+# 릴리스는 draft로만 만든다. 공개는 사용자가 한다. Apple 서명·공증은 하지 않는다(ad-hoc).
+# 자동 업데이트 파일은 secret BUSYPETS_UPDATE_KEY(minisign 비밀 키)로 서명한다(계획 5 Task 4a). secret이
+# 없으면 릴리스를 만들지 않고 실패한다(서명 없는 업데이트를 내지 않는다). 앱은 공개된 최신 릴리스의
+# latest.json만 읽으므로(releases/latest/download) draft인 동안에는 아무 앱도 이 업데이트를 받지 않는다.
 # 액션은 모두 커밋 SHA로 고정한다.
 name: Draft release
 
@@ -49,6 +53,17 @@ jobs:
           version="${GITHUB_REF_NAME#v}"
           sh scripts/build-app.sh "$version"
           sh scripts/build-dmg.sh "$version"
+      - name: Sign the in-app update (latest.json)
+        env:
+          BUSYPETS_UPDATE_KEY: ${{ secrets.BUSYPETS_UPDATE_KEY }}
+          BUSYPETS_UPDATE_KEY_PASSWORD: ${{ secrets.BUSYPETS_UPDATE_KEY_PASSWORD }}
+        run: |
+          set -eu
+          if [ -z "$BUSYPETS_UPDATE_KEY" ]; then
+            echo "::error::secret BUSYPETS_UPDATE_KEY is not set; refusing to publish an unsigned update"
+            exit 1
+          fi
+          sh scripts/build-update.sh "${GITHUB_REF_NAME#v}"
       - name: Create the draft release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -68,4 +83,7 @@ jobs:
           gh release create "$GITHUB_REF_NAME" --verify-tag --draft \
             --title "busypets ${version} (beta)" \
             --notes-file notes.md --generate-notes \
-            "dist/busypets-${version}.dmg" "dist/busypets-${version}.dmg.sha256"
+            "dist/busypets-${version}.dmg" "dist/busypets-${version}.dmg.sha256" \
+            "dist/busypets-${version}-macos-universal.app.tar.gz" \
+            "dist/busypets-${version}-macos-universal.app.tar.gz.sig" \
+            dist/latest.json
