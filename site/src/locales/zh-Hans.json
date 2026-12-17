@@ -1,0 +1,132 @@
+{
+  "meta": {
+    "title": "busypets — 每个 AI 编程代理会话一只像素宠物",
+    "description": "小巧的 macOS 菜单栏应用：每个 Claude Code、Codex、Copilot 或 Antigravity CLI 会话都有一只史莱姆展示代理正在做什么，两个代理碰到同一段代码时宠物们会打起来。全部在本机运行。",
+    "noscript": "busypets 为每个 AI 编程代理会话配一只像素宠物。",
+    "noscriptLink": "从 GitHub Releases 下载"
+  },
+  "tagline": "每个 AI 编程代理会话一只像素宠物。两个代理碰到同一段代码时，宠物们会打起来。",
+  "skip": "跳到正文",
+  "sectionsNav": "页面章节",
+  "projectNav": "项目",
+  "backToTop": "busypets，返回顶部",
+  "language": "语言",
+  "nav": {
+    "states": "状态",
+    "conflicts": "冲突",
+    "agents": "代理",
+    "install": "安装"
+  },
+  "copy": {
+    "copy": "拷贝",
+    "copied": "已拷贝",
+    "label": "拷贝命令",
+    "copiedStatus": "已拷贝到剪贴板。",
+    "failedStatus": "无法拷贝。请选择命令并手动拷贝。"
+  },
+  "suggest": {
+    "label": "语言建议",
+    "text": "此页面也提供简体中文版本。",
+    "switch": "查看简体中文版",
+    "dismiss": "关闭"
+  },
+  "hero": {
+    "lead": "busypets 是一个小巧的 macOS 菜单栏应用。每个 Claude Code、Codex CLI、Copilot CLI 或 Antigravity CLI 会话都会在屏幕底部出现一只史莱姆，展示代理正在做什么。所有处理都在本机完成。",
+    "download": "下载 macOS 版",
+    "requirements": "需要 macOS 14 或更高版本。已在 Apple 芯片上测试，Intel 版本尚未运行过。",
+    "version": "版本 {version}",
+    "releaseNotes": "发布说明",
+    "source": "源代码",
+    "beta": "测试版。",
+    "betaNote": "busypets 是新应用，目前只支持 macOS。它没有代码签名和公证，所以首次打开时需要在 macOS 中批准一次。",
+    "howToOpen": "如何打开",
+    "stageLabel": "屏幕底部的四只史莱姆，每个代理会话一只，各自演出代理正在做的事：思考、打字、构建、等待批准、完成或失败。",
+    "pause": "暂停动画",
+    "play": "播放动画"
+  },
+  "states": {
+    "title": "宠物展示代理正在做什么",
+    "lead": "每个代理会话一只宠物。宠物生活在主屏幕底部，显示在包括全屏应用在内的所有窗口之上。点击宠物身体以外的地方会直接穿透到下面的窗口；点击宠物会把该代理的终端标签页或编辑器窗口带到前台。",
+    "items": {
+      "idle": { "name": "Idle", "when": "没有活动", "does": "软软地呼吸，偶尔蹦一下" },
+      "thinking": { "name": "Thinking", "when": "提交提示后、工具之间、读取文件时", "does": "头顶出现思考气泡" },
+      "typing": { "name": "Typing", "when": "代理编辑文件时", "does": "在小笔记本电脑前打字" },
+      "building": { "name": "Building", "when": "代理运行构建或测试命令时", "does": "抡锤子" },
+      "juggling": { "name": "Juggling", "when": "有 1 个子代理在运行时", "does": "弹一只小史莱姆" },
+      "conducting": { "name": "Conducting", "when": "有 2 个及以上子代理在运行时", "does": "指挥与子代理数量相同的小史莱姆" },
+      "waiting": { "name": "等待批准", "when": "代理请求权限时", "does": "冒出 ! 并向光标靠近" },
+      "done": { "name": "完成", "when": "代理结束本轮时", "does": "闪光跳一下，并保留闪光直到你查看" },
+      "error": { "name": "错误", "when": "工具调用失败时", "does": "被压扁，头顶冒星星(约 3 秒)" }
+    },
+    "when": "何时",
+    "menu": "菜单栏图标中有会话列表、冲突、Hide pets(⌥⌘P)、Do not disturb 和 Settings…。宠物大小、文字大小、名牌和代理连接都在设置窗口中。"
+  },
+  "conflicts": {
+    "title": "碰到同一段代码就打架",
+    "lead": "只比较在同一仓库(同一文件夹或不同 worktree)中工作的代理。即将进行编辑的代理会在上下文中收到警告，从而自行避开。busypets 从不阻止编辑。",
+    "levels": {
+      "file": { "title": "同一文件", "text": "宠物们互相瞪视。", "scene": "两只互相瞪视的史莱姆。" },
+      "function": { "title": "同一函数", "text": "打架。", "scene": "两只在尘土中打架的史莱姆。" },
+      "merge": { "title": "确定会产生合并冲突", "text": "被闪电击中。", "scene": "闪电劈在两只史莱姆之间。" }
+    },
+    "level": "第 {n} 级"
+  },
+  "how": {
+    "title": "工作原理",
+    "lead": "busypets 使用每个代理本身提供的钩子。你的代码和对话不会离开你的 Mac。",
+    "steps": {
+      "connect": { "title": "连接代理", "text": "首次启动时，busypets 会列出在这台 Mac 上找到的代理。勾选要连接的代理，busypets 会先备份每个代理的配置文件，再加入它的钩子。" },
+      "hooks": { "title": "代理报告事件", "text": "每个代理的钩子会把提示、工具调用、本轮结束等事件通过本地套接字发送给应用。busypets 没有运行时，钩子会静默退出，代理照常工作。" },
+      "react": { "title": "宠物做出反应", "text": "每个会话的史莱姆演出代理的状态。同一仓库中的两个代理编辑同一个文件或函数时，宠物会做出反应，代理也会收到警告。" }
+    }
+  },
+  "agents": {
+    "title": "支持的代理",
+    "lead": "完整表示宠物状态、冲突检测和代理警告都可用。代理不发送事件的状态不会出现。今后会逐步支持更多代理。",
+    "columns": { "agent": "代理", "level": "级别", "config": "busypets 修改的配置文件", "after": "连接后需要做的事" },
+    "rows": {
+      "claude": { "level": "完整", "after": "无" },
+      "codex": { "level": "完整(没有错误状态: Codex 不报告工具失败)", "after": "Codex 会要求逐个信任钩子。在 \"Hooks need review\" 界面(或 `/hooks`)中，只信任 Source 为 `~/.codex/hooks.json` 且命令包含 busypets 的钩子。不要使用 \"Trust all\"。" },
+      "copilot": { "level": "完整", "after": "无" },
+      "antigravity": { "level": "完整(警告在编辑之后立即送达)", "after": "重新启动正在运行的 `agy` 会话。Antigravity 的 IDE 和应用也读取同一个文件，因此它们的代理会话也会显示为宠物。" }
+    },
+    "note": "通过 shell 命令(例如 Bash 中的 `sed`)进行的编辑不会被检测到，只检测代理的编辑工具。同一仓库的不同克隆之间不做比较，只比较同一克隆中的文件夹和 worktree。",
+    "configEntry": "{file} 中的 `busypets` 条目"
+  },
+  "privacy": {
+    "title": "从设计上保护隐私",
+    "items": {
+      "local": { "title": "只在你的 Mac 上", "text": "你的代码和对话永远不会离开你的 Mac。钩子事件只通过本地套接字从代理发送到应用。" },
+      "network": { "title": "只联网检查更新", "text": "唯一的网络请求是每天一次在 GitHub Releases 上检查新版本，以及有新版本时下载它。可在 Settings… › General 中关闭。" },
+      "warn": { "title": "只警告，不阻止", "text": "代理之间发生重叠时，即将编辑的代理会在上下文中收到警告。busypets 从不阻止编辑。" },
+      "backup": { "title": "配置文件有备份", "text": "busypets 在合并条目之前，会把每个代理的配置文件备份到同一文件夹(`.busypets.bak`)。用 Settings… › Agents › Disconnect all 可以再移除。" }
+    }
+  },
+  "install": {
+    "title": "安装与首次启动",
+    "lead": "busypets 是免费的开源软件，目前只支持 macOS 14 及更高版本。",
+    "download": "下载 busypets-{version}.dmg",
+    "steps": [
+      "从最新发布下载 `busypets-{version}.dmg`。",
+      "打开 `.dmg`，**在访达(Finder)中把 `busypets.app` 拖到“应用程序”(Applications)文件夹。** 不要直接在磁盘映像中打开应用，也不要用终端或脚本复制它: 那样 macOS 会在临时位置运行它(App Translocation)，busypets 会拒绝连接代理。",
+      "从“应用程序”文件夹打开 busypets。如果出现无法打开的提示，关闭它，前往 **系统设置 › 隐私与安全性**，在安全性部分点击 **仍要打开**(Open Anyway)，再用密码或触控 ID 确认。在 macOS 15 及更高版本中，右键 › 打开已无法绕过这一步。",
+      "busypets 启动后，首次运行提示会列出在这台 Mac 上找到的代理。勾选要连接的代理并点击 **Connect**。在你打开并批准应用之前，busypets 不会添加任何代理钩子。",
+      "如果看不到菜单栏图标，点击菜单栏右侧的 `≪` 显示隐藏的项目(带刘海的 Mac)。"
+    ],
+    "quarantine": "也可以不点“仍要打开”，而是运行这条命令(项目未测试过此方法):",
+    "unsigned": "busypets 没有代码签名，也没有公证: 作者没有 Apple Developer 账号。每个发布都会列出 `.dmg` 的 SHA-256，请在下载所在的文件夹中校验:",
+    "updatesTitle": "自动更新",
+    "updates": "busypets 会在后台下载新版本，并在解压之前校验签名。准备好后，菜单中会出现 **Install version x.y.z and restart**，点击之前不会有任何改变。如果菜单显示的是 **New version x.y.z available**，说明应用无法替换自身(例如从没有写入权限的文件夹运行): 请退出 busypets，用同样的方法把新版本拖到“应用程序”文件夹，然后在再次使用代理之前先打开一次应用。",
+    "uninstallTitle": "卸载",
+    "uninstall": "打开 Settings… › Agents 并点击 **Disconnect all**。这会从所有代理配置中移除 busypets 的钩子，并关闭登录时启动。然后退出 busypets，把它移到废纸篓。",
+    "allReleases": "所有发布"
+  },
+  "footer": {
+    "summary": "busypets 是基于 MIT 许可证的免费开源软件。",
+    "links": { "releases": "版本发布", "license": "许可证", "notice": "声明" },
+    "credits": "像素画使用 {pixelfx}(MIT)制作，并改编了 {spriteFusion} 的特效(MIT)。像素文字使用 Lee Minseo 的 {galmuri} 字体({ofl})。",
+    "ofl": "SIL 开放字体许可证 1.1",
+    "languages": "语言",
+    "translate": "帮助改进翻译"
+  }
+}

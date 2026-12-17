@@ -1,0 +1,132 @@
+{
+  "meta": {
+    "title": "busypets — AI 코딩 에이전트 세션마다 픽셀 펫 한 마리",
+    "description": "작은 macOS 메뉴바 앱. Claude Code, Codex, Copilot, Antigravity CLI 세션마다 슬라임이 에이전트가 하는 일을 보여 주고, 두 에이전트가 같은 코드를 건드리면 펫끼리 싸웁니다. 모든 처리는 기기 안에서.",
+    "noscript": "busypets는 AI 코딩 에이전트 세션마다 픽셀 펫을 한 마리씩 붙여 줍니다.",
+    "noscriptLink": "GitHub Releases에서 다운로드"
+  },
+  "tagline": "AI 코딩 에이전트 세션마다 픽셀 펫 한 마리. 두 에이전트가 같은 코드를 건드리면 펫끼리 싸운다.",
+  "skip": "본문으로 건너뛰기",
+  "sectionsNav": "섹션",
+  "projectNav": "프로젝트",
+  "backToTop": "busypets, 맨 위로",
+  "language": "언어",
+  "nav": {
+    "states": "상태",
+    "conflicts": "충돌",
+    "agents": "에이전트",
+    "install": "설치"
+  },
+  "copy": {
+    "copy": "복사",
+    "copied": "복사됨",
+    "label": "명령 복사",
+    "copiedStatus": "클립보드에 복사했습니다.",
+    "failedStatus": "복사하지 못했습니다. 명령을 선택해 직접 복사해 주세요."
+  },
+  "suggest": {
+    "label": "언어 제안",
+    "text": "이 페이지는 한국어로도 볼 수 있습니다.",
+    "switch": "한국어로 보기",
+    "dismiss": "닫기"
+  },
+  "hero": {
+    "lead": "busypets는 작은 macOS 메뉴바 앱입니다. Claude Code, Codex CLI, Copilot CLI, Antigravity CLI 세션마다 슬라임 한 마리가 화면 아래에 나타나 에이전트가 무엇을 하는지 보여 줍니다. 모든 처리는 기기 안에서 합니다.",
+    "download": "macOS용 다운로드",
+    "requirements": "macOS 14 이상. Apple silicon에서 시험했고, Intel 빌드는 아직 실행해 보지 않았습니다.",
+    "version": "버전 {version}",
+    "releaseNotes": "릴리스 노트",
+    "source": "소스 코드",
+    "beta": "베타.",
+    "betaNote": "busypets는 새로 나온 앱이고 macOS에서만 돌아갑니다. 코드 서명과 공증을 하지 않아 처음 한 번 macOS에서 승인해야 합니다.",
+    "howToOpen": "여는 방법",
+    "stageLabel": "화면 아래쪽의 슬라임 네 마리. 에이전트 세션마다 한 마리씩, 각자 에이전트가 하는 일을 따라 합니다: 생각하기, 타자 치기, 빌드하기, 승인 기다리기, 마치기, 실패하기.",
+    "pause": "애니메이션 멈추기",
+    "play": "애니메이션 재생"
+  },
+  "states": {
+    "title": "펫이 에이전트가 하는 일을 보여 줍니다",
+    "lead": "에이전트 세션 하나에 펫 한 마리. 펫은 주 화면 아래쪽에서 지내며 전체화면 앱을 포함한 모든 창 위에 보입니다. 펫 몸이 아닌 곳의 클릭은 아래 창으로 그대로 지나가고, 펫을 누르면 그 에이전트의 터미널 탭이나 편집기 창이 앞으로 옵니다.",
+    "items": {
+      "idle": { "name": "Idle", "when": "활동 없음", "does": "말랑하게 숨 쉬다 가끔 깡충" },
+      "thinking": { "name": "Thinking", "when": "프롬프트 직후, 도구 사이, 파일을 읽을 때", "does": "머리 위 생각 풍선" },
+      "typing": { "name": "Typing", "when": "에이전트가 파일을 고칠 때", "does": "작은 노트북 앞에서 타닥타닥" },
+      "building": { "name": "Building", "when": "에이전트가 빌드나 테스트 명령을 돌릴 때", "does": "망치질" },
+      "juggling": { "name": "Juggling", "when": "서브에이전트 1개가 돌 때", "does": "작은 슬라임 튕기기" },
+      "conducting": { "name": "Conducting", "when": "서브에이전트 2개 이상이 돌 때", "does": "서브에이전트 수만큼의 작은 슬라임을 지휘" },
+      "waiting": { "name": "승인 대기", "when": "에이전트가 허락을 구할 때", "does": "!를 띄우고 커서 쪽으로 다가감" },
+      "done": { "name": "완료", "when": "에이전트가 턴을 마쳤을 때", "does": "반짝이며 점프하고, 확인할 때까지 반짝임을 남김" },
+      "error": { "name": "에러", "when": "도구 호출이 실패했을 때", "does": "찌그러지고 머리 위에 별(약 3초)" }
+    },
+    "when": "언제",
+    "menu": "메뉴바 아이콘에는 세션 목록, 충돌, 펫 숨기기(⌥⌘P), 방해 금지, 설정…이 있습니다. 펫 크기, 글자 크기, 이름표, 에이전트 연결은 설정 창에 있습니다."
+  },
+  "conflicts": {
+    "title": "두 에이전트가 같은 코드를 건드리면 싸운다",
+    "lead": "같은 저장소(같은 폴더든 다른 worktree든)에서 일하는 에이전트끼리만 봅니다. 수정하려는 에이전트에게는 컨텍스트로 경고가 들어가 스스로 피해 갈 수 있습니다. busypets는 수정을 막지 않습니다.",
+    "levels": {
+      "file": { "title": "같은 파일", "text": "펫끼리 째려봅니다.", "scene": "서로 째려보는 슬라임 두 마리." },
+      "function": { "title": "같은 함수", "text": "싸웁니다.", "scene": "먼지구름 속에서 싸우는 슬라임 두 마리." },
+      "merge": { "title": "머지 충돌이 확실함", "text": "번개를 맞습니다.", "scene": "슬라임 두 마리 사이에 떨어지는 번개." }
+    },
+    "level": "{n}단계"
+  },
+  "how": {
+    "title": "작동 방식",
+    "lead": "busypets는 각 에이전트가 이미 제공하는 hook을 씁니다. 코드와 대화는 맥 밖으로 나가지 않습니다.",
+    "steps": {
+      "connect": { "title": "에이전트 연결", "text": "처음 실행하면 busypets가 이 맥에서 찾은 에이전트를 보여 줍니다. 연결할 에이전트를 체크하면 각 에이전트의 설정 파일을 백업한 뒤 hook을 더합니다." },
+      "hooks": { "title": "에이전트가 알려 줌", "text": "각 에이전트의 hook이 프롬프트, 도구 호출, 턴 끝 같은 이벤트를 로컬 소켓으로 앱에 보냅니다. busypets가 꺼져 있으면 hook은 조용히 끝나고 에이전트는 그대로 일합니다." },
+      "react": { "title": "펫이 반응함", "text": "세션마다 슬라임이 에이전트 상태를 따라 합니다. 같은 저장소의 두 에이전트가 같은 파일이나 함수를 고치면 펫이 반응하고 에이전트에게 경고가 들어갑니다." }
+    }
+  },
+  "agents": {
+    "title": "지원 에이전트",
+    "lead": "전체는 펫 상태, 충돌 감지, 에이전트 경고가 모두 된다는 뜻입니다. 에이전트가 이벤트를 주지 않는 상태는 나타나지 않습니다. 지원 에이전트는 앞으로 늘려 갑니다.",
+    "columns": { "agent": "에이전트", "level": "수준", "config": "busypets가 바꾸는 설정 파일", "after": "연결 뒤 할 일" },
+    "rows": {
+      "claude": { "level": "전체", "after": "없음" },
+      "codex": { "level": "전체(에러 상태 없음: Codex는 도구 실패를 알려 주지 않음)", "after": "Codex가 hook마다 신뢰를 묻습니다. \"Hooks need review\" 창(또는 `/hooks`)에서 Source가 `~/.codex/hooks.json`이고 명령에 busypets가 있는 hook만 신뢰하세요. \"Trust all\"은 피하세요." },
+      "copilot": { "level": "전체", "after": "없음" },
+      "antigravity": { "level": "전체(경고는 수정 직후)", "after": "실행 중인 `agy` 세션을 다시 시작하세요. Antigravity IDE와 앱도 같은 파일을 읽으므로 그 에이전트 세션도 펫으로 나타납니다." }
+    },
+    "note": "셸 명령(예: Bash의 `sed`)으로 한 수정은 감지하지 않고, 에이전트의 편집 도구만 봅니다. 같은 저장소를 따로 클론한 폴더끼리는 비교하지 않고, 한 클론의 폴더와 worktree만 비교합니다.",
+    "configEntry": "{file}의 `busypets` 항목"
+  },
+  "privacy": {
+    "title": "개인정보를 지키는 설계",
+    "items": {
+      "local": { "title": "맥 안에서만", "text": "코드와 대화는 맥 밖으로 나가지 않습니다. hook 이벤트는 로컬 소켓으로 에이전트에서 앱으로만 갑니다." },
+      "network": { "title": "네트워크는 업데이트 확인뿐", "text": "네트워크 요청은 하루 한 번 GitHub Releases에서 새 버전을 확인하는 것과, 새 버전이 있을 때 그것을 내려받는 것뿐입니다. 설정… › 일반에서 끌 수 있습니다." },
+      "warn": { "title": "경고만, 막지 않음", "text": "에이전트끼리 겹치면 수정하려는 에이전트의 컨텍스트에 경고가 들어갑니다. busypets는 수정을 막지 않습니다." },
+      "backup": { "title": "설정 파일은 백업", "text": "busypets는 항목을 병합하기 전에 각 에이전트 설정 파일을 같은 폴더에 백업합니다(`.busypets.bak`). 설정… › 에이전트 › 모든 연결 해제로 다시 뺄 수 있습니다." }
+    }
+  },
+  "install": {
+    "title": "설치와 첫 실행",
+    "lead": "busypets는 무료 오픈 소스이고, 지금은 macOS 14 이상에서만 돌아갑니다.",
+    "download": "busypets-{version}.dmg 다운로드",
+    "steps": [
+      "최신 릴리스에서 `busypets-{version}.dmg`를 내려받습니다.",
+      "`.dmg`를 열고 **`busypets.app`을 Finder로 `응용 프로그램`(Applications) 폴더에 끌어 옮깁니다.** 디스크 이미지 안에서 바로 열거나 터미널·스크립트로 복사하지 마세요. 그러면 macOS가 임시 위치에서 실행하고(App Translocation) busypets가 에이전트 연결을 거절합니다.",
+      "`응용 프로그램` 폴더에서 busypets를 엽니다. 열 수 없다는 창이 뜨면 닫고, **시스템 설정 › 개인정보 보호 및 보안**의 보안 항목에서 **그래도 열기**를 누른 뒤 암호나 Touch ID로 승인합니다. macOS 15 이상에서는 우클릭 › 열기로 넘어갈 수 없습니다.",
+      "busypets가 뜨면 첫 실행 알림에 이 맥에서 찾은 에이전트가 나옵니다. 연결할 에이전트를 체크하고 **연결**을 누릅니다. 앱을 열어 승인하기 전에는 에이전트 연결(hook)이 생기지 않습니다.",
+      "메뉴바 아이콘이 보이지 않으면 메뉴바 오른쪽의 `≪`를 눌러 숨겨진 항목을 펼칩니다(노치가 있는 맥)."
+    ],
+    "quarantine": "그래도 열기 대신 이 명령을 실행할 수도 있습니다(프로젝트에서 시험하지 않은 방법):",
+    "unsigned": "busypets는 코드 서명과 공증을 하지 않습니다. 만든 사람에게 Apple Developer 계정이 없습니다. 릴리스마다 `.dmg`의 SHA-256을 적어 두니, 내려받은 폴더에서 확인하세요:",
+    "updatesTitle": "자동 업데이트",
+    "updates": "busypets는 새 버전을 뒤에서 내려받고, 풀기 전에 서명을 확인합니다. 준비되면 메뉴에 **새 버전 x.y.z 설치 후 다시 시작**이 보이고, 누르기 전에는 아무것도 바뀌지 않습니다. 메뉴에 **새 버전 x.y.z 있음**이 보이면 앱이 스스로 바꿀 수 없는 경우입니다(쓸 수 없는 폴더에서 실행하는 등). busypets를 종료하고 새 버전을 같은 방법으로 `응용 프로그램` 폴더에 끌어 옮긴 뒤, 에이전트를 다시 쓰기 전에 앱을 한 번 엽니다.",
+    "uninstallTitle": "삭제",
+    "uninstall": "설정… › 에이전트에서 **모든 연결 해제**를 누릅니다. 모든 에이전트 설정에서 busypets hook을 빼고 로그인 시 실행을 끕니다. 그다음 busypets를 종료하고 휴지통으로 옮깁니다.",
+    "allReleases": "모든 릴리스"
+  },
+  "footer": {
+    "summary": "busypets는 MIT 라이선스의 무료 오픈 소스입니다.",
+    "links": { "releases": "릴리스", "license": "라이선스", "notice": "고지" },
+    "credits": "픽셀 아트는 {pixelfx}(MIT)로 만들었고 {spriteFusion} 이펙트(MIT)를 각색했습니다. 픽셀 글자는 이민서 님의 {galmuri} 글꼴({ofl})입니다.",
+    "ofl": "SIL 오픈 폰트 라이선스 1.1",
+    "languages": "언어",
+    "translate": "번역 개선에 참여하기"
+  }
+}

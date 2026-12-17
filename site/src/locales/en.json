@@ -1,0 +1,222 @@
+{
+  "meta": {
+    "title": "busypets — a pixel pet for every AI coding agent session",
+    "description": "A small macOS menu bar app: every Claude Code, Codex, Copilot or Antigravity CLI session gets a slime that shows what the agent is doing, and the pets fight when two agents touch the same code. Runs locally.",
+    "noscript": "busypets gives every AI coding agent session a pixel pet.",
+    "noscriptLink": "Download from GitHub Releases"
+  },
+  "tagline": "A pixel pet for every AI coding agent session, and a fight when two of them touch the same code.",
+  "skip": "Skip to content",
+  "sectionsNav": "Sections",
+  "projectNav": "Project",
+  "backToTop": "busypets, back to top",
+  "language": "Language",
+  "nav": {
+    "states": "States",
+    "conflicts": "Conflicts",
+    "agents": "Agents",
+    "install": "Install"
+  },
+  "copy": {
+    "copy": "Copy",
+    "copied": "Copied",
+    "label": "Copy command",
+    "copiedStatus": "Copied to the clipboard.",
+    "failedStatus": "Could not copy. Select the command and copy it manually."
+  },
+  "suggest": {
+    "label": "Language suggestion",
+    "text": "This page is also available in English.",
+    "switch": "Read in English",
+    "dismiss": "Dismiss"
+  },
+  "hero": {
+    "lead": "busypets is a small macOS menu bar app. Every Claude Code, Codex CLI, Copilot CLI or Antigravity CLI session gets its own slime at the bottom of your screen that shows what the agent is doing. Everything runs locally.",
+    "download": "Download for macOS",
+    "requirements": "macOS 14 or later. Tested on Apple silicon; the Intel build has not been run yet.",
+    "version": "Version {version}",
+    "releaseNotes": "Release notes",
+    "source": "Source code",
+    "beta": "Beta.",
+    "betaNote": "busypets is new and runs on macOS only. It is not code-signed or notarized, so macOS asks you to approve it once.",
+    "howToOpen": "How to open it",
+    "stageLabel": "Four slimes along the bottom of a screen, one per agent session, each acting out what its agent is doing: thinking, typing, building, waiting for approval, finishing or failing.",
+    "pause": "Pause animations",
+    "play": "Play animations"
+  },
+  "states": {
+    "title": "The pet shows what the agent is doing",
+    "lead": "One pet per agent session. Pets live along the bottom of the main screen, above every window including full-screen apps. Clicks pass through everywhere except the pet itself, and clicking a pet brings that agent's terminal tab or editor window to the front.",
+    "items": {
+      "idle": {
+        "name": "Idle",
+        "when": "Nothing happening",
+        "does": "Breathes softly, hops now and then"
+      },
+      "thinking": {
+        "name": "Thinking",
+        "when": "After a prompt, between tools, while reading files",
+        "does": "Thought bubble over its head"
+      },
+      "typing": {
+        "name": "Typing",
+        "when": "The agent edits a file",
+        "does": "Types on a tiny laptop"
+      },
+      "building": {
+        "name": "Building",
+        "when": "The agent runs a build or test command",
+        "does": "Hammers"
+      },
+      "juggling": {
+        "name": "Juggling",
+        "when": "One subagent running",
+        "does": "Bounces a small slime"
+      },
+      "conducting": {
+        "name": "Conducting",
+        "when": "Two or more subagents running",
+        "does": "Conducts a choir of small slimes, one per subagent"
+      },
+      "waiting": {
+        "name": "Waiting for approval",
+        "when": "The agent asks for permission",
+        "does": "Shows ! and moves toward your cursor"
+      },
+      "done": {
+        "name": "Done",
+        "when": "The agent finished its turn",
+        "does": "Jumps with a sparkle and keeps sparkling until you check on it"
+      },
+      "error": {
+        "name": "Error",
+        "when": "A tool call failed",
+        "does": "Squashes with stars over its head (about 3 seconds)"
+      }
+    },
+    "when": "When",
+    "menu": "The menu bar icon has the session list, conflicts, Hide pets (⌥⌘P), Do not disturb and Settings…. Pet size, text size, name tags and agent connections live in the Settings window."
+  },
+  "conflicts": {
+    "title": "A fight when two agents touch the same code",
+    "lead": "busypets compares agents working in the same repository, in the same folder or in different worktrees. The agent about to make the edit gets a warning in its context so it can steer clear. busypets never blocks an edit.",
+    "levels": {
+      "file": {
+        "title": "Same file",
+        "text": "The pets glare at each other.",
+        "scene": "Two slimes glaring at each other."
+      },
+      "function": {
+        "title": "Same function",
+        "text": "They fight.",
+        "scene": "Two slimes fighting in a dust cloud."
+      },
+      "merge": {
+        "title": "A merge conflict is certain",
+        "text": "Lightning strikes.",
+        "scene": "Lightning striking between two slimes."
+      }
+    },
+    "level": "Level {n}"
+  },
+  "how": {
+    "title": "How it works",
+    "lead": "busypets uses the hooks each agent already offers. Your code and your conversations stay on your Mac.",
+    "steps": {
+      "connect": {
+        "title": "Connect your agents",
+        "text": "On first launch busypets lists the agents it found on your Mac. Check the ones to connect, and busypets adds its hooks to each agent's config file, after backing that file up."
+      },
+      "hooks": {
+        "title": "The agents report in",
+        "text": "Each agent's own hooks send events, like a prompt, a tool call or a finished turn, to the app over a local socket. When busypets is not running, the hooks exit silently and your agents keep working."
+      },
+      "react": {
+        "title": "The pets react",
+        "text": "Each session's slime acts out its agent's state. When two agents in the same repository edit the same file or function, their pets react and the agent gets a warning."
+      }
+    }
+  },
+  "agents": {
+    "title": "Supported agents",
+    "lead": "Full means pet states, conflict detection and agent warnings. Agents only show the states they report events for. More agents will be added over time.",
+    "columns": {
+      "agent": "Agent",
+      "level": "Support",
+      "config": "Config file busypets changes",
+      "after": "After connecting"
+    },
+    "rows": {
+      "claude": {
+        "level": "Full",
+        "after": "Nothing"
+      },
+      "codex": {
+        "level": "Full (no Error state: Codex reports no tool failures)",
+        "after": "Codex asks you to trust each hook. In “Hooks need review” (or `/hooks`), trust only the hooks whose Source is `~/.codex/hooks.json` and whose command contains busypets. Avoid “Trust all”."
+      },
+      "copilot": {
+        "level": "Full",
+        "after": "Nothing"
+      },
+      "antigravity": {
+        "level": "Full (warnings arrive right after the edit)",
+        "after": "Restart running `agy` sessions. The Antigravity IDE and app read the same file, so their agent sessions show up as pets too."
+      }
+    },
+    "note": "Edits made through shell commands (for example `sed` in Bash) are not detected; only the agents' edit tools are. Separate clones of the same repository are not compared, only folders and worktrees of one clone.",
+    "configEntry": "The `busypets` entry in {file}"
+  },
+  "privacy": {
+    "title": "Private by design",
+    "items": {
+      "local": {
+        "title": "Runs on your Mac",
+        "text": "Your code and your conversations never leave your Mac. Hook events go from the agent to the app over a local socket."
+      },
+      "network": {
+        "title": "Only update checks",
+        "text": "The only network requests are the update check against GitHub Releases, once a day, and downloading a new version when there is one. Turn it off in Settings… › General."
+      },
+      "warn": {
+        "title": "Warns, never blocks",
+        "text": "When agents overlap, the agent about to make the edit gets a warning in its context. busypets never blocks an edit."
+      },
+      "backup": {
+        "title": "Your configs, backed up",
+        "text": "busypets backs up each agent config file next to it (`.busypets.bak`) before merging its entries. Settings… › Agents › Disconnect all removes them again."
+      }
+    }
+  },
+  "install": {
+    "title": "Install and first launch",
+    "lead": "busypets is free, open source and macOS only for now. It needs macOS 14 or later.",
+    "download": "Download busypets-{version}.dmg",
+    "steps": [
+      "Download `busypets-{version}.dmg` from the latest release.",
+      "Open the `.dmg` and **drag `busypets.app` into the Applications folder in Finder.** Do not open the app from inside the disk image, and do not copy it with Terminal or a script: macOS then runs it from a temporary location (App Translocation) and busypets refuses to connect your agents.",
+      "Open busypets from Applications. If macOS says it can't open the app, close that message, go to **System Settings › Privacy & Security**, click **Open Anyway** in the Security section and confirm with your password or Touch ID. On macOS 15 and later, right-click › Open no longer gets past this.",
+      "When busypets starts, its first-run alert lists the agents found on your Mac. Check the ones to connect and click **Connect**. busypets adds no agent hooks until you have opened and approved the app.",
+      "If you can't see the menu bar icon, click `≪` on the right side of the menu bar to show hidden items (Macs with a notch)."
+    ],
+    "quarantine": "Instead of Open Anyway you can run this command (not tested by the project):",
+    "unsigned": "busypets is not code-signed or notarized: the author has no Apple Developer account. Each release lists the SHA-256 of the `.dmg`. Check it in the folder you downloaded to:",
+    "updatesTitle": "Automatic updates",
+    "updates": "busypets downloads new versions in the background and checks their signature before unpacking them. When one is ready, the menu shows **Install version x.y.z and restart**; nothing changes until you click it. If the menu shows **New version x.y.z available** instead, the app can't replace itself (for example it runs from a folder you can't write to): quit busypets, drag the new version into Applications the same way, and open it once before you use your agents again.",
+    "uninstallTitle": "Uninstall",
+    "uninstall": "Open Settings… › Agents and click **Disconnect all**. This removes the busypets hooks from every agent config and turns off Open at login. Then quit busypets and move it to the Trash.",
+    "allReleases": "All releases"
+  },
+  "footer": {
+    "summary": "busypets is free and open source under the MIT License.",
+    "links": {
+      "releases": "Releases",
+      "license": "License",
+      "notice": "Notices"
+    },
+    "credits": "The pixel art is made with {pixelfx} (MIT) and adapts {spriteFusion} effects (MIT). The pixel text uses the {galmuri} font by Lee Minseo ({ofl}).",
+    "ofl": "SIL Open Font License 1.1",
+    "languages": "Languages",
+    "translate": "Help improve translations"
+  }
+}
