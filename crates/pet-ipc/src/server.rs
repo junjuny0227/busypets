@@ -28,8 +28,10 @@ pub struct Server {
 pub struct ServerHandle {
     path: PathBuf,
     stopped: Arc<AtomicBool>,
-    // bind한 소켓 파일의 (dev, ino). 같은 경로에 나중에 bind한 다른 서버의 파일은 지우지 않는다.
-    file_id: Option<(u64, u64)>,
+    // bind한 소켓 파일의 (dev, ino, ctime). 같은 경로에 나중에 bind한 다른 서버의 파일은 지우지 않는다.
+    // Linux는 지운 파일의 inode 번호를 바로 다시 쓰므로 (dev, ino)만으로는 새 파일과 구분되지 않는다
+    // (CI ubuntu에서 `stop_keeps_socket_of_newer_server` 실패, 2026-12-17). 만든 시각(ctime, ns)을 함께 본다.
+    file_id: Option<FileId>,
 }
 
 impl Server {
@@ -116,10 +118,12 @@ impl ServerHandle {
     }
 }
 
-fn file_id(path: &Path) -> Option<(u64, u64)> {
+type FileId = (u64, u64, i64, i64);
+
+fn file_id(path: &Path) -> Option<FileId> {
     std::fs::symlink_metadata(path)
         .ok()
-        .map(|m| (m.dev(), m.ino()))
+        .map(|m| (m.dev(), m.ino(), m.ctime(), m.ctime_nsec()))
 }
 
 fn handle(stream: UnixStream, handler: &dyn Fn(HookRequest) -> HookReply) -> Option<()> {
