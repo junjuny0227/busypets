@@ -6,6 +6,8 @@
 
 **每个 AI 编程代理会话一只像素宠物。两个代理碰到同一段代码时，宠物们会打起来。**
 
+[网站](https://junjuny0227.github.io/busypets/zh-Hans/) · [下载](https://github.com/junjuny0227/busypets/releases/latest)
+
 [English](README.md) · [한국어](README.ko.md) · [日本語](README.ja.md) · 简体中文
 
 </div>
@@ -38,7 +40,7 @@ busypets 是一个小巧的 macOS 菜单栏应用。每个 Claude Code、Codex C
   3. 确定会产生合并冲突: 被闪电击中。
 
   即将进行编辑的代理会在上下文中收到警告。busypets 从不阻止编辑。
-- **点击宠物**会把该代理的终端标签页或编辑器窗口带到前台。将光标悬停在宠物上会显示状态、最后使用的工具和分支。
+- **点击宠物**会把该代理的终端标签页或编辑器窗口带到前台。名称标签显示文件夹和 git 分支，菜单栏的会话列表会显示状态和最后使用的工具。
 - **菜单栏图标**中有会话列表、冲突、Hide pets(⌥⌘P)、Do not disturb 和 Settings…。宠物种类、宠物大小、文字大小、名牌和代理连接都在设置窗口中。
 
 ## 支持的代理
