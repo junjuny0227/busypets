@@ -54,31 +54,9 @@ export const REST = {
   blushK: 0,
 };
 
-// 두 발로 서는 캐릭터(S.body === "biped")의 배치. 다리 자리 4개는 [왼다리, 왼팔, 오른다리, 오른팔]의
-// [엉덩이·어깨, 발·손]이다. 네 발 배치와 같은 순서라 걷기의 대각선 짝이 팔다리 엇갈림이 되고,
-// arm·arm2가 오른손·왼손을 옮긴다. 앉기(sit)는 쓰지 않는다(늘 선다)
-const BIPED = {
-  body: [0, -8.5, 5.5, 4.6, 0],
-  legs: [[-2.4, -5, -3.4, -1.8], [-4.6, -11, -7.2, -7.5], [2.4, -5, 3.4, -1.8], [4.6, -11, 7.2, -7.5]],
-  tail: [3, -6],
-};
-
-/** 자세 p(REST에 덮어쓸 것)의 몸 부분 절대 좌표. S는 종(_species.js): 두 발 캐릭터면 BIPED 배치. */
+/** 자세 p(REST에 덮어쓸 것)의 몸 부분 절대 좌표. S는 종(_species.js). */
 export function layout(p, S = null) {
   const P = { ...REST, ...p };
-  if (S && S.body === "biped") {
-    const k = P.k, T = (x, y) => [P.x + x * P.sx * k, P.y + y * P.sy * k];
-    const out = { P, k, T, biped: true };
-    const [bx, by] = T(BIPED.body[0], BIPED.body[1]);
-    out.body = [bx, by, BIPED.body[2] * P.sx * k, BIPED.body[3] * P.sy * k, P.tilt];
-    out.haunch = out.body.slice(0, 4);
-    out.legs = BIPED.legs.map(([hx, hy, fx, fy], i) => [T(hx, hy), T(fx + P.legs[i][0], fy + P.legs[i][1])]);
-    if (P.arm) out.legs[3][1] = T(P.arm[0], P.arm[1]);
-    if (P.arm2) out.legs[1][1] = T(P.arm2[0], P.arm2[1]);
-    out.head = T(S.headAt[0] + P.hx, S.headAt[1] + P.hy);
-    out.tail = T(BIPED.tail[0], BIPED.tail[1]);
-    return out;
-  }
   const B = Object.fromEntries(Object.keys(STAND).map((key) => [key, lerpArr(STAND[key], SIT[key], P.sit)]));
   const k = P.k, T = (x, y) => [P.x + x * P.sx * k, P.y + y * P.sy * k];
   const out = { P, k, T };
@@ -141,7 +119,6 @@ function leg(g, C, a, b, r, far, sock) {
 
 /** 몸 전체를 g에 그린다(외곽선 포함). S = 종(_species.js). 돌려주는 값은 얼굴 자리 등 소품 정렬에 쓴다. */
 export function drawAnimal(g, C, S, pose) {
-  if (S.body === "biped") return drawBiped(g, C, S, pose);
   const A = layout(pose, S), { P, k } = A;
   const [bx, by, brx, bry, brot] = A.body, [qx, qy, qrx, qry] = A.haunch, [hx, hy] = A.head;
   const hrx = S.head[0] * k * P.sx, hry = S.head[1] * k * P.sy;
@@ -431,182 +408,5 @@ export function headAnchor(S, pose, dx = 0) {
   return [Math.round(A.head[0] + dx), Math.round(top - 3)];
 }
 
-/** 머리 꼭대기(귀·리본·두건 귀 끝 포함)의 y. */
+/** 머리 꼭대기(귀 끝 포함)의 y. */
 export const topOf = (S, A) => A.head[1] - (S.top ?? S.head[1] + (S.ears === "pointy" ? 5 : 1)) * A.k * A.P.sy;
-
-// ------------------------------------------------------------------ 두 발 캐릭터(헬로키티·쿠로미)
-//
-// 정체성 색(흰 털, 빨간 리본, 노란 코, 검은 두건)은 prop_colors로 고정하고, 세션 색(options.palette)은 몸 일부
-// (헬로키티 멜빵바지, 쿠로미 두건 해골과 방울)와 외곽선에만 쓴다. 몸 전체를 물들이면 흰 고양이·검은 두건이
-// 아니게 되어 누군지 알아볼 수 없다.
-
-/** 흰 털: 거의 흰색, 오른쪽 아래 가장자리만 옅은 회색 두 단계(가운데를 가르는 띠가 생기지 않게). */
-const white = (u, v) => (0.4 * u + 0.9 * v > 0.86 ? K4 : 0.45 * u + 0.89 * v > 0.62 ? K5 : WHITE);
-/** 검은 두건: 왼쪽 위 진회색, 나머지 검정, 오른쪽 아래 더 검게. */
-const black = (u, v) => (-0.6 * u - 0.8 * v > 0.55 ? K2 : 0.4 * u + 0.9 * v > 0.6 ? K0 : K1);
-
-function drawBiped(g, C, S, pose) {
-  const A = layout(pose, S), { P, k } = A, small = k < 0.75;
-  const [bx, by, brx, bry] = A.body, [hx, hy] = A.head;
-  const hrx = S.head[0] * k * P.sx, hry = S.head[1] * k * P.sy;
-  const kit = S.id === "hello-kitty";
-  // 꼬리(몸 뒤): 쿠로미는 끝이 스페이드인 가는 검은 꼬리, 키티는 짧은 흰 꼬리
-  if (kit) oval(g, bx - brx * 0.95, by + 1.5 * k, 1.8 * k, 1.6 * k, 0, white);
-  else {
-    const [tx, ty] = A.tail, w = P.tail;
-    const pts = [[tx, ty], [tx + 4 * k, ty + (0.5 - w) * k], [tx + (7 + w) * k, ty - (3 + P.tailUp * 2) * k], [tx + (8 + w * 1.5) * k, ty - (6 + P.tailUp * 3) * k]];
-    g.tube(pts, Math.max(0.6, 0.7 * k), () => K1);
-    const [sx, sy] = pts[3];
-    g.poly([[sx - 2 * k, sy + 0.5 * k], [sx + 0.5 * k, sy - 3 * k], [sx + 2.5 * k, sy + 1 * k], [sx + 0.3 * k, sy]], () => K1);
-  }
-  // 다리와 발(흰색), 몸
-  for (const i of [0, 2]) {
-    const [h, f] = A.legs[i];
-    g.tube([h, f], 1.7 * k, (u, d) => (d > 0.6 && u > 0.3 ? K4 : K5));
-    oval(g, f[0] + (i ? 0.6 : -0.6) * k, f[1], 2.5 * k, 1.4 * k, 0, white);
-  }
-  oval(g, bx, by, brx, bry, 0, (u, v) => {
-    if (kit) {
-      // 노란 셔츠 위에 세션 색 멜빵바지(허리 아래)
-      if (v > -0.15) return -0.6 * u - 0.8 * v > 0.35 ? C[5] : 0.4 * u + 0.9 * v > 0.75 ? C[3] : C[4];
-      return u < -0.4 ? F_Y : u > 0.5 ? F_O : F_Y;
-    }
-    return white(u, v);
-  });
-  if (kit && !small) {
-    // 멜빵 두 줄과 단추
-    for (const s of [-1, 1]) {
-      const x = Math.round(bx + s * brx * 0.45);
-      for (let y = Math.round(by - bry * 0.85); y <= Math.round(by - bry * 0.1); y++) if (g.get(x, y)) g.set(x, y, C[3]);
-      g.set(x, Math.round(by - bry * 0.1), WHITE);
-    }
-  }
-  // 팔(키티는 노란 소매, 쿠로미는 흰 팔)과 흰 손
-  for (const i of [1, 3]) {
-    const [s, h] = A.legs[i];
-    g.tube([s, h], 1.3 * k, (u) => (kit ? (u < 0.55 ? F_Y : K5) : K5));
-    oval(g, h[0], h[1], 1.7 * k, 1.6 * k, 0, white);
-  }
-  if (!kit) {
-    // 두건 아래 자락이 어깨를 덮고, 목에 세션 색 방울 둘
-    oval(g, bx, by - bry * 0.75, brx * 1.15, 2.4 * k, 0, black);
-    if (!small) for (const s of [-1, 1]) orb(g, C, bx + s * brx * 0.7, by - bry * 0.35, 1.4 * k);
-  }
-  if (kit) kittyHead(g, C, S, A, hx, hy, hrx, hry, small);
-  else kuromiHead(g, C, S, A, hx, hy, hrx, hry, small);
-  bipedFace(g, C, S, A, hx, hy, hrx, hry, small, kit);
-  if (P.flash) xray(g, C, S, A, hrx, hry);
-  g.outline(C[0]);
-  return A;
-}
-
-function orb(g, C, x, y, r) {
-  oval(g, x, y, r, r, 0, (u, v) => (-0.6 * u - 0.8 * v > 0.4 ? C[5] : C[4]));
-}
-
-function kittyHead(g, C, S, A, hx, hy, hrx, hry, small) {
-  const { P, k } = A, e = P.ear;
-  // 귀: 머리 위 양쪽의 둥근 세모
-  for (const s of [-1, 1]) {
-    const b0 = [hx + s * hrx * 0.95, hy - hry * 0.45], b1 = [hx + s * hrx * 0.3, hy - hry * 0.92];
-    const tip = [hx + s * hrx * (0.78 + Math.max(0, -e) * 0.35), hy - hry * (1.32 + e * 0.12) + Math.max(0, -e) * 2 * k];
-    g.poly([b0, tip, b1], () => (s < 0 ? WHITE : K5));
-  }
-  oval(g, hx, hy, hrx, hry, 0, white);
-  // 리본: 키티 왼쪽 귀(보는 쪽에서 오른쪽)에 빨간 고리 둘과 매듭
-  const rx = hx + hrx * 0.62, ry = hy - hry * 1.02;
-  for (const s of [-1, 1]) oval(g, rx + s * 2.6 * k, ry - 0.3 * k, 2.6 * k, 2.2 * k, s * 0.35, (u, v) => (u * s < -0.45 ? RED : -0.6 * u - 0.8 * v > 0.45 ? PINK : RED));
-  oval(g, rx, ry, 1.3 * k, 1.5 * k, 0, () => RED);
-  if (!small) g.set(Math.round(rx), Math.round(ry), PINK);
-}
-
-const SKULL = [".###.", "#####", "#.#.#", ".###.", ".#.#."];
-function kuromiHead(g, C, S, A, hx, hy, hrx, hry, small) {
-  const { P, k } = A, e = P.ear;
-  // 두건 귀: 위로 솟아 바깥으로 휘고 끝에 세션 색 방울
-  for (const s of [-1, 1]) {
-    const lift = e * 2, flop = Math.max(0, -e);
-    const a = [hx + s * hrx * 0.45, hy - hry * 1.05];
-    const m = [hx + s * (hrx * 0.75 + flop * 3 * k), hy - hry * 1.05 - (6 + lift - flop * 4) * k];
-    const b = [hx + s * (hrx * 1.15 + flop * 4 * k), hy - hry * 1.05 - (8 + lift - flop * 9) * k];
-    g.tube([a, m, b], (u) => (2.6 - u * 1.7) * k, (u, d) => (s < 0 && d < 0.5 && u < 0.6 ? K2 : K1));
-    orb(g, C, b[0] + s * 0.8 * k, b[1], 1.6 * k);
-  }
-  // 두건(검정)과 그 안의 흰 얼굴
-  oval(g, hx, hy - 1.2 * k, hrx * 1.12, hry * 1.12, 0, black);
-  const fy = hy + 1.4 * k;
-  oval(g, hx, fy, hrx * 0.82, hry * 0.72, 0, white);
-  // 이마의 세션 색 해골
-  if (small) g.set(Math.round(hx), Math.round(hy - hry * 0.75), C[5]);
-  else {
-    const x0 = Math.round(hx) - 2, y0 = Math.round(hy - hry * 0.98);
-    SKULL.forEach((row, r) => [...row].forEach((ch, q) => ch === "#" && g.set(x0 + q, y0 + r, r === 0 && q < 3 ? C[6] : C[5])));
-  }
-}
-
-function bipedFace(g, C, S, A, hx0, hy0, hrx, hry, small, kit) {
-  const { P, k } = A, hx = Math.round(hx0), hy = Math.round(hy0 + (kit ? 0 : 1.4 * k)), [lx, ly] = P.look;
-  const ex = kit ? Math.round(hrx * 0.48) : Math.round(hrx * 0.42);
-  if (small) {
-    for (const s of [-1, 1]) {
-      const x = hx + s * Math.max(2, ex) - (s > 0 ? 1 : 0) + Math.round(lx), y = hy - 1 + Math.round(ly);
-      g.set(x, y, K0);
-      if (P.eye !== "blink" && P.eye !== "happy" && P.eye !== "shut") g.set(x, y - 1, K0);
-    }
-    g.set(hx, hy + 1, kit ? F_Y : PINK);
-    return;
-  }
-  const b = hy - 1;
-  for (const s of [-1, 1]) {
-    const x = hx + s * ex - (s > 0 ? 1 : 0) + Math.round(lx), y = b + Math.round(ly);
-    switch (P.eye) {
-      case "blink":
-        g.set(x, b, K0), g.set(x + 1, b, K0);
-        break;
-      case "happy":
-        g.set(x - 1, b, K0), g.set(x, b - 1, K0), g.set(x + 1, b - 1, K0), g.set(x + 2, b, K0);
-        break;
-      case "shut":
-        if (s < 0) g.set(x, b - 2, K0), g.set(x + 1, b - 1, K0), g.set(x, b, K0);
-        else g.set(x + 1, b - 2, K0), g.set(x, b - 1, K0), g.set(x + 1, b, K0);
-        break;
-      case "x":
-        g.set(x - 1, b - 2, K0), g.set(x + 1, b - 2, K0), g.set(x, b - 1, K0), g.set(x - 1, b, K0), g.set(x + 1, b, K0);
-        break;
-      case "squint":
-        g.set(x, b, K0), g.set(x + 1, b, K0);
-        if (s < 0) g.set(x - 1, b - 2, K0), g.set(x, b - 2, K0), g.set(x + 1, b - 1, K0);
-        else g.set(x, b - 1, K0), g.set(x + 1, b - 2, K0), g.set(x + 2, b - 2, K0);
-        break;
-      case "wide":
-        for (let yy = y - 3; yy <= y; yy++) for (let xx = x - 1; xx <= x + 1; xx++) g.set(xx, yy, K0);
-        g.set(x, y - 2, WHITE);
-        break;
-      default:
-        if (kit) {
-          // 키티: 세로로 긴 까만 타원 눈
-          for (let yy = y - 2; yy <= y; yy++) g.set(x, yy, K0), g.set(x + 1, yy, K0);
-        } else {
-          // 쿠로미: 가늘게 뜬 눈과 바깥쪽 속눈썹, 흰 반짝 점
-          g.set(x, y, K0), g.set(x + 1, y, K0), g.set(x, y - 1, K0), g.set(x + 1, y - 1, K0);
-          g.set(s < 0 ? x : x + 1, y - 1, WHITE);
-          g.set(s < 0 ? x - 1 : x + 2, y - 2, K0);
-        }
-    }
-  }
-  if (kit) {
-    // 노란 타원 코, 입은 없다. 볼 아래 연한 그늘
-    g.set(hx - 1, hy + 1, F_Y), g.set(hx, hy + 1, F_Y), g.set(hx + 1, hy + 1, F_O), g.set(hx, hy + 2, F_O);
-    return;
-  }
-  // 쿠로미: 분홍 코와 장난스러운 입(덧니)
-  g.set(hx, hy + 1, PINK);
-  const m = P.mouth;
-  if (m === "open" || m === "o" || m === "teeth" || m === "tongue") {
-    g.set(hx - 1, hy + 3, K0), g.set(hx, hy + 3, K0), g.set(hx + 1, hy + 3, K0), g.set(hx, hy + 4, m === "tongue" ? PINK : K0);
-    if (m === "teeth") g.set(hx - 1, hy + 3, WHITE), g.set(hx + 1, hy + 3, WHITE);
-  } else {
-    g.set(hx - 2, hy + 2, K0), g.set(hx - 1, hy + 3, K0), g.set(hx, hy + 3, K0), g.set(hx + 1, hy + 2, K0);
-    g.set(hx - 1, hy + 4, WHITE);
-  }
-}

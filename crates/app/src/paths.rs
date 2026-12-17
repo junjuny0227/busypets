@@ -16,6 +16,11 @@ pub fn data_dir() -> PathBuf {
     }
 }
 
+/// 사용자 펫 폴더 `<data_dir>/pets`(`<id>/pet.toml`, 내장 펫 팩과 같은 형식).
+pub fn user_pets_dir() -> PathBuf {
+    data_dir().join("pets")
+}
+
 /// `<data_dir>/config.toml`.
 pub fn config_path() -> PathBuf {
     data_dir().join("config.toml")

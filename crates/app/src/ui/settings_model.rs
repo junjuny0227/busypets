@@ -17,16 +17,17 @@ use pet_engine::{AppConfig, SizeStep};
 use crate::l10n::{Lang, Msg, fill, size_label, tr};
 use crate::ui::menu_model::{AgentRow, LoginState};
 
-/// 펫 종류 하나. 팩 폴더는 `assets/pets/<id>/`.
+/// 내장 펫 종류 하나. 팩 폴더는 `assets/pets/<id>/`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PetKind {
     pub id: &'static str,
     pub label: Msg,
 }
 
-/// 고를 수 있는 펫(설정 창 목록 순서). 펫 목록은 이것 하나다: 팩을 더하면 여기 한 줄과 이름 문구(`Msg`)를
-/// 더한다(`assets/pets/`의 폴더와 같은지 테스트가 본다). 슬라임 밖의 넷은 초안 그림이다(사용자 승인 전).
-pub const PETS: [PetKind; 5] = [
+/// 내장 펫(설정 창 목록 앞쪽 순서). 내장 펫 목록은 이것 하나다: 팩을 더하면 여기 한 줄과 이름 문구(`Msg`)를
+/// 더한다(`assets/pets/`의 폴더와 같은지 테스트가 본다). 고양이·강아지는 초안 그림이다(사용자 승인 전).
+/// MIT로 낼 수 없는 팩은 넣지 않고 사용자 펫 폴더([`user_pets`])로 쓴다(2026-12-17 사용자 결정).
+pub const PETS: [PetKind; 3] = [
     PetKind {
         id: "slime",
         label: Msg::PetSlime,
@@ -39,21 +40,60 @@ pub const PETS: [PetKind; 5] = [
         id: "dog",
         label: Msg::PetDog,
     },
-    PetKind {
-        id: "hello-kitty",
-        label: Msg::PetHelloKitty,
-    },
-    PetKind {
-        id: "kuromi",
-        label: Msg::PetKuromi,
-    },
 ];
 
-/// 펫 종류 이름. 목록에 없는 펫은 설정 값 그대로.
+/// 내장 펫 종류 이름. 목록에 없는 펫은 설정 값 그대로.
 pub fn pet_label(pet: &str, lang: Lang) -> String {
     PETS.iter()
         .find(|p| p.id == pet)
         .map_or_else(|| pet.to_string(), |p| tr(p.label, lang).to_string())
+}
+
+/// 펫 id가 경로 성분 하나인가(팩 폴더 이름으로 써도 되는가). `/`·역슬래시가 들었거나 `.`, `..`, 빈 값이면 아니다.
+pub fn is_pet_id(id: &str) -> bool {
+    !id.is_empty() && !id.contains(['/', '\\']) && id != "." && id != ".."
+}
+
+/// 내장 펫([`PETS`])의 id인가.
+pub fn is_builtin_pet(id: &str) -> bool {
+    PETS.iter().any(|p| p.id == id)
+}
+
+/// 사용자 펫 팩 하나(`<데이터 폴더>/pets/<id>/pet.toml`, 내장 팩과 같은 형식).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct UserPet {
+    /// 폴더 이름(설정의 `pet` 값).
+    pub id: String,
+    /// `pet.toml`의 `name`. 비었으면 폴더 이름.
+    pub name: String,
+}
+
+/// 사용자 펫 폴더(`dir` = `<데이터 폴더>/pets`)에서 쓸 수 있는 팩을 id 순으로 읽는다. 폴더 이름이 경로 성분
+/// 하나가 아니거나([`is_pet_id`]), 내장 펫과 id가 같거나(내장 펫이 이긴다), 팩을 읽지 못하는 폴더는 뺀다.
+/// 폴더가 없으면 빈 목록. 설정 창을 열 때와 설정이 바뀔 때만 부른다(감시하지 않는다).
+pub fn user_pets(dir: &std::path::Path) -> Vec<UserPet> {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    let mut pets: Vec<UserPet> = entries
+        .filter_map(|e| e.ok())
+        .filter_map(|e| {
+            let id = e.file_name().into_string().ok()?;
+            if !is_pet_id(&id) || is_builtin_pet(&id) {
+                return None;
+            }
+            let pack = pet_render::load_pack(&e.path()).ok()?;
+            let name = pack.name.trim();
+            let name = if name.is_empty() {
+                id.clone()
+            } else {
+                name.to_string()
+            };
+            Some(UserPet { id, name })
+        })
+        .collect();
+    pets.sort_by(|a, b| a.id.cmp(&b.id));
+    pets
 }
 
 /// 일반 탭의 팝업.
@@ -174,6 +214,8 @@ pub struct SettingsUi {
     pub can_connect: bool,
     pub login: LoginState,
     pub list_errors: ListErrors,
+    /// 사용자 펫 폴더의 팩([`user_pets`]). 펫 목록에서 내장 펫 뒤에 온다.
+    pub user_pets: Vec<UserPet>,
 }
 
 /// 에이전트 탭의 한 줄.
@@ -300,6 +342,7 @@ pub fn settings_view(
         pet_options: PETS
             .iter()
             .map(|p| (p.id.to_string(), tr(p.label, lang).to_string()))
+            .chain(ui.user_pets.iter().map(|p| (p.id.clone(), p.name.clone())))
             .collect(),
         size_options: SizeStep::ALL
             .iter()
@@ -466,7 +509,9 @@ pub fn apply(cfg: &AppConfig, action: &SettingsAction) -> Applied {
     let mut new = cfg.clone();
     match action {
         SettingsAction::PetType(pet) => {
-            if !PETS.iter().any(|p| p.id == pet) {
+            // 창은 내장 펫과 사용자 펫 폴더의 팩만 보인다. 그 사이 사라진 팩은 그릴 때 슬라임으로 바뀐다
+            // (`app::overlay_pet`). 경로 성분 하나가 아닌 값은 받지 않는다.
+            if !is_pet_id(pet) {
                 return Applied::Unchanged;
             }
             new.pet = pet.clone();

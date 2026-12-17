@@ -17,7 +17,7 @@
 | `art/fx/pets/<pet>/<state>.js` | 펫 상태 소스. `bake.mjs`가 `art/.pixelfx/src/fx/busypets-<pet>/<state>.js`에 복사한다(pixelfx id `busypets-<pet>/<state>`) |
 | `art/fx/effects/<name>.js` | 공용 이펙트 소스. `art/.pixelfx/src/fx/busypets/<name>.js`에 복사한다(pixelfx id `busypets/<name>`) |
 | `art/fx/…/_*.js` | 같은 폴더의 도우미. 소스와 함께 복사된다 |
-| `art/fx/pets/_*.js` | 펫끼리 같이 쓰는 도우미(`_animal.js` 네 발·두 발 몸 그리기, `_states.js` 17개 상태 연출). `bake.mjs`가 모든 펫 폴더에 함께 복사한다(펫 폴더의 같은 이름 파일이 이긴다). 고양이·강아지·헬로키티·쿠로미의 상태 파일은 `_species.js`(종 설정)와 이 둘로 만든다 |
+| `art/fx/pets/_*.js` | 펫끼리 같이 쓰는 도우미(`_animal.js` 네 발 몸 그리기, `_states.js` 17개 상태 연출). `bake.mjs`가 모든 펫 폴더에 함께 복사한다(펫 폴더의 같은 이름 파일이 이긴다). 고양이·강아지의 상태 파일은 `_species.js`(종 설정)와 이 둘로 만든다 |
 | `art/lib/common.mjs` | 세 스크립트가 같이 쓰는 것(toml·PNG 읽기, 앱과 같은 층 합성 `compositeLayers`, premultiplied 얹기) |
 | `art/fixtures/composite/` | 층 합성 fixture(계획 4 Task 2). `make.mjs`가 만들고 비교한다 |
 | `assets/pets/<pet>/pet.toml` | 펫 목록: 팔레트, 소품 색, `[states]`, `[fallback]` |
@@ -62,7 +62,8 @@ node art/icons.mjs [--review]           # 아이콘(idle을 다시 구운 뒤). 
 - `meta.anchors.head`(pivot 기준 [x, y])는 머리 위 이펙트가 붙는 자리다. 모든 펫 상태에 넣는다(Idle은 `[0, -31]`).
 - 첫 프레임의 발이 바닥에 없는 상태(예: 위에서 떨어지는 `enter`)는 `meta.sheet.feet_frame`에 발이 바닥에 닿은 프레임 번호를 적는다. `validate.mjs`가 그 프레임으로 발 위치를 본다.
 - 머리 주석에 연출 한 줄(Task 3–7 표)과, pixelfx 코드를 가져왔으면 출처(`pixelfx src/fx/…`, MIT)를 적는다. 슬라임 웅덩이는 Sprite Fusion(Hugo Duprez, MIT) 각색이다.
-- 고양이·강아지·헬로키티·쿠로미(2026-12-17)는 승인 전 초안이다. 고양이·강아지는 슬라임처럼 몸 전체가 기준 팔레트다. 헬로키티·쿠로미는 알아볼 수 있게 정체성 색(흰 털, 리본, 노란 코·셔츠, 검은 두건, 분홍 코)을 `prop_colors`로 두고 외곽선과 멜빵(키티), 해골·방울(쿠로미)만 기준 팔레트로 그린다. 두 펫은 © Sanrio 캐릭터라 소스 머리 주석, `_species.js`, `pet.toml` license, `assets/NOTICE.md`에 "not covered by this repo's MIT license"를 적는다(스펙 5.1).
+- 고양이·강아지(2026-12-17)는 승인 전 초안이다. 슬라임처럼 몸 전체가 기준 팔레트다.
+- 이 폴더와 `assets/`에는 MIT로 낼 수 있는 그림만 둔다. © 캐릭터 팬 그림(헬로키티·쿠로미)은 2026-12-17 사용자 결정으로 저장소 밖에 두고, 구운 팩은 사용자 펫 폴더(`<데이터 폴더>/pets/<id>/`)로만 쓴다(스펙 5.1, 6.5). 그런 팩을 저장소 안에서 굽지 않는다.
 
 ### review.mjs
 

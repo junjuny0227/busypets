@@ -177,16 +177,61 @@ fn duplicate_launch_message_mentions_overflow() {
     );
 }
 
+/// 내장 팩 하나를 사용자 펫 폴더 `pets/<id>/`로 복사하고 `pet.toml`의 `id`를 바꾼다.
+fn copy_pack(pets: &Path, from: &str, id: &str) -> std::path::PathBuf {
+    let src = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../assets/pets")
+        .join(from);
+    let dst = pets.join(id);
+    std::fs::create_dir_all(&dst).unwrap();
+    for e in std::fs::read_dir(&src).unwrap() {
+        let e = e.unwrap();
+        std::fs::copy(e.path(), dst.join(e.file_name())).unwrap();
+    }
+    let toml = std::fs::read_to_string(dst.join("pet.toml")).unwrap();
+    let toml = toml.replace(&format!("id = \"{from}\""), &format!("id = \"{id}\""));
+    std::fs::write(dst.join("pet.toml"), toml).unwrap();
+    dst
+}
+
 #[test]
 fn unknown_pet_falls_back_to_slime() {
     let assets = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets");
-    for pet in ["slime", "cat", "dog", "hello-kitty", "kuromi"] {
-        assert_eq!(overlay_pet(&assets, pet), pet);
+    let dir = tempfile::tempdir().unwrap();
+    let user = dir.path().join("pets");
+    for pet in ["slime", "cat", "dog"] {
+        assert_eq!(
+            overlay_pet(&assets, &user, pet),
+            assets.join("pets").join(pet)
+        );
     }
+    let slime = assets.join("pets").join(DEFAULT_PET);
     for bad in ["hamster", "", "..", "../pets/slime", "slime/../slime"] {
-        assert_eq!(overlay_pet(&assets, bad), DEFAULT_PET, "{bad:?}");
+        assert_eq!(overlay_pet(&assets, &user, bad), slime, "{bad:?}");
     }
     assert_eq!(DEFAULT_PET, "slime");
+}
+
+/// 사용자 펫 폴더(`<데이터 폴더>/pets/<id>/`)의 읽히는 팩을 쓴다. 내장 펫과 id가 같으면 내장 펫, 틀린 팩은 슬라임.
+#[test]
+fn user_pet_pack_is_used_and_built_ins_win() {
+    let assets = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets");
+    let dir = tempfile::tempdir().unwrap();
+    let user = dir.path().join("pets");
+    let mine = copy_pack(&user, "dog", "my-pet");
+    copy_pack(&user, "slime", "cat");
+    std::fs::create_dir_all(user.join("broken")).unwrap();
+    std::fs::write(user.join("broken/pet.toml"), "id = ").unwrap();
+    assert_eq!(overlay_pet(&assets, &user, "my-pet"), mine);
+    assert_eq!(overlay_pet(&assets, &user, "cat"), assets.join("pets/cat"));
+    let slime = assets.join("pets").join(DEFAULT_PET);
+    assert_eq!(overlay_pet(&assets, &user, "broken"), slime);
+    assert_eq!(overlay_pet(&assets, &user, "../pets/my-pet"), slime);
+    let dog = pet_render::load_pack(&assets.join("pets/dog")).unwrap();
+    let dots: Vec<u32> = (0..dog.agent_palettes.len())
+        .filter_map(|i| dog.body_color(i as u8))
+        .collect();
+    assert_eq!(menu_dot_colors(&assets, &user, "my-pet"), dots);
 }
 
 #[test]
@@ -222,13 +267,14 @@ fn menu_dots_follow_the_chosen_pack() {
             .filter_map(|i| pack.body_color(i as u8))
             .collect::<Vec<u32>>()
     };
-    for pet in ["slime", "cat", "dog", "hello-kitty", "kuromi"] {
-        let dots = menu_dot_colors(&assets, pet);
+    let user = Path::new("/nonexistent-busypets-user-pets");
+    for pet in ["slime", "cat", "dog"] {
+        let dots = menu_dot_colors(&assets, user, pet);
         assert_eq!(dots.len(), 8, "{pet}");
         assert_eq!(dots, colors(pet), "{pet}");
     }
-    assert_eq!(menu_dot_colors(&assets, "../x"), colors("slime"));
-    assert_eq!(menu_dot_colors(&assets, "hamster"), colors("slime"));
+    assert_eq!(menu_dot_colors(&assets, user, "../x"), colors("slime"));
+    assert_eq!(menu_dot_colors(&assets, user, "hamster"), colors("slime"));
 }
 
 /// 엔진에 설정을 다시 넣는 것은 엔진이 쓰는 값(충돌 경고, 무시 목록, Building 패턴)이 바뀐 때뿐이다.
