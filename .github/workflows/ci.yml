@@ -2,6 +2,7 @@
 #   macos      전체 게이트(fmt, clippy, test, pet-core 의존성 규칙)와 .app 빌드
 #   linux      OS 무관 crate가 Linux에서 빌드·테스트되는지(스펙 6.7)
 #   art        구운 시트 검사(pixelfx 없이 되는 것만. 시트 굽기는 CI에서 하지 않는다)와 scripts/*.test.mjs
+#   site       소개 사이트(site/) 테스트와 빌드. 올리기는 pages.yml이 한다
 #   actionlint 워크플로 검사
 # 액션은 모두 커밋 SHA로 고정한다(태그는 옮겨질 수 있다). 주석의 버전은 그 SHA의 태그다.
 name: CI
@@ -65,6 +66,25 @@ jobs:
         run: node art/validate.mjs
       - name: Script tests
         run: node --test scripts/check-version.test.mjs
+
+  site:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: site
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          package_json_file: site/package.json
+          cache: true
+          cache_dependency_path: site/pnpm-lock.yaml
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm test
+      - run: pnpm build
 
   actionlint:
     runs-on: ubuntu-latest

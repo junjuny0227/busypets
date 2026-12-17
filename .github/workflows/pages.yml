@@ -1,0 +1,102 @@
+# 소개 사이트(site/)를 GitHub Pages(https://junjuny0227.github.io/busypets/)에 올린다.
+# Repot의 pages.yml과 같은 모양이다: 빌드·검사 → configure-pages → upload-pages-artifact → deploy-pages.
+#   - 사이트는 빌드할 때 assets/의 슬라임 시트·이펙트·아이콘과 Cargo.toml의 버전을 읽는다(site/build/assets.ts).
+#   - 릴리스를 공개하면(release published) 다운로드 링크와 버전이 맞도록 다시 올린다.
+# 액션은 모두 커밋 SHA로 고정한다(ci.yml과 같은 규칙). 주석의 버전은 그 SHA의 태그다.
+name: Pages
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - site/**
+      - assets/pets/slime/**
+      - assets/effects/**
+      - assets/icons/**
+      - assets/fonts/OFL.txt
+      - art/lib/common.mjs
+      - .github/workflows/pages.yml
+  # Publishing a release makes its download links valid, so redeploy then.
+  release:
+    types: [published]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: site
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          package_json_file: site/package.json
+          cache: true
+          cache_dependency_path: site/pnpm-lock.yaml
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - run: pnpm install --frozen-lockfile
+      - name: Check the published release
+        # The site shows v<workspace version> and links its .dmg. If that release is still a
+        # draft or misses a file, fail here and keep the previous deployment live.
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(sed -n '/^\[workspace\.package\]/,/^\[/s/^version = "\(.*\)"/\1/p' ../Cargo.toml)
+          if [ -z "$version" ]; then
+            echo "::error::No [workspace.package] version in Cargo.toml"
+            exit 1
+          fi
+          release=$(gh release view "v$version" --repo "$GITHUB_REPOSITORY" --json isDraft,assets)
+          if [ "$(jq -r .isDraft <<<"$release")" != false ]; then
+            echo "::error::Release v$version is not published"
+            exit 1
+          fi
+          for file in "busypets-$version.dmg" "busypets-$version.dmg.sha256"; do
+            if ! jq -e --arg f "$file" '.assets | any(.name == $f)' <<<"$release" >/dev/null; then
+              echo "::error::Release v$version has no asset $file"
+              exit 1
+            fi
+          done
+      - run: pnpm test
+      - run: pnpm build
+      - name: Verify the output
+        # Every language page, the files the build makes from assets/, and the /busypets/ base.
+        run: |
+          set -eu
+          for page in index.html ko/index.html ja/index.html zh-Hans/index.html; do
+            test -s "dist/$page" || { echo "::error::missing dist/$page"; exit 1; }
+            grep -q 'src="/busypets/assets/' "dist/$page" || { echo "::error::dist/$page does not load /busypets/assets/"; exit 1; }
+            grep -q '<link rel="canonical" href="https://junjuny0227.github.io/busypets/' "dist/$page" || { echo "::error::dist/$page has no canonical URL"; exit 1; }
+          done
+          for file in og.png icon-64.png icon-256.png fonts/OFL.txt \
+            fonts/galmuri11-en.woff2 fonts/galmuri11-ko.woff2 fonts/galmuri11-ja.woff2 fonts/galmuri11-zh-Hans.woff2 \
+            sprites/idle.p0.png sprites/fx/lightning.png; do
+            test -s "dist/$file" || { echo "::error::missing dist/$file"; exit 1; }
+          done
+          echo "sprites: $(find dist/sprites -name '*.png' | wc -l), total $(du -sh dist | cut -f1)"
+      - uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6.0.0
+      - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
+        with:
+          path: site/dist
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
