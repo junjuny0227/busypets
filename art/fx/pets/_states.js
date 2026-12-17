@@ -42,7 +42,7 @@ function build(S, name, def) {
     bg: "ground",
     options: { palette: PAL0, seed: 1 },
     // pivot(발바닥 중앙) 기준. head = 머리 위 이펙트 자리(귀 끝보다 3px 위)
-    anchors: { head: def.anchor ?? headAnchor(S, pose(def.feetT ?? 0)) },
+    anchors: { head: def.anchor ?? headAnchor(S, pose(def.feetT ?? 0)), ...(def.grab ? { grab: def.grab(layout(pose(def.feetT ?? 0), S)) } : {}) },
   };
   if (def.sheet) meta.sheet = def.sheet;
   const draw = (p, t, o) => {
@@ -799,6 +799,60 @@ export const STATES = {
             puff(p, x, y, 1.6 * (1 - u * 0.5), u < 0.5 ? K3 : K4, u < 0.5 ? K2 : K3);
           }
         }
+      },
+    };
+  },
+
+  held: (S) => {
+    // 마우스가 정수리(목덜미)를 집어 들었다: 머리는 집힌 자리에 그대로 있고, 몸은 아래로 늘어져 좌우로 천천히
+    // 흔들린다(아래로 갈수록 크게, 다리와 꼬리는 한 박자 늦게). 눈은 동그랗게, 입은 작게 o. 감전(shocked)과 달리
+    // 번쩍임·뼈·털 곤두섬은 없다. 2026-12-17 사용자 결정(드래그 중 상태), 초안
+    const D = 2.5, SW = 2.2, HX = -1.5, HY = -2.5, Y = -8, SY = 1.2;
+    const sway = (t, lag = 0) => Math.sin((t / D) * TAU - lag);
+    const pose = (t) => {
+      const b = SW * sway(t, 0.25), l = SW * 0.8 * sway(t, 0.8), blink = t >= 1.62 && t < 1.8;
+      return {
+        sit: 1, sy: SY, sx: 0.94, y: Y, x: b, hx: HX - b / 0.94, hy: HY, tilt: -0.22 + 0.05 * sway(t, 0.25),
+        // 뒷다리는 엉덩이 아래로 곧게 늘어져 발끝이 아래를 향하고, 앞발은 가슴 앞에 웅크려 모은다
+        legs: [[-3.2 + l, 5.6], [0, 0], [-2.6 + l, 6.2], [0, 0]], footDown: 1,
+        arm: [4.5 + l * 0.3, -11], arm2: [2.2 + l * 0.3, -10.5],
+        tail: 0.9 * sway(t, 1.3), tailDown: 1,
+        ear: 0.3,
+        eye: blink ? "blink" : "open", look: [0, -1], mouth: "o",
+      };
+    };
+    return {
+      desc: `Picked up by the scruff, the ${S.id} hangs below its held head and sways gently; legs and tail trail, eyes look up, a small o mouth, a bead of sweat.`,
+      duration: D,
+      fps: 12,
+      loop: true,
+      center: true,
+      pose,
+      // 집힌 점: 정수리(귀 사이) 위 끝. 머리는 흔들리지 않으므로 모든 프레임에서 같다
+      grab: (A) => [Math.round(A.head[0]), Math.round(A.head[1] - S.head[1] * A.P.sy) - 3],
+      overBody: (g, t, C, A) => {
+        // 집혀 당겨진 목덜미 살: 정수리 위로 작게 솟은 꼭지(외곽선 포함)
+        const x = Math.round(A.head[0]), y = Math.round(A.head[1] - S.head[1] * A.P.sy);
+        g.set(x - 1, y - 3, C[0]), g.set(x, y - 3, C[0]);
+        g.set(x - 2, y - 2, C[0]), g.set(x - 1, y - 2, C[5]), g.set(x, y - 2, C[4]), g.set(x + 1, y - 2, C[0]);
+        g.set(x - 2, y - 1, C[0]), g.set(x - 1, y - 1, C[4]), g.set(x, y - 1, C[4]), g.set(x + 1, y - 1, C[3]), g.set(x + 2, y - 1, C[0]);
+        g.set(x - 1, y, C[4]), g.set(x, y, C[4]), g.set(x + 1, y, C[3]);
+      },
+      front: (p, t, C, A, P) => {
+        // 흔들림 선: 몸 아래쪽이 빠르게 지나갈 때 지나온 쪽에 짧은 호 두 줄
+        const vel = Math.cos((t / D) * TAU - 0.25);
+        if (Math.abs(vel) >= 0.55) {
+          const side = vel > 0 ? -1 : 1, [qx, qy, qrx] = A.haunch, n = Math.abs(vel) > 0.85 ? 2 : 1;
+          for (let j = 0; j < n; j++)
+            for (let yy = Math.round(qy - 4 + j * 2); yy <= Math.round(qy + 4 - j); yy++) {
+              const bend = Math.abs(yy - qy) * 0.35;
+              p.px(Math.round(qx + side * (qrx + 3 + j * 3 - bend)), yy, K3);
+            }
+        }
+        // 식은땀 한 방울: 머리 오른쪽 위
+        const hx = Math.round(A.head[0] + S.head[0] * A.P.sx + 3), hy = Math.round(A.head[1] - S.head[1] * 0.6 + Math.sin((t / D) * TAU * 2) * 0.6);
+        const DROP = SCREEN, EDGE = hex("#3b7bd4");
+        for (const [dx, dy, c] of [[0, -2, EDGE], [-1, -1, EDGE], [0, -1, DROP], [1, -1, EDGE], [-1, 0, EDGE], [0, 0, WHITE], [1, 0, DROP], [2, 0, EDGE], [-1, 1, EDGE], [0, 1, DROP], [1, 1, DROP], [2, 1, EDGE], [0, 2, EDGE], [1, 2, EDGE]]) p.px(hx + dx, hy + dy, c);
       },
     };
   },

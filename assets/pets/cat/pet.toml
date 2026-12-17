@@ -53,6 +53,7 @@ error = "error"
 glare = "glare"
 fight = "fight"
 shocked = "shocked"
+held = "held"           # 마우스로 집어 든 동안(드래그). 초안, 사용자 승인 전(2026-12-17)
 
 [fallback]   # 시트가 없는 상태는 base 시트에 이펙트를 얹는다(다른 펫을 쉽게 추가하기 위한 규칙)
 thinking = { base = "idle", overlay = "think-bubble" }

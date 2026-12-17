@@ -46,6 +46,8 @@ export const REST = {
   tail: 0, // 꼬리 흔들림(-1..1)
   tailUp: 0, // 꼬리를 세운다(0..1)
   tailPuff: 0, // 꼬리 털을 부풀린다(0..1)
+  tailDown: 0, // 1이면 꼬리가 아래로 늘어진다(held)
+  footDown: 0, // 1이면 뒷발 끝이 아래를 향한다(held, 매달린 발)
   ear: 0, // -1 젖힘 .. 0 .. 1 쫑긋
   eye: "open", look: [0, 0],
   mouth: "", // ""(종 기본) | "open" | "tongue" | "o" | "teeth" | "frown"
@@ -109,10 +111,11 @@ const fur = (C, u, v, dark = 0) => {
 };
 
 /** 두 점 사이 굵은 다리(관 모양). far면 어둡게. */
-function leg(g, C, a, b, r, far, sock) {
+function leg(g, C, a, b, r, far, sock, down = 0) {
   g.tube([a, b], r, (u, d) => (far ? (d > 0.6 && u > 0.3 ? C[2] : C[3]) : d > 0.55 && u > 0.2 ? C[3] : C[4]));
-  // 발: 조금 넓적한 타원, 가까운 발은 밝은 양말
-  oval(g, b[0] + r * 0.25, b[1], r * 1.3, r * 0.92, 0, (u, v) => (far ? C[3] : sock ? (v < -0.2 && u < 0.3 ? C[6] : C[5]) : v > 0.3 ? C[3] : C[4]));
+  // 발: 조금 넓적한 타원, 가까운 발은 밝은 양말. down이면(매달린 발) 발끝이 아래를 향해 세로로 길다
+  const [fx, fy, frx, fry] = down ? [b[0], b[1] + r * 0.3, r * 0.95, r * 1.25] : [b[0] + r * 0.25, b[1], r * 1.3, r * 0.92];
+  oval(g, fx, fy, frx, fry, 0, (u, v) => (far ? C[3] : sock ? (v < -0.2 && u < 0.3 ? C[6] : C[5]) : v > 0.3 ? C[3] : C[4]));
 }
 
 // ------------------------------------------------------------------ 몸
@@ -128,7 +131,7 @@ export function drawAnimal(g, C, S, pose) {
   // 꼬리(몸 뒤)
   tail(g, C, S, A, small);
   // 먼 다리
-  leg(g, C, A.legs[0][0], A.legs[0][1], lr, true);
+  leg(g, C, A.legs[0][0], A.legs[0][1], lr, true, false, P.footDown);
   leg(g, C, A.legs[1][0], A.legs[1][1], lr, true);
   // 몸통
   oval(g, bx, by, brx, bry, brot, (u, v) => {
@@ -150,7 +153,7 @@ export function drawAnimal(g, C, S, pose) {
   oval(g, qx, qy, qrx, qry, 0, (u, v) => fur(C, u, v));
   if (!small) rim(g, qx, qy, qrx, qry, 0, C[2], (x, y) => y < qy + qry * 0.6 && x > qx - qrx * 0.4);
   // 가까운 다리
-  leg(g, C, A.legs[2][0], A.legs[2][1], lr, false, S.socks);
+  leg(g, C, A.legs[2][0], A.legs[2][1], lr, false, S.socks, P.footDown);
   if (!small) rim(g, A.legs[3][0][0], A.legs[3][0][1] + 1, lr + 0.6, lr + 0.6, 0, C[2], (x, y) => y > A.legs[3][0][1]);
   leg(g, C, A.legs[3][0], A.legs[3][1], lr, false, S.socks);
   // 무늬(고양이 줄무늬): 등과 넓적다리 위에 짧은 세로 줄
@@ -191,6 +194,15 @@ export function drawAnimal(g, C, S, pose) {
 
 function tail(g, C, S, A, small) {
   const { P, k } = A, [tx, ty] = A.tail, w = P.tail, up = P.tailUp;
+  if (P.tailDown) {
+    // 들려 매달렸을 때(held): 꼬리가 뿌리에서 아래로 늘어지고 끝은 살짝 말려 오른다. w로 끝이 흔들린다
+    const pts = S.tail === "long"
+      ? [[tx, ty], [tx - 1.5 * k, ty + 3 * k], [tx - (2 - w) * k, ty + 6.5 * k], [tx - (1.5 - w * 2) * k, ty + 9.5 * k], [tx + (0.5 + w * 2.5) * k, ty + 11 * k], [tx + (2 + w * 2.5) * k, ty + 10 * k]]
+      : [[tx, ty], [tx - (1.5 - w * 0.4) * k, ty + 2.5 * k], [tx - (1.5 - w * 1.4) * k, ty + 5 * k]];
+    if (S.tail === "long") g.tube(pts, (u) => Math.max(0.6, 1.2 * k * (1 - u * 0.15)), (u, d) => (S.stripes && !small && ((u > 0.3 && u < 0.4) || (u > 0.62 && u < 0.72)) ? C[3] : d > 0.55 ? C[3] : C[4]));
+    else g.tube(pts, (u) => (1.7 - u * 0.6) * k, (u, d) => (u > 0.75 ? C[5] : d > 0.55 ? C[3] : C[4]));
+    return;
+  }
   if (S.tail === "long") {
     // 고양이: 위로 휘어 오른 긴 꼬리, 끝이 살랑인다
     const pts = [
