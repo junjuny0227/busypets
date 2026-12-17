@@ -104,6 +104,7 @@ fn menu_order_matches_spec() {
     let update = UpdateInfo {
         version: "0.2.0".into(),
         url: "https://github.com/junjuny0227/busypets/releases/tag/v0.2.0".into(),
+        staged: None,
     };
     let model = build_menu(
         &conflict_snapshot(),
@@ -152,6 +153,35 @@ fn menu_order_matches_spec() {
     // 새 버전이 없으면 그 행도 없다.
     let plain = ko(&conflict_snapshot());
     assert!(!plain.items.iter().any(|i| kind(i) == "OpenUpdate"));
+}
+
+/// 받아서 검증까지 끝난 새 버전은 같은 자리에서 "설치 후 다시 시작"이 된다(계획 5 Task 4a).
+#[test]
+fn staged_update_offers_install_and_restart() {
+    let update = UpdateInfo {
+        version: "0.2.0".into(),
+        url: "https://github.com/junjuny0227/busypets/releases/tag/v0.2.0".into(),
+        staged: Some("/tmp/updates/0.2.0/unpacked/busypets.app".into()),
+    };
+    for (lang, label) in [
+        (Lang::Ko, "새 버전 0.2.0 설치 후 다시 시작"),
+        (Lang::En, "Install version 0.2.0 and restart"),
+    ] {
+        let model = build_menu(
+            &conflict_snapshot(),
+            &AppConfig::default(),
+            &ui(),
+            Some(&update),
+            NOW,
+            lang,
+        );
+        let kinds: Vec<String> = model.items.iter().map(kind).collect();
+        assert!(kinds.contains(&"InstallUpdate".to_string()));
+        assert!(!kinds.contains(&"OpenUpdate".to_string()));
+        assert!(model.items.iter().any(
+            |i| matches!(i, MenuItem::Action { id: MenuId::InstallUpdate, label: l, .. } if l == label)
+        ));
+    }
 }
 
 #[test]
@@ -543,6 +573,7 @@ fn menu_ids_round_trip_through_keys() {
         MenuId::Dnd30,
         MenuId::OpenSettings,
         MenuId::OpenUpdate,
+        MenuId::InstallUpdate,
         MenuId::Quit,
     ];
     for id in ids {
@@ -656,6 +687,7 @@ fn moved_items_are_not_in_the_menu() {
     let update = UpdateInfo {
         version: "0.2.0".into(),
         url: "https://github.com/junjuny0227/busypets/releases/tag/v0.2.0".into(),
+        staged: None,
     };
     let model = build_menu(
         &conflict_snapshot(),

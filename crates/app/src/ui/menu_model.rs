@@ -34,11 +34,15 @@ pub enum LoginState {
     NeedsApproval,
 }
 
-/// 새 버전 정보(Task 10).
+/// 새 버전 정보(Task 10, 계획 5 Task 4a).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct UpdateInfo {
     pub version: String,
+    /// 릴리스 페이지.
     pub url: String,
+    /// 받아서 서명·번들 검사를 마친 새 `.app`(데이터 폴더 안). 있으면 메뉴가 "설치 후 다시 시작"이 된다.
+    /// 없으면(스스로 바꿀 수 없는 자리, 받기·검증 실패) 릴리스 페이지 안내만 한다.
+    pub staged: Option<std::path::PathBuf>,
 }
 
 /// 에이전트 한 줄(첫 실행 알림, 설정 창 에이전트 탭). `installed`는 설정 창을 열 때와 탭을 바꿀 때 연결부
@@ -63,6 +67,8 @@ pub enum MenuId {
     /// 설정 창을 연다(⌘,).
     OpenSettings,
     OpenUpdate,
+    /// 준비한 새 버전을 설치하고 다시 시작한다.
+    InstallUpdate,
     Quit,
 }
 
@@ -74,6 +80,7 @@ impl MenuId {
             MenuId::Dnd30 => "dnd30".into(),
             MenuId::OpenSettings => "open-settings".into(),
             MenuId::OpenUpdate => "open-update".into(),
+            MenuId::InstallUpdate => "install-update".into(),
             MenuId::Quit => "quit".into(),
         }
     }
@@ -85,6 +92,7 @@ impl MenuId {
             "dnd30" => MenuId::Dnd30,
             "open-settings" => MenuId::OpenSettings,
             "open-update" => MenuId::OpenUpdate,
+            "install-update" => MenuId::InstallUpdate,
             "quit" => MenuId::Quit,
             _ => return None,
         })
@@ -288,9 +296,14 @@ pub fn build_menu(
 
     // 4. 새 버전, 설정, 종료
     if let Some(u) = update {
+        let (id, msg) = if u.staged.is_some() {
+            (MenuId::InstallUpdate, Msg::UpdateInstall)
+        } else {
+            (MenuId::OpenUpdate, Msg::UpdateAvailable)
+        };
         items.push(MenuItem::Action {
-            id: MenuId::OpenUpdate,
-            label: fill(t(Msg::UpdateAvailable), &[("version", &u.version)]),
+            id,
+            label: fill(t(msg), &[("version", &u.version)]),
             enabled: true,
         });
     }

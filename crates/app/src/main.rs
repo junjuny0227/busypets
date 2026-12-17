@@ -39,6 +39,11 @@ fn main() -> ExitCode {
         Ok(Command::App) => busypets::app::run(),
         #[cfg(not(target_os = "macos"))]
         Ok(Command::App) => serve(),
+        Ok(Command::FinishUpdate {
+            pid,
+            staged,
+            target,
+        }) => busypets::update::install::finish_update(pid, &staged, &target),
         Ok(Command::Serve) => serve(),
         Ok(Command::Status) => status(),
         Ok(Command::Help) => {

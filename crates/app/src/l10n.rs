@@ -89,6 +89,8 @@ pub enum Msg {
     ConflictWarnings,
     LoginItem,
     UpdateAvailable,
+    UpdateInstall,
+    UpdateInstallFailed,
     Settings,
     Quit,
     NoteCodex,
@@ -131,7 +133,7 @@ pub enum Msg {
 
 impl Msg {
     /// 모든 문구(테스트가 두 언어를 함께 확인한다).
-    pub const ALL: [Msg; 77] = [
+    pub const ALL: [Msg; 79] = [
         Msg::ConfigError,
         Msg::WarnedAgo,
         Msg::WarnedJustNow,
@@ -171,6 +173,8 @@ impl Msg {
         Msg::ConflictWarnings,
         Msg::LoginItem,
         Msg::UpdateAvailable,
+        Msg::UpdateInstall,
+        Msg::UpdateInstallFailed,
         Msg::Settings,
         Msg::Quit,
         Msg::NoteCodex,
@@ -266,6 +270,14 @@ pub fn tr(msg: Msg, lang: Lang) -> &'static str {
         ),
         Msg::LoginItem => ("로그인 시 실행", "Open at login"),
         Msg::UpdateAvailable => ("새 버전 {version} 있음", "New version {version} available"),
+        Msg::UpdateInstall => (
+            "새 버전 {version} 설치 후 다시 시작",
+            "Install version {version} and restart",
+        ),
+        Msg::UpdateInstallFailed => (
+            "새 버전을 설치하지 못했습니다",
+            "Couldn't install the new version",
+        ),
         Msg::Settings => ("설정…", "Settings…"),
         Msg::Quit => ("종료", "Quit"),
         Msg::NoteCodex => (
@@ -360,7 +372,7 @@ in System Settings › Privacy & Security.",
         Msg::TabGeneral => ("일반", "General"),
         Msg::TabAgents => ("에이전트", "Agents"),
         Msg::TabAdvanced => ("고급", "Advanced"),
-        Msg::UpdateCheck => ("새 버전 자동 확인", "Check for updates automatically"),
+        Msg::UpdateCheck => ("업데이트 자동 확인", "Check for updates automatically"),
         Msg::LoginApprovalNote => (
             "시스템 설정 › 일반 › 로그인 항목에서 허용해 주세요",
             "Allow it in System Settings › General › Login Items",
