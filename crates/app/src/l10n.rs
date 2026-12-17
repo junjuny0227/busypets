@@ -67,8 +67,6 @@ pub enum Msg {
     StateConflictLevel,
     PetType,
     PetSlime,
-    PetCat,
-    PetDog,
     PetSize,
     TextSize,
     SizeSmall,
@@ -87,9 +85,12 @@ pub enum Msg {
     Dnd30,
     DndLeft,
     NameTags,
+    TagBranch,
     ConflictWarnings,
     LoginItem,
     UpdateAvailable,
+    UpdateInstall,
+    UpdateInstallFailed,
     Settings,
     Quit,
     NoteCodex,
@@ -132,7 +133,7 @@ pub enum Msg {
 
 impl Msg {
     /// 모든 문구(테스트가 두 언어를 함께 확인한다).
-    pub const ALL: [Msg; 78] = [
+    pub const ALL: [Msg; 79] = [
         Msg::ConfigError,
         Msg::WarnedAgo,
         Msg::WarnedJustNow,
@@ -150,8 +151,6 @@ impl Msg {
         Msg::StateConflictLevel,
         Msg::PetType,
         Msg::PetSlime,
-        Msg::PetCat,
-        Msg::PetDog,
         Msg::PetSize,
         Msg::TextSize,
         Msg::SizeSmall,
@@ -170,9 +169,12 @@ impl Msg {
         Msg::Dnd30,
         Msg::DndLeft,
         Msg::NameTags,
+        Msg::TagBranch,
         Msg::ConflictWarnings,
         Msg::LoginItem,
         Msg::UpdateAvailable,
+        Msg::UpdateInstall,
+        Msg::UpdateInstallFailed,
         Msg::Settings,
         Msg::Quit,
         Msg::NoteCodex,
@@ -237,8 +239,6 @@ pub fn tr(msg: Msg, lang: Lang) -> &'static str {
         Msg::StateConflictLevel => ("충돌 ({level}단계)", "Conflict (level {level})"),
         Msg::PetType => ("펫 종류", "Pet type"),
         Msg::PetSlime => ("슬라임", "Slime"),
-        Msg::PetCat => ("고양이", "Cat"),
-        Msg::PetDog => ("강아지", "Dog"),
         Msg::PetSize => ("펫 크기", "Pet size"),
         Msg::TextSize => ("글자 크기", "Text size"),
         Msg::SizeSmall => ("작게", "Small"),
@@ -263,12 +263,21 @@ pub fn tr(msg: Msg, lang: Lang) -> &'static str {
             "Do not disturb · {min} min left",
         ),
         Msg::NameTags => ("이름표 표시", "Show name tags"),
+        Msg::TagBranch => ("이름표에 브랜치 표시", "Show branch in name tags"),
         Msg::ConflictWarnings => (
             "에이전트에게 충돌 경고 보내기",
             "Send conflict warnings to agents",
         ),
         Msg::LoginItem => ("로그인 시 실행", "Open at login"),
         Msg::UpdateAvailable => ("새 버전 {version} 있음", "New version {version} available"),
+        Msg::UpdateInstall => (
+            "새 버전 {version} 설치 후 다시 시작",
+            "Install version {version} and restart",
+        ),
+        Msg::UpdateInstallFailed => (
+            "새 버전을 설치하지 못했습니다",
+            "Couldn't install the new version",
+        ),
         Msg::Settings => ("설정…", "Settings…"),
         Msg::Quit => ("종료", "Quit"),
         Msg::NoteCodex => (
@@ -363,7 +372,7 @@ in System Settings › Privacy & Security.",
         Msg::TabGeneral => ("일반", "General"),
         Msg::TabAgents => ("에이전트", "Agents"),
         Msg::TabAdvanced => ("고급", "Advanced"),
-        Msg::UpdateCheck => ("새 버전 자동 확인", "Check for updates automatically"),
+        Msg::UpdateCheck => ("업데이트 자동 확인", "Check for updates automatically"),
         Msg::LoginApprovalNote => (
             "시스템 설정 › 일반 › 로그인 항목에서 허용해 주세요",
             "Allow it in System Settings › General › Login Items",
@@ -429,7 +438,7 @@ pub fn size_label(step: SizeStep, lang: Lang) -> &'static str {
     )
 }
 
-/// 상태 이름 문구(메뉴와 말풍선이 같이 쓴다).
+/// 상태 이름 문구(메뉴 세션 행).
 pub fn state_msg(state: PetState) -> Msg {
     match state {
         PetState::Idle => Msg::StateIdle,

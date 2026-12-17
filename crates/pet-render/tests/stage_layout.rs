@@ -6,7 +6,9 @@ use pet_core::event::{AgentId, SessionKey};
 use pet_core::session::{PetState, SessionInfo};
 use pet_core::view::{SessionView, Snapshot};
 use pet_core::warning::ConflictView;
-use pet_render::stage::{AnimSet, MIN_PET_GAP_PT, PET_W_PX, Sprite, Stage};
+use pet_render::stage::{
+    AnimSet, IDLE_EVENT_MIN_MS, MIN_PET_GAP_PT, PET_W_PX, Sprite, Stage, WANDER_PT, free_spot,
+};
 use pet_render::{PetAnim, load_effects, load_pack};
 
 const STEP_MS: u64 = 10;
@@ -98,7 +100,8 @@ fn pet_w() -> f64 {
 }
 
 #[test]
-fn pets_spread_evenly_and_stably() {
+fn new_pets_take_free_spots_and_never_push_others() {
+    // 정해진 자리가 없다(2026-12-17 사용자 결정): 새 펫은 세션 키 순으로 가장 넓은 빈틈 가운데에 들어선다.
     let ids = ["a", "b", "c"];
     let mut st = stage(1200);
     st.update(
@@ -111,9 +114,9 @@ fn pets_spread_evenly_and_stably() {
     st.step(0);
     run(&mut st, 0, SETTLE_MS, |_, _| {});
     let sp = st.sprites();
-    for (id, want) in [("a", 200.0), ("b", 600.0), ("c", 1000.0)] {
+    for (id, want) in [("a", 600.0), ("b", 300.0), ("c", 900.0)] {
         let x = sprite(&sp, id).x;
-        assert!((x - want).abs() < 1.0, "{id}: {x} != {want}");
+        assert!((x - want).abs() < 1e-6, "{id}: {x} != {want}");
     }
 
     // 순서를 섞은 snapshot에도 같은 자리.
@@ -150,6 +153,30 @@ fn pets_spread_evenly_and_stably() {
     for id in ids {
         assert_eq!(sprite(&sp, id).x, sprite(&sp3, id).x);
     }
+
+    // 넷째 펫: 틈(0–300, 300–600, …)이 모두 같으면 왼쪽 틈 가운데. 있던 펫은 밀려나지 않는다(첫 산책 8초 전까지
+    // 제자리).
+    let mut views: Vec<SessionView> = ids.iter().map(|i| view(i, PetState::Idle)).collect();
+    views.push(view("d", PetState::Idle));
+    st.update(&snap(views, vec![]), SETTLE_MS + STEP_MS);
+    run(&mut st, SETTLE_MS + STEP_MS, 7_000, |st, _| {
+        let sp4 = st.sprites();
+        for id in ids {
+            assert_eq!(sprite(&sp4, id).x, sprite(&sp, id).x, "{id}가 밀렸다");
+        }
+        assert!((sprite(&sp4, "d").x - 150.0).abs() < 1e-6);
+    });
+}
+
+#[test]
+fn free_spot_is_the_middle_of_the_widest_gap() {
+    assert_eq!(free_spot(&[], 800.0, 40.0), 400.0);
+    assert_eq!(free_spot(&[400.0], 800.0, 40.0), 200.0);
+    assert_eq!(free_spot(&[200.0, 400.0], 800.0, 40.0), 600.0);
+    // 끝 틈이 가장 넓어도 띠 안쪽(반폭)으로 맞춘다.
+    assert_eq!(free_spot(&[30.0, 40.0], 100.0, 40.0), 60.0);
+    // 띠가 펫보다 좁으면 가운데.
+    assert_eq!(free_spot(&[10.0], 50.0, 40.0), 25.0);
 }
 
 #[test]
@@ -235,7 +262,7 @@ fn waiting_pet_walks_toward_cursor_within_band() {
     assert!(c.x > 820.0, "띠 끝까지 가지 않았다: {}", c.x);
     assert_eq!(c.anim, PetAnim::Waiting, "멈추면 waiting");
 
-    // 가운데 펫이 기다리면 가는 길의 오른쪽 펫과 겹치지 않고 그 옆에서 멈춘다.
+    // 가운데 펫(a 450, 왼쪽 b 225, 오른쪽 c 675)이 기다리면 가는 길의 오른쪽 펫과 겹치지 않고 그 옆에서 멈춘다.
     let mut st = stage(band);
     st.update(
         &snap(
@@ -249,8 +276,8 @@ fn waiting_pet_walks_toward_cursor_within_band() {
     st.update(
         &snap(
             vec![
-                view("a", PetState::Idle),
-                view("b", PetState::Waiting),
+                view("a", PetState::Waiting),
+                view("b", PetState::Idle),
                 view("c", PetState::Idle),
             ],
             vec![],
@@ -258,32 +285,33 @@ fn waiting_pet_walks_toward_cursor_within_band() {
         now,
     );
     let mut walked = false;
-    now = run(&mut st, now, now + 15_000, |st, _| {
+    now = run(&mut st, now, now + 6_000, |st, _| {
         let sp = st.sprites();
         let (a, b, c) = (sprite(&sp, "a"), sprite(&sp, "b"), sprite(&sp, "c"));
         assert!(
-            c.x - b.x >= pet_w() + MIN_PET_GAP_PT - 1e-6,
-            "겹침: b {} c {}",
-            b.x,
+            c.x - a.x >= pet_w() + MIN_PET_GAP_PT - 1e-6,
+            "겹침: a {} c {}",
+            a.x,
             c.x
         );
-        assert!(b.x - a.x >= pet_w() + MIN_PET_GAP_PT - 1e-6);
-        if b.anim == PetAnim::Walk {
+        assert!(a.x - b.x >= pet_w() + MIN_PET_GAP_PT - 1e-6);
+        if a.anim == PetAnim::Walk {
             walked = true;
             assert!(
-                b.overlays.iter().any(|o| o.0 == "exclaim"),
+                a.overlays.iter().any(|o| o.0 == "exclaim"),
                 "걷는 동안 exclaim"
             );
         }
     });
     assert!(walked);
     let sp = st.sprites();
-    let (b, c) = (sprite(&sp, "b"), sprite(&sp, "c"));
-    assert!((c.x - b.x - (pet_w() + MIN_PET_GAP_PT)).abs() < 1e-6);
-    assert_eq!(b.anim, PetAnim::Waiting);
-    assert!(!b.flip, "오른쪽으로 걸었다");
+    let (a, c) = (sprite(&sp, "a"), sprite(&sp, "c"));
+    assert!((c.x - a.x - (pet_w() + MIN_PET_GAP_PT)).abs() < 1e-6);
+    assert_eq!(a.anim, PetAnim::Waiting);
+    assert!(!a.flip, "오른쪽으로 걸었다");
 
-    // 대기가 끝나면 기본 자리로 돌아간다.
+    // 대기가 끝나면 그 자리에 머문다(정해진 자리가 없다, 2026-12-17 사용자 결정). 다음 산책은 8초 뒤부터다.
+    let stopped = a.x;
     st.update(
         &snap(
             ids.iter().map(|i| view(i, PetState::Idle)).collect(),
@@ -291,12 +319,14 @@ fn waiting_pet_walks_toward_cursor_within_band() {
         ),
         now,
     );
-    run(&mut st, now, now + 10_000, |_, _| {});
-    assert!((sprite(&st.sprites(), "b").x - 450.0).abs() < 1e-6);
+    run(&mut st, now, now + 7_000, |st, _| {
+        assert_eq!(sprite(&st.sprites(), "a").x, stopped, "돌아가지 않는다");
+    });
 }
 
 #[test]
 fn conflict_pair_meets_in_middle_facing_each_other() {
+    // 자리: a 600, b 300, c 900. a와 c가 둘의 가운데(750)에서 만난다.
     let ids = ["a", "b", "c"];
     let mut st = stage(1200);
     st.update(
@@ -307,30 +337,30 @@ fn conflict_pair_meets_in_middle_facing_each_other() {
         0,
     );
     let now = run(&mut st, 0, SETTLE_MS, |_, _| {});
-    let (ha, hb) = (200.0, 600.0);
+    let (xa, xc) = (600.0, 900.0);
     st.update(
         &snap(
             vec![
                 view("a", PetState::Conflict { level: 1 }),
-                view("b", PetState::Conflict { level: 1 }),
-                view("c", PetState::Idle),
+                view("b", PetState::Idle),
+                view("c", PetState::Conflict { level: 1 }),
             ],
-            vec![conflict("a", "b", 1)],
+            vec![conflict("a", "c", 1)],
         ),
         now,
     );
     run(&mut st, now, now + 10_000, |_, _| {});
     let sp = st.sprites();
-    let (a, b) = (sprite(&sp, "a"), sprite(&sp, "b"));
-    assert!(((a.x + b.x) / 2.0 - (ha + hb) / 2.0).abs() < 1e-6);
-    assert!(a.x < b.x && b.x - a.x < hb - ha, "가까이 왔다");
+    let (a, c) = (sprite(&sp, "a"), sprite(&sp, "c"));
+    assert!(((a.x + c.x) / 2.0 - (xa + xc) / 2.0).abs() < 1e-6);
+    assert!(a.x < c.x && c.x - a.x < xc - xa, "가까이 왔다");
     assert!(!a.flip, "왼쪽 펫은 오른쪽을 본다");
-    assert!(b.flip, "오른쪽 펫은 왼쪽을 본다");
+    assert!(c.flip, "오른쪽 펫은 왼쪽을 본다");
     assert_eq!(a.anim, PetAnim::Glare);
-    assert_eq!(b.anim, PetAnim::Glare);
+    assert_eq!(c.anim, PetAnim::Glare);
     assert!(
-        (sprite(&sp, "c").x - 1000.0).abs() <= 40.0 + 1e-6,
-        "c는 자리 근처"
+        (sprite(&sp, "b").x - 300.0).abs() <= WANDER_PT + 1e-6,
+        "b는 자리 근처"
     );
 
     // 한 펫이 여러 충돌에 걸리면 가장 높은 단계의 상대에게만 간다.
@@ -346,25 +376,60 @@ fn conflict_pair_meets_in_middle_facing_each_other() {
     st.update(
         &snap(
             vec![
-                view("a", PetState::Conflict { level: 1 }),
-                view("b", PetState::Conflict { level: 2 }),
+                view("a", PetState::Conflict { level: 2 }),
+                view("b", PetState::Conflict { level: 1 }),
                 view("c", PetState::Conflict { level: 2 }),
             ],
-            vec![conflict("a", "b", 1), conflict("b", "c", 2)],
+            vec![conflict("a", "b", 1), conflict("a", "c", 2)],
         ),
         now,
     );
     run(&mut st, now, now + 10_000, |_, _| {});
     let sp = st.sprites();
     let (a, b, c) = (sprite(&sp, "a"), sprite(&sp, "b"), sprite(&sp, "c"));
-    assert!(((b.x + c.x) / 2.0 - 800.0).abs() < 1e-6, "b는 c에게 간다");
-    assert!((a.x - 200.0).abs() < 1e-6, "a는 자리에 남는다");
-    assert_eq!((b.anim, c.anim), (PetAnim::Fight, PetAnim::Fight));
-    assert!(!b.flip && c.flip);
+    assert!(((a.x + c.x) / 2.0 - 750.0).abs() < 1e-6, "a는 c에게 간다");
+    assert!((b.x - 300.0).abs() < 1e-6, "b는 선 자리에 남는다");
+    assert_eq!((a.anim, c.anim), (PetAnim::Fight, PetAnim::Fight));
+    assert!(!a.flip && c.flip);
+}
+
+/// 정해진 자리가 없어 충돌한 두 펫 사이에 다른 펫이 서 있을 수 있다: 쌍은 그 펫을 지나쳐 가운데에서 만난다.
+#[test]
+fn conflict_pair_meets_past_a_pet_in_between() {
+    // a 600(가운데), b 300, c 900. b와 c가 a 자리(600)에서 만난다.
+    let ids = ["a", "b", "c"];
+    let mut st = stage(1200);
+    st.update(
+        &snap(
+            ids.iter().map(|i| view(i, PetState::Typing)).collect(),
+            vec![],
+        ),
+        0,
+    );
+    let now = run(&mut st, 0, SETTLE_MS, |_, _| {});
+    st.update(
+        &snap(
+            vec![
+                view("a", PetState::Typing),
+                view("b", PetState::Conflict { level: 3 }),
+                view("c", PetState::Conflict { level: 3 }),
+            ],
+            vec![conflict("b", "c", 3)],
+        ),
+        now,
+    );
+    run(&mut st, now, now + 10_000, |_, _| {});
+    let sp = st.sprites();
+    let (a, b, c) = (sprite(&sp, "a"), sprite(&sp, "b"), sprite(&sp, "c"));
+    assert!(((b.x + c.x) / 2.0 - 600.0).abs() < 1e-6, "{} {}", b.x, c.x);
+    assert!((c.x - b.x - 56.0 * 2.0).abs() < 1e-6);
+    assert_eq!((b.anim, c.anim), (PetAnim::Shocked, PetAnim::Shocked));
+    assert_eq!(a.x, 600.0, "사이의 펫은 밀리지 않는다");
 }
 
 #[test]
-fn conflict_resolution_returns_home() {
+fn conflict_resolution_stays_where_the_scene_was() {
+    // a 600, b 300: 2단계 장면은 가운데 450에서 88pt(44px × 2) 떨어져 선다.
     let ids = ["a", "b"];
     let mut st = stage(1200);
     st.update(
@@ -385,7 +450,12 @@ fn conflict_resolution_returns_home() {
         now,
     );
     let now = run(&mut st, now, now + 10_000, |_, _| {});
-    assert!((sprite(&st.sprites(), "a").x - 300.0).abs() > 50.0);
+    let sp = st.sprites();
+    let (a, b) = (sprite(&sp, "a").x, sprite(&sp, "b").x);
+    assert!(
+        (a - 494.0).abs() < 1e-6 && (b - 406.0).abs() < 1e-6,
+        "{a} {b}"
+    );
     st.update(
         &snap(
             ids.iter().map(|i| view(i, PetState::Idle)).collect(),
@@ -393,12 +463,113 @@ fn conflict_resolution_returns_home() {
         ),
         now,
     );
-    run(&mut st, now, now + 10_000, |_, _| {});
+    // 장면이 끝나도 돌아가지 않는다(다음 산책은 8초 뒤부터).
+    run(&mut st, now, now + 7_000, |st, _| {
+        let sp = st.sprites();
+        assert_eq!((sprite(&sp, "a").x, sprite(&sp, "b").x), (a, b));
+    });
     let sp = st.sprites();
-    assert!((sprite(&sp, "a").x - 300.0).abs() < 1e-6);
-    assert!((sprite(&sp, "b").x - 900.0).abs() < 1e-6);
     assert_eq!(sprite(&sp, "a").anim, PetAnim::Idle);
     assert!(sprite(&sp, "a").overlays.is_empty());
+}
+
+/// 산책(2026-12-17 사용자 결정): Idle 펫은 띠 안에서, 서로 겹치지 않게, 지금 자리에서 가까운 곳으로 가끔 걷는다.
+/// 산책과 idle-hop 사이는 8–20초이고, 무대 난수는 세션 키로 시드해 같은 입력이면 같은 길을 걷는다.
+#[test]
+fn idle_pets_wander_inside_band_with_gaps_and_deterministically() {
+    let band = 800u32;
+    let ids = ["a", "b", "c", "d"];
+    let trace = || {
+        let mut st = stage(band);
+        st.update(
+            &snap(
+                ids.iter().map(|i| view(i, PetState::Idle)).collect(),
+                vec![],
+            ),
+            0,
+        );
+        let mut path: Vec<Vec<f64>> = Vec::new();
+        // 펫마다 마지막으로 선 자리, 마지막 산책을 시작한 시각, 걷는 중인지.
+        let mut rest: Vec<f64> = vec![f64::NAN; ids.len()];
+        let mut started: Vec<Option<u64>> = vec![None; ids.len()];
+        let mut was_walking = vec![false; ids.len()];
+        let mut walks = vec![0; ids.len()];
+        run(&mut st, 0, 180_000, |st, t| {
+            let sp = st.sprites();
+            let xs: Vec<f64> = ids.iter().map(|i| sprite(&sp, i).x).collect();
+            for (n, x) in xs.iter().enumerate() {
+                assert!(
+                    *x >= pet_w() / 2.0 - 1e-6 && *x <= band as f64 - pet_w() / 2.0 + 1e-6,
+                    "띠 밖: {x}"
+                );
+                for y in &xs[n + 1..] {
+                    assert!(
+                        (x - y).abs() >= pet_w() + MIN_PET_GAP_PT - 1e-6,
+                        "겹침 {x} {y} at {t}"
+                    );
+                }
+                let walking = sprite(&sp, ids[n]).anim == PetAnim::Walk;
+                if walking && !was_walking[n] {
+                    // 산책 사이는 Idle 행동 최소 간격 이상이다(지금보다 자주 깨우지 않는다).
+                    if let Some(s0) = started[n] {
+                        assert!(t - s0 >= IDLE_EVENT_MIN_MS, "{t} {s0}");
+                    }
+                    started[n] = Some(t);
+                }
+                if !walking && was_walking[n] {
+                    // 한 번 산책은 가까운 곳까지다.
+                    assert!(
+                        (x - rest[n]).abs() <= WANDER_PT + 1e-6,
+                        "{} -> {x}",
+                        rest[n]
+                    );
+                    walks[n] += 1;
+                }
+                if !walking {
+                    rest[n] = *x;
+                }
+                was_walking[n] = walking;
+            }
+            path.push(xs);
+        });
+        (path, walks)
+    };
+    let (p1, walks) = trace();
+    assert!(
+        walks.iter().all(|w| *w >= 1),
+        "모두 한 번은 걸었다 {walks:?}"
+    );
+    let (p2, _) = trace();
+    assert_eq!(p1, p2, "같은 입력이면 같은 길");
+}
+
+/// 놓은 Idle 펫은 내려앉은 자리에 머물다가 거기서 산책을 이어 간다(옛 자리로 걸어 돌아가지 않는다).
+#[test]
+fn dropped_idle_pet_stays_and_wanders_from_there() {
+    let mut st = stage(1200);
+    st.update(&snap(vec![view("a", PetState::Idle)], vec![]), 0);
+    let now = run(&mut st, 0, SETTLE_MS, |_, _| {});
+    let start = sprite(&st.sprites(), "a").clone();
+    assert!((start.x - 600.0).abs() < 1e-6);
+    st.grab(&key("a"), (start.x, start.y - 10.0), now);
+    st.drag_to(&key("a"), (1000.0, start.y - 70.0));
+    st.release(&key("a"), now);
+    let now = run(&mut st, now, now + 1_000, |_, _| {});
+    let landed = sprite(&st.sprites(), "a").x;
+    assert!((landed - 1000.0).abs() < 1e-6);
+    let mut rests = vec![landed];
+    run(&mut st, now, now + 120_000, |st, _| {
+        let s = sprite(&st.sprites(), "a").clone();
+        if s.anim != PetAnim::Walk && (s.x - rests[rests.len() - 1]).abs() > 1e-9 {
+            rests.push(s.x);
+        }
+    });
+    assert!(rests.len() >= 3, "산책을 이어 간다 {rests:?}");
+    for w in rests.windows(2) {
+        assert!((w[1] - w[0]).abs() <= WANDER_PT + 1e-6, "{rests:?}");
+    }
+    // 첫 산책은 놓은 자리에서 시작하고 옛 자리(600)로 가지 않는다.
+    assert!((rests[1] - 600.0).abs() > (landed - 600.0).abs() - WANDER_PT - 1e-6);
 }
 
 /// Galmuri11 12px 이름표와 비슷한 폭(영문 8px, 그 밖 12px, 여백·점 17px, 높이 16px).

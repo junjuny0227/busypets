@@ -1,15 +1,13 @@
-//! 오버레이 판정 로직(계획 4 Task 7). 창 없이 띠 계산, 클릭 통과, hover 말풍선만 본다.
+//! 오버레이 판정 로직(계획 4 Task 7). 창 없이 띠 계산, 클릭 통과, 이름표 글만 본다.
 
-use busypets::l10n::{Lang, state_msg, tr};
 use busypets::platform::BandGeometry;
 use busypets::ui::overlay_view::{
-    BUBBLE_MAX_LINES, BandMetrics, HOVER_DELAY_MS, HoverChange, Pointer, ScreenInfo, SheetPlan,
-    SheetSlot, WAKE_SLACK_MS, Wake, band_height_pt, band_metrics, bottom_band, bubble_lines,
-    bubble_place, pet_sheet_plan, state_label,
+    BandMetrics, Pointer, ScreenInfo, SheetPlan, SheetSlot, WAKE_SLACK_MS, Wake, band_height_pt,
+    band_metrics, bottom_band, branch_tags, lift_room_pt, pet_sheet_plan, tag_with_branch,
 };
 use pet_core::event::{AgentId, SessionKey};
 use pet_core::session::PetState;
-use pet_core::view::SessionView;
+use pet_core::view::{SessionView, Snapshot};
 use pet_render::{BodyMask, PetAnim, Placed, Rect, SheetMeta};
 
 const SF: f64 = 2.0;
@@ -70,9 +68,6 @@ fn placed<'a>(k: &SessionKey, mask: &'a BodyMask, meta: &'a SheetMeta) -> Placed
 const BODY: (f64, f64) = (100.0, 172.0);
 const GLOW: (f64, f64) = (93.0, 165.0);
 const EMPTY: (f64, f64) = (400.0, 100.0);
-/// 말풍선 사각형(x, y, 폭, 높이 pt)과 그 안의 점.
-const BUBBLE: (f64, f64, f64, f64) = (60.0, 40.0, 80.0, 60.0);
-const ON_BUBBLE: (f64, f64) = (100.0, 70.0);
 
 fn screen(x: f64, y: f64, w: f64, h: f64, scale_factor: f64) -> ScreenInfo {
     ScreenInfo {
@@ -124,27 +119,20 @@ fn band_follows_primary_change() {
 }
 
 #[test]
-fn click_through_only_over_body_or_bubble() {
+fn click_through_only_over_body() {
     let (k, m, mt) = (key("a"), mask(), meta());
     let pets = [placed(&k, &m, &mt)];
     let mut p = Pointer::new();
-    let at = |p: &mut Pointer, xy: (f64, f64), now| p.on_cursor(&pets, Some(xy), SF, now);
-
-    assert!(at(&mut p, BODY, 0).accepts_mouse, "몸 위");
-    assert!(!at(&mut p, GLOW, 10).accepts_mouse, "glow 위");
-    assert!(!at(&mut p, EMPTY, 20).accepts_mouse, "빈 곳");
-
-    // 말풍선을 띄운다(몸 위 400ms).
-    at(&mut p, BODY, 100);
-    assert_eq!(at(&mut p, BODY, 500).hover, HoverChange::Show(k.clone()));
-    p.set_bubble_rect(Some(BUBBLE));
-    assert!(at(&mut p, ON_BUBBLE, 520).accepts_mouse, "말풍선 위");
-    assert_eq!(
-        p.on_click(&pets, ON_BUBBLE.0, ON_BUBBLE.1, SF),
-        Some(k.clone())
-    );
+    assert!(p.on_cursor(&pets, Some(BODY), SF), "몸 위");
+    assert!(!p.on_cursor(&pets, Some(GLOW), SF), "glow 위");
+    assert!(!p.on_cursor(&pets, Some(EMPTY), SF), "빈 곳");
+    assert!(!p.accepts());
     assert_eq!(p.on_click(&pets, BODY.0, BODY.1, SF), Some(k.clone()));
     assert_eq!(p.on_click(&pets, GLOW.0, GLOW.1, SF), None);
+    // 몸 위에 오래 머물러도 클릭 통과만 정한다(2026-12-17 호버 말풍선을 뺐다).
+    for _ in 0..10 {
+        assert!(p.on_cursor(&pets, Some(BODY), SF));
+    }
 }
 
 #[test]
@@ -152,132 +140,12 @@ fn outside_band_is_not_hit() {
     let (k, m, mt) = (key("a"), mask(), meta());
     let pets = [placed(&k, &m, &mt)];
     let mut p = Pointer::new();
-    assert!(p.on_cursor(&pets, Some(BODY), SF, 0).accepts_mouse);
+    assert!(p.on_cursor(&pets, Some(BODY), SF));
     // 띠 밖(커서 폴링이 None을 준다)이면 클릭을 받지 않는다.
-    let out = p.on_cursor(&pets, None, SF, 10);
-    assert!(!out.accepts_mouse);
+    assert!(!p.on_cursor(&pets, None, SF));
     assert!(!p.accepts());
     // 띠 좌표 밖(음수 y)도 맞지 않는다.
-    assert!(
-        !p.on_cursor(&pets, Some((100.0, -5.0)), SF, 20)
-            .accepts_mouse
-    );
-}
-
-#[test]
-fn hover_shows_bubble_after_delay_and_hides_on_leave() {
-    let (k, m, mt) = (key("a"), mask(), meta());
-    let pets = [placed(&k, &m, &mt)];
-    let mut p = Pointer::new();
-    let t0 = 1_000;
-    assert_eq!(
-        p.on_cursor(&pets, Some(BODY), SF, t0).hover,
-        HoverChange::None
-    );
-    assert_eq!(p.hover_deadline(), Some(t0 + HOVER_DELAY_MS));
-    assert_eq!(
-        p.on_cursor(&pets, Some(BODY), SF, t0 + 399).hover,
-        HoverChange::None
-    );
-    assert!(p.bubble().is_none());
-    assert_eq!(
-        p.on_cursor(&pets, Some(BODY), SF, t0 + 400).hover,
-        HoverChange::Show(k.clone())
-    );
-    assert_eq!(p.bubble().map(|b| &b.key), Some(&k));
-    p.set_bubble_rect(Some(BUBBLE));
-    // 머무르는 동안은 다시 띄우지 않는다.
-    assert_eq!(
-        p.on_cursor(&pets, Some(BODY), SF, t0 + 600).hover,
-        HoverChange::None
-    );
-    // 빈 곳으로 나가면 닫힌다.
-    assert_eq!(
-        p.on_cursor(&pets, Some(EMPTY), SF, t0 + 700).hover,
-        HoverChange::Hide
-    );
-    assert!(p.bubble().is_none());
-    // 다시 들어오면 처음부터 400ms를 기다린다.
-    p.on_cursor(&pets, Some(BODY), SF, t0 + 800);
-    assert_eq!(
-        p.on_cursor(&pets, Some(BODY), SF, t0 + 1_100).hover,
-        HoverChange::None
-    );
-    // glow 위로 빠지면 hover가 끊긴다(몸이 아니다).
-    p.on_cursor(&pets, Some(GLOW), SF, t0 + 1_150);
-    assert_eq!(
-        p.on_cursor(&pets, Some(BODY), SF, t0 + 1_250).hover,
-        HoverChange::None
-    );
-    assert_eq!(
-        p.on_cursor(&pets, Some(BODY), SF, t0 + 1_649).hover,
-        HoverChange::None
-    );
-    assert_eq!(
-        p.on_cursor(&pets, Some(BODY), SF, t0 + 1_650).hover,
-        HoverChange::Show(k)
-    );
-}
-
-#[test]
-fn bubble_stays_while_cursor_on_bubble() {
-    let (k, m, mt) = (key("a"), mask(), meta());
-    let pets = [placed(&k, &m, &mt)];
-    let mut p = Pointer::new();
-    p.on_cursor(&pets, Some(BODY), SF, 0);
-    assert_eq!(
-        p.on_cursor(&pets, Some(BODY), SF, HOVER_DELAY_MS).hover,
-        HoverChange::Show(k.clone())
-    );
-    p.set_bubble_rect(Some(BUBBLE));
-    // 몸에서 말풍선으로 옮겨 가면 열린 채다.
-    let out = p.on_cursor(&pets, Some(ON_BUBBLE), SF, 500);
-    assert_eq!(out.hover, HoverChange::None);
-    assert!(out.accepts_mouse);
-    assert_eq!(p.bubble().map(|b| &b.key), Some(&k));
-    let out = p.on_cursor(&pets, Some(ON_BUBBLE), SF, 5_000);
-    assert_eq!(out.hover, HoverChange::None);
-    // 말풍선에서 다시 몸으로 와도 열린 채, 둘 다 떠나면 닫힌다.
-    assert_eq!(
-        p.on_cursor(&pets, Some(BODY), SF, 5_100).hover,
-        HoverChange::None
-    );
-    assert_eq!(
-        p.on_cursor(&pets, Some(EMPTY), SF, 5_200).hover,
-        HoverChange::Hide
-    );
-}
-
-#[test]
-fn bubble_state_uses_menu_wording() {
-    // 말풍선의 상태 이름은 메뉴와 같은 문구다(언어도 같다).
-    for lang in [Lang::Ko, Lang::En] {
-        for st in [
-            PetState::Idle,
-            PetState::Thinking,
-            PetState::Typing,
-            PetState::Building,
-            PetState::Juggling,
-            PetState::Waiting,
-            PetState::Done,
-            PetState::Error,
-        ] {
-            assert_eq!(state_label(st, lang), tr(state_msg(st), lang), "{st:?}");
-        }
-    }
-    assert_eq!(state_label(PetState::Waiting, Lang::Ko), "승인 대기");
-    assert_eq!(
-        state_label(PetState::Conducting { n: 3 }, Lang::En),
-        "Conducting (3)"
-    );
-    assert_eq!(
-        state_label(PetState::Conflict { level: 2 }, Lang::Ko),
-        "충돌 (2단계)"
-    );
-    assert_eq!(
-        state_label(PetState::Conflict { level: 2 }, Lang::En),
-        "Conflict (level 2)"
-    );
+    assert!(!p.on_cursor(&pets, Some((100.0, -5.0)), SF));
 }
 
 // ---- 깨우기와 펫 시트 자리 (계획 4 Task 12 CPU) ----
@@ -405,6 +273,30 @@ fn band_metrics_come_from_the_art() {
     );
 }
 
+/// 끄는 펫이 띠 위로 올라갈 수 있는 높이(2026-12-17 화면 어디로든 끌기): 띠 위 끝부터 visibleFrame 위 끝까지,
+/// 물리 픽셀에 맞춰 내린다. held 시트(끄는 동안만 그린다)는 띠 높이에 들지 않는다(위 `band_metrics` 값 그대로).
+#[test]
+fn lift_room_reaches_visible_top_on_pixel_grid() {
+    let band = |sf: f64| BandGeometry {
+        origin_pt: (0.0, 0.0),
+        size_pt: (1512.0, 212.0),
+        scale_factor: sf,
+    };
+    // 1512×982 노치 화면, 메뉴 막대 37pt: visibleFrame 위 끝 945.
+    assert_eq!(lift_room_pt(&band(2.0), 945.0), 733.0);
+    assert_eq!(lift_room_pt(&band(2.0), 945.3), 733.0);
+    assert_eq!(lift_room_pt(&band(2.0), 945.75), 733.5);
+    assert_eq!(lift_room_pt(&band(1.0), 945.75), 733.0);
+    // 띠가 화면보다 높으면 0.
+    assert_eq!(lift_room_pt(&band(2.0), 100.0), 0.0);
+    // 띠가 위쪽 모니터에서 시작해도 띠 위 끝 기준이다.
+    let high = BandGeometry {
+        origin_pt: (0.0, 1000.0),
+        ..band(2.0)
+    };
+    assert_eq!(lift_room_pt(&high, 1900.0), 688.0);
+}
+
 #[test]
 fn band_height_grows_with_pet_and_text_size() {
     let m = BandMetrics {
@@ -412,16 +304,18 @@ fn band_height_grows_with_pet_and_text_size() {
         head_px: 41,
         line_px: 16,
     };
-    // 머리 위: 이름표 3줄(18px × 3 + 줄 사이 4pt × 2 + 머리 사이 4pt)과 세 줄 말풍선(64px + 2pt) 중 큰 쪽.
+    // 머리 위: 이름표 3줄(18px × 글자 배율 × 3 + 줄 사이 4pt × 2 + 머리 사이 4pt). 그림 꼭대기(99px × 펫 배율)가
+    // 더 높으면 그것이다.
     let want = [
         ((1, 1), 107.0),
-        ((1, 2), 171.0),
+        ((1, 2), 161.0),
+        ((1, 3), 215.0),
         ((2, 1), 198.0),
-        ((2, 2), 212.0),
-        ((2, 3), 276.0),
+        ((2, 2), 202.0),
+        ((2, 3), 256.0),
         ((3, 1), 297.0),
         ((3, 2), 297.0),
-        ((3, 3), 317.0),
+        ((3, 3), 297.0),
     ];
     for ((pet, text), h) in want {
         assert_eq!(band_height_pt(&m, pet, text), h, "pet {pet} text {text}");
@@ -440,7 +334,7 @@ fn band_height_grows_with_pet_and_text_size() {
     }
 }
 
-fn bubble_view(repo: Option<&str>, branch: Option<&str>, tag: &str) -> SessionView {
+fn view(repo: Option<&str>, branch: Option<&str>, tag: &str) -> SessionView {
     SessionView {
         info: serde_json::from_value(serde_json::json!({
             "key": key("s1"),
@@ -461,50 +355,83 @@ fn bubble_view(repo: Option<&str>, branch: Option<&str>, tag: &str) -> SessionVi
     }
 }
 
+/// 이름표 끝의 브랜치(2026-12-17 사용자 결정): `<이름> · <브랜치>`.
 #[test]
-fn bubble_shows_only_what_the_tag_does_not() {
-    let v = bubble_view(
-        Some("api-server"),
-        Some("feat-login"),
-        "api-server › feat-login",
-    );
-    // 이름표가 켜져 있으면: 상태 · 마지막 도구, 에이전트 · 브랜치.
+fn tag_appends_branch() {
+    // 레포에 혼자인 세션: 이름표는 레포 이름이고 브랜치를 붙인다.
     assert_eq!(
-        bubble_lines(&v, Lang::Ko, true),
-        ["Building · Bash: cargo test", "claude · feat-login"]
+        tag_with_branch("Developer", Some("Developer"), Some("main"), true),
+        "Developer · main"
     );
-    // 이름표가 꺼져 있으면 이름(이름표 글자)이 첫 줄이다.
+    // detached HEAD.
     assert_eq!(
-        bubble_lines(&v, Lang::En, false),
-        [
-            "api-server › feat-login",
-            "Building · Bash: cargo test",
-            "claude · feat-login"
-        ]
+        tag_with_branch("api-server", Some("api-server"), None, true),
+        "api-server · (detached)"
     );
-    // detached HEAD(레포는 있고 브랜치가 없다)는 `(detached)`, git이 아닌 폴더는 브랜치 자리를 뺀다.
-    let detached = bubble_view(Some("api-server"), None, "api-server");
+    // git이 아닌 폴더는 이름만.
+    assert_eq!(tag_with_branch("notes", None, None, true), "notes");
+    assert_eq!(tag_with_branch("notes", None, Some("main"), true), "notes");
+    // 설정을 끄면 엔진 이름표 그대로다.
     assert_eq!(
-        bubble_lines(&detached, Lang::Ko, true)[1],
-        "claude · (detached)"
+        tag_with_branch("Developer", Some("Developer"), Some("main"), false),
+        "Developer"
     );
-    let plain = bubble_view(None, None, "notes");
-    assert_eq!(bubble_lines(&plain, Lang::Ko, true)[1], "claude");
-    assert_eq!(bubble_lines(&plain, Lang::Ko, false)[0], "notes");
-    // 줄 수는 최대 BUBBLE_MAX_LINES다(띠 높이가 이것을 넣는다).
     assert_eq!(
-        bubble_lines(&v, Lang::Ko, false).len() as u32,
-        BUBBLE_MAX_LINES
+        tag_with_branch("busypets › main", Some("busypets"), Some("main"), false),
+        "busypets › main"
+    );
+    // 엔진 이름표가 이미 `레포 › 브랜치`면 브랜치를 두 번 쓰지 않고 구분자만 맞춘다(에이전트 접미사는 남긴다).
+    assert_eq!(
+        tag_with_branch("busypets › main", Some("busypets"), Some("main"), true),
+        "busypets · main"
+    );
+    assert_eq!(
+        tag_with_branch(
+            "busypets › feat/app (claude)",
+            Some("busypets"),
+            Some("feat/app"),
+            true
+        ),
+        "busypets · feat/app (claude)"
+    );
+    assert_eq!(
+        tag_with_branch("busypets › (detached)", Some("busypets"), None, true),
+        "busypets · (detached)"
+    );
+    // 브랜치 이름이 겹쳐 보여도(`main`과 `main-2`) 앞부분만 같으면 덧붙인다.
+    assert_eq!(
+        tag_with_branch("busypets › main-2", Some("busypets"), Some("main"), true),
+        "busypets › main-2 · main"
     );
 }
 
 #[test]
-fn tags_and_bubble_fit_the_band_at_every_size() {
-    use pet_render::{AnimSet, Stage, render_bubble, tag_size};
+fn branch_tags_rewrites_every_session() {
+    let mut a = view(Some("Developer"), Some("main"), "Developer");
+    a.info.key = key("a");
+    let mut b = view(None, None, "notes");
+    b.info.key = key("b");
+    let snap = Snapshot {
+        sessions: vec![a, b],
+        conflicts: Vec::new(),
+    };
+    let tags = |s: &Snapshot| s.sessions.iter().map(|v| v.tag.clone()).collect::<Vec<_>>();
+    assert_eq!(
+        tags(&branch_tags(&snap, true)),
+        ["Developer · main", "notes"]
+    );
+    assert_eq!(tags(&branch_tags(&snap, false)), ["Developer", "notes"]);
+    // 원본 snapshot은 그대로다(설정을 바꾸면 다시 만든다).
+    assert_eq!(tags(&snap), ["Developer", "notes"]);
+}
+
+#[test]
+fn tags_fit_the_band_at_every_size() {
+    use pet_render::{AnimSet, Stage, tag_size};
     let (pack, effects) = slime();
     let text = std::rc::Rc::new(font());
     let m = band_metrics(&pack, &effects, text.line_height());
-    let long = "a-very-long-repository-name › feature/some-long-branch";
+    let long = "a-very-long-repository-name";
     for pet in 1..=3u32 {
         for size in 1..=3u32 {
             let h = band_height_pt(&m, pet, size);
@@ -513,18 +440,27 @@ fn tags_and_bubble_fit_the_band_at_every_size() {
             stage.set_scales(pet, size);
             let measure = text.clone();
             stage.set_tag_measure(move |s| tag_size(&measure, s));
-            // 이름이 긴 펫 7마리를 좁은 띠에 몰아 이름표가 여러 줄로 쌓이게 한다.
+            // 이름과 브랜치가 긴 펫 7마리를 좁은 띠에 몰아 이름표가 여러 줄로 쌓이게 한다.
             let sessions: Vec<SessionView> = (0..7)
                 .map(|i| {
-                    let mut v = bubble_view(Some("repo"), Some("b"), &format!("{long} {i}"));
+                    let name = format!("{long}-{i}");
+                    let mut v = view(Some(&name), Some("feature/some-long-branch"), &name);
                     v.info.key = key(&format!("s{i}"));
                     v
                 })
                 .collect();
-            let snap = pet_core::view::Snapshot {
-                sessions,
-                conflicts: Vec::new(),
-            };
+            let snap = branch_tags(
+                &Snapshot {
+                    sessions,
+                    conflicts: Vec::new(),
+                },
+                true,
+            );
+            assert!(
+                snap.sessions[0]
+                    .tag
+                    .ends_with(" · feature/some-long-branch")
+            );
             stage.update(&snap, 0);
             stage.step(2_000);
             let sprites = stage.sprites();
@@ -547,19 +483,6 @@ fn tags_and_bubble_fit_the_band_at_every_size() {
             rows.sort();
             rows.dedup();
             assert_eq!(rows.len(), 3, "pet {pet} text {size}: 이름표 3줄");
-            // 세 줄 말풍선은 가장 높은 머리(glare) 위에서도 글자 배율 그대로 띠 안에 들어간다.
-            let lines: Vec<String> = ["상태 · 도구", "claude · main", long]
-                .iter()
-                .map(|s| s.to_string())
-                .collect();
-            let (img, _) = render_bubble(&text, &lines);
-            let head_y = h - m.head_px as f64 * pet as f64;
-            let place = bubble_place(band_w as f64, 300.0, head_y, (img.w, img.h), size, SF);
-            assert_eq!(place.scale, size, "pet {pet} text {size}: 말풍선 배율");
-            assert!(
-                place.origin_pt.1 >= 0.0,
-                "pet {pet} text {size}: 말풍선이 띠 위로 넘침"
-            );
         }
     }
 }

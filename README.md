@@ -59,13 +59,13 @@ Levels: **Full** means pet states, conflict detection and agent warnings. Agents
 3. Open busypets from `Applications`. If macOS says it can't open the app, close that message, go to **System Settings › Privacy & Security**, click **Open Anyway** in the Security section and confirm with your password or Touch ID. On macOS 15 and later, right-click › Open no longer gets past this. Alternatively, run `xattr -dr com.apple.quarantine "/Applications/busypets.app"` (not tested by the project).
 4. When busypets starts, its first-run alert lists the agents found on your Mac. Check the ones to connect and click **Connect**. **busypets adds no agent hooks until you have opened and approved the app.** Before that, do not run anything inside the app bundle from Terminal: macOS would hold it at the approval prompt.
 5. If you can't see the menu bar icon, click `≪` on the right side of the menu bar to show hidden items (Macs with a notch).
-6. **Updating:** quit busypets, drag the new version into `Applications` the same way, then open the app once before you use your agents again (if macOS blocks it, approve it as in step 3).
+6. **Updating:** busypets downloads new versions in the background and checks their signature before unpacking them. When one is ready, the menu shows **Install version x.y.z and restart**; nothing changes until you click it. If the menu shows **New version x.y.z available** instead (the app can't replace itself, e.g. it runs from a folder you can't write to), quit busypets, drag the new version into `Applications` the same way, then open the app once before you use your agents again (if macOS blocks it, approve it as in step 3).
 
 busypets is not code-signed or notarized: the author has no Apple Developer account. Each release lists the SHA-256 of the `.dmg`; check it with `shasum -a 256 -c busypets-<version>.dmg.sha256`.
 
 ## Privacy
 
-- The only network request is a version check against GitHub Releases, once a day. Turn it off in Settings… › General › Check for updates automatically.
+- The only network requests are the update check against GitHub Releases, once a day, and downloading a new version when there is one. Turn it off in Settings… › General › Check for updates automatically.
 - Your code and your conversations never leave your Mac. Hook events go from the agent to the app over a local socket.
 
 ## Uninstall

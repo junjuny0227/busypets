@@ -1,0 +1,21 @@
+[package]
+name = "busypets-update-sign"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+description = "Release-only tool: minisign keys, update archive signatures and latest.json for busypets (plan 5 Task 4a)"
+
+[[bin]]
+name = "busypets-update-sign"
+path = "src/main.rs"
+
+[dependencies]
+# 서명(키 만들기·서명). 앱에는 들어가지 않는다(앱은 minisign-verify만 쓴다).
+minisign = "0.11.0"
+# 서명한 뒤 앱과 같은 검증 crate로 다시 확인한다.
+minisign-verify = "0.3.2"
+serde_json.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

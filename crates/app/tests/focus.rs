@@ -11,10 +11,7 @@ use busypets::focus::ids::{TermIds, dev_tty, iterm_uuid, term_ids, valid_id};
 use busypets::focus::{
     FocusError, FocusOutcome, FocusTarget, FocusWorker, Focuser, Method, focus_chain,
 };
-use busypets::ui::overlay_view::{
-    HOVER_DELAY_MS, HoverChange, NOTHING_KNOWN_BUBBLE_MS, Pointer, click_ack, focus_request,
-    on_focus_done, on_pet_click,
-};
+use busypets::ui::overlay_view::{Pointer, click_ack, focus_request, on_pet_click};
 use pet_core::event::{AgentId, SessionKey};
 use pet_core::session::{GuiApp, PetState, SessionInfo, WindowHint};
 use pet_core::view::SessionView;
@@ -318,7 +315,7 @@ fn key(id: &str) -> SessionKey {
 }
 
 #[test]
-fn nothing_known_shows_bubble() {
+fn nothing_known_when_no_window_hint() {
     let calls = RefCell::new(Vec::new());
     let all: Vec<ByRule> = Method::ALL
         .into_iter()
@@ -333,38 +330,7 @@ fn nothing_known_shows_bubble() {
     assert_eq!(focus_chain(&refs, &t), FocusOutcome::NothingKnown);
     assert!(calls.borrow().is_empty());
 
-    // OverlayView::tick은 결과마다 on_focus_done을 부른다: 그려진 펫이면 그 펫 말풍선을 3초 띄운다(커서가 펫 밖이어도).
-    let k = key("a");
-    let t0 = 10_000;
-    let mut p = Pointer::new();
-    // 창을 가져왔으면 말풍선이 없다.
-    assert_eq!(
-        on_focus_done(&mut p, &k, &FocusOutcome::Focused("iterm"), true, t0),
-        HoverChange::None
-    );
-    assert!(p.bubble().is_none());
-    assert_eq!(
-        on_focus_done(&mut p, &k, &FocusOutcome::NothingKnown, false, t0),
-        HoverChange::None,
-        "사라진 펫"
-    );
-    assert!(p.bubble().is_none());
-    assert_eq!(
-        on_focus_done(&mut p, &k, &FocusOutcome::NothingKnown, true, t0),
-        HoverChange::Show(k.clone())
-    );
-    assert_eq!(p.bubble().map(|b| &b.key), Some(&k));
-    assert_eq!(
-        p.hover_deadline(),
-        Some(t0 + NOTHING_KNOWN_BUBBLE_MS),
-        "닫을 시각에 깨운다"
-    );
-    let out = p.on_cursor(&[], None, 2.0, t0 + NOTHING_KNOWN_BUBBLE_MS - 1);
-    assert_eq!(out.hover, HoverChange::None);
-    let out = p.on_cursor(&[], None, 2.0, t0 + NOTHING_KNOWN_BUBBLE_MS);
-    assert_eq!(out.hover, HoverChange::Hide);
-    assert!(p.bubble().is_none());
-    assert_eq!(NOTHING_KNOWN_BUBBLE_MS, 3_000);
+    // 앱은 결과를 로그에만 남긴다(2026-12-17 호버 말풍선을 빼며 `NothingKnown` 말풍선도 뺐다).
 }
 
 fn meta() -> SheetMeta {
@@ -416,7 +382,7 @@ fn view(k: &SessionKey, state: PetState, window: Option<WindowHint>) -> SessionV
 }
 
 #[test]
-fn click_on_pet_requests_focus_not_bubble() {
+fn click_on_pet_requests_focus() {
     let (m, mask) = (meta(), full_mask());
     let a = key("a");
     let b = key("b");
@@ -451,7 +417,7 @@ fn click_on_pet_requests_focus_not_bubble() {
     .into_iter()
     .collect();
 
-    // OverlayView::on_click이 쓰는 on_pet_click: 누른 펫의 창 가져오기 요청을 내고 말풍선은 열지 않는다.
+    // OverlayView::on_click이 쓰는 on_pet_click: 누른 펫의 창 가져오기 요청을 낸다.
     let mut p = Pointer::new();
     for (k, x) in [(&a, 100.0), (&b, 300.0)] {
         let (clicked, req) = on_pet_click(&mut p, &placed, x, 172.0, 2.0, &views);
@@ -460,17 +426,7 @@ fn click_on_pet_requests_focus_not_bubble() {
         assert_eq!(&rk, k);
         assert_eq!(t.agent, AgentId::Claude);
         assert_eq!(t.cwd, PathBuf::from("/Users/dev/work/a"));
-        // 클릭은 말풍선을 열지 않는다.
-        assert!(p.bubble().is_none());
     }
-    // hover로 뜬 말풍선은 펫을 눌러도 그대로다(닫지도 바꾸지도 않는다).
-    p.on_cursor(&placed, Some((300.0, 172.0)), 2.0, 0);
-    p.on_cursor(&placed, Some((300.0, 172.0)), 2.0, HOVER_DELAY_MS);
-    assert_eq!(p.bubble().map(|bb| &bb.key), Some(&b));
-    let (clicked, req) = on_pet_click(&mut p, &placed, 100.0, 172.0, 2.0, &views);
-    assert_eq!(clicked.as_ref(), Some(&a));
-    assert_eq!(req.map(|r| r.0).as_ref(), Some(&a));
-    assert_eq!(p.bubble().map(|bb| &bb.key), Some(&b));
     // 빈 곳 클릭은 요청이 없다.
     assert_eq!(
         on_pet_click(&mut p, &placed, 200.0, 172.0, 2.0, &views),
@@ -478,7 +434,7 @@ fn click_on_pet_requests_focus_not_bubble() {
     );
     let (_, t) = focus_request(Some(&a), &views).unwrap();
     assert_eq!(t.hint, h);
-    // 충돌 펫은 식별값이 없어도 요청을 낸다(결과가 NothingKnown이면 말풍선).
+    // 충돌 펫은 식별값이 없어도 요청을 낸다(결과는 NothingKnown일 수 있다).
     let (_, t) = focus_request(Some(&b), &views).unwrap();
     assert_eq!(t.hint, WindowHint::default());
     // 빈 곳 클릭이나 snapshot에 없는 펫은 요청이 없다.

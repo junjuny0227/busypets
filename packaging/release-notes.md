@@ -21,9 +21,15 @@ If you can't see the menu bar icon, click `≪` on the right side of the menu ba
 
 ## Updating
 
+From this version on, busypets updates itself. Once a day it reads `latest.json` from the latest GitHub release, downloads the new app in the background, and checks its signature with the public key built into the app before unpacking it. When the update is ready, the menu shows **Install version x.y.z and restart**. Nothing is replaced until you click it. Turn the check off in Settings… › General › Check for updates automatically.
+
+If busypets can't replace itself (it runs from the disk image or from a folder you can't write to), the menu shows **New version x.y.z available** instead, and you update by hand:
+
 1. Quit busypets (menu bar icon › Quit).
 2. Drag the new version into `Applications` in Finder the same way, replacing the old one.
 3. Open busypets once before you use your agents again. If macOS blocks it, approve it again as in step 3 above.
+
+`busypets-{{VERSION}}-macos-universal.app.tar.gz`, its `.sig` and `latest.json` are for the in-app update. You don't need to download them.
 
 ## Alternative: remove the quarantine flag
 

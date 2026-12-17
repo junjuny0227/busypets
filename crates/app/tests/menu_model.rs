@@ -2,10 +2,10 @@
 
 use std::path::PathBuf;
 
-use busypets::l10n::{Lang, Msg, agent_note, tr};
+use busypets::l10n::{Lang, Msg, agent_note, state_msg, tr};
 use busypets::ui::menu_model::{
-    MenuDiff, MenuId, MenuItem, MenuModel, MenuPlan, UiState, UpdateInfo, build_menu, diff,
-    menubar_title, plan,
+    MenuDiff, MenuId, MenuItem, MenuModel, MenuPlan, SESSION_TOOL_CHARS, UiState, UpdateInfo,
+    build_menu, diff, menubar_title, plan, session_detail, session_text, state_label,
 };
 use pet_agents::all_connectors;
 use pet_core::event::{AgentId, SessionKey};
@@ -104,6 +104,7 @@ fn menu_order_matches_spec() {
     let update = UpdateInfo {
         version: "0.2.0".into(),
         url: "https://github.com/junjuny0227/busypets/releases/tag/v0.2.0".into(),
+        staged: None,
     };
     let model = build_menu(
         &conflict_snapshot(),
@@ -152,6 +153,35 @@ fn menu_order_matches_spec() {
     // 새 버전이 없으면 그 행도 없다.
     let plain = ko(&conflict_snapshot());
     assert!(!plain.items.iter().any(|i| kind(i) == "OpenUpdate"));
+}
+
+/// 받아서 검증까지 끝난 새 버전은 같은 자리에서 "설치 후 다시 시작"이 된다(계획 5 Task 4a).
+#[test]
+fn staged_update_offers_install_and_restart() {
+    let update = UpdateInfo {
+        version: "0.2.0".into(),
+        url: "https://github.com/junjuny0227/busypets/releases/tag/v0.2.0".into(),
+        staged: Some("/tmp/updates/0.2.0/unpacked/busypets.app".into()),
+    };
+    for (lang, label) in [
+        (Lang::Ko, "새 버전 0.2.0 설치 후 다시 시작"),
+        (Lang::En, "Install version 0.2.0 and restart"),
+    ] {
+        let model = build_menu(
+            &conflict_snapshot(),
+            &AppConfig::default(),
+            &ui(),
+            Some(&update),
+            NOW,
+            lang,
+        );
+        let kinds: Vec<String> = model.items.iter().map(kind).collect();
+        assert!(kinds.contains(&"InstallUpdate".to_string()));
+        assert!(!kinds.contains(&"OpenUpdate".to_string()));
+        assert!(model.items.iter().any(
+            |i| matches!(i, MenuItem::Action { id: MenuId::InstallUpdate, label: l, .. } if l == label)
+        ));
+    }
 }
 
 #[test]
@@ -206,12 +236,12 @@ fn waiting_detail_shows_elapsed() {
         [
             (
                 3,
-                "claude · api-server".to_string(),
+                "claude · api-server · main".to_string(),
                 "승인 대기 · 0:42".to_string()
             ),
             (
                 0,
-                "codex · web".to_string(),
+                "codex · web · main".to_string(),
                 "Building · cargo test".to_string()
             ),
         ]
@@ -246,13 +276,14 @@ fn session_rows(model: &MenuModel) -> Vec<(String, String)> {
 fn session_row_drops_agent_suffix_from_tag() {
     // 같은 브랜치에 세션이 둘 이상이면 이름표 끝에 ` (에이전트 id)`가 붙는다. 행은 이미
     // `<에이전트 id> · `로 시작하므로 그 접미사는 빼야 한다(화면 확인 2026-12-16).
-    let claude = session(
+    let mut claude = session(
         AgentId::Claude,
         "a",
         "busypets › feat/app (claude)",
         "feat/app",
         PetState::Idle,
     );
+    claude.repo = Some("busypets".into());
     let mut codex = session(
         AgentId::Codex,
         "b",
@@ -260,9 +291,12 @@ fn session_row_drops_agent_suffix_from_tag() {
         "feat/app",
         PetState::Building,
     );
+    codex.repo = Some("busypets".into());
     codex.info.last_command = Some("cargo test".into());
     // 접미사 꼴이 아닌 이름표(git이 아닌 폴더 이름)는 그대로 둔다.
-    let folder = session(AgentId::Claude, "c", "notes (claude)", "", PetState::Idle);
+    let mut folder = session(AgentId::Claude, "c", "notes (claude)", "", PetState::Idle);
+    folder.repo = None;
+    folder.branch = None;
     let snap = Snapshot {
         sessions: vec![claude, codex, folder],
         conflicts: vec![],
@@ -271,15 +305,100 @@ fn session_row_drops_agent_suffix_from_tag() {
         session_rows(&ko(&snap)),
         [
             (
-                "claude · busypets › feat/app".to_string(),
+                "claude · busypets · feat/app".to_string(),
                 "Idle".to_string()
             ),
             (
-                "codex · busypets › feat/app".to_string(),
+                "codex · busypets · feat/app".to_string(),
                 "Building · cargo test".to_string()
             ),
             ("claude · notes (claude)".to_string(), "Idle".to_string()),
         ]
+    );
+}
+
+/// 세션 행이 호버 말풍선 대신 상태와 마지막 도구·명령을 보인다(2026-12-17 사용자 결정).
+#[test]
+fn session_row_shows_state_and_last_tool() {
+    let mut typing = session(AgentId::Claude, "t", "api-server", "main", PetState::Typing);
+    typing.info.last_tool = Some("Bash".into());
+    typing.info.last_command = Some("cargo test".into());
+    assert_eq!(session_text(&typing), "claude · api-server · main");
+    assert_eq!(
+        session_detail(&typing, NOW, Lang::En),
+        "Typing · Bash: cargo test"
+    );
+    // 도구만, 명령만.
+    typing.info.last_command = None;
+    assert_eq!(session_detail(&typing, NOW, Lang::En), "Typing · Bash");
+    typing.info.last_tool = None;
+    typing.info.last_command = Some("make".into());
+    assert_eq!(session_detail(&typing, NOW, Lang::En), "Typing · make");
+    // 긴 명령은 자르고(…), 줄바꿈은 공백으로 바꾼다.
+    typing.info.last_tool = Some("Bash".into());
+    typing.info.last_command = Some(format!("cargo test\n{}", "x".repeat(80)));
+    let detail = session_detail(&typing, NOW, Lang::En);
+    let tool = detail.strip_prefix("Typing · ").unwrap();
+    assert_eq!(tool.chars().count(), SESSION_TOOL_CHARS);
+    assert!(
+        tool.starts_with("Bash: cargo test x") && tool.ends_with('…'),
+        "{tool}"
+    );
+    // 승인 대기: 기다린 시간 뒤에 도구.
+    let mut w = session(AgentId::Codex, "w", "web", "main", PetState::Waiting);
+    w.info.waiting_since_ms = Some(NOW - 65_000);
+    w.info.last_tool = Some("apply_patch".into());
+    assert_eq!(
+        session_detail(&w, NOW, Lang::Ko),
+        "승인 대기 · 1:05 · apply_patch"
+    );
+    // 지휘 수와 충돌 단계는 상태 이름에 붙는다.
+    let c = session(
+        AgentId::Claude,
+        "c",
+        "x",
+        "main",
+        PetState::Conducting { n: 3 },
+    );
+    assert_eq!(session_detail(&c, NOW, Lang::En), "Conducting (3)");
+    // git이 아니면 이름표만, detached HEAD는 `(detached)`.
+    let mut plain = session(AgentId::Copilot, "p", "notes", "", PetState::Idle);
+    plain.repo = None;
+    plain.branch = None;
+    assert_eq!(session_text(&plain), "copilot · notes");
+    let mut detached = session(AgentId::Claude, "d", "api-server", "", PetState::Idle);
+    detached.branch = None;
+    assert_eq!(session_text(&detached), "claude · api-server · (detached)");
+}
+
+#[test]
+fn state_label_uses_state_wording() {
+    for lang in [Lang::Ko, Lang::En] {
+        for st in [
+            PetState::Idle,
+            PetState::Thinking,
+            PetState::Typing,
+            PetState::Building,
+            PetState::Juggling,
+            PetState::Waiting,
+            PetState::Done,
+            PetState::Error,
+        ] {
+            assert_eq!(state_label(st, lang), tr(state_msg(st), lang), "{st:?}");
+        }
+    }
+    assert_eq!(state_label(PetState::Waiting, Lang::Ko), "승인 대기");
+    assert_eq!(
+        state_label(PetState::Conducting { n: 3 }, Lang::En),
+        "Conducting (3)"
+    );
+    assert_eq!(
+        state_label(PetState::Conflict { level: 2 }, Lang::Ko),
+        "충돌 (2단계)"
+    );
+    assert_eq!(
+        state_label(PetState::Conflict { level: 2 }, Lang::En),
+        "Conflict (level 2)"
     );
 }
 
@@ -454,6 +573,7 @@ fn menu_ids_round_trip_through_keys() {
         MenuId::Dnd30,
         MenuId::OpenSettings,
         MenuId::OpenUpdate,
+        MenuId::InstallUpdate,
         MenuId::Quit,
     ];
     for id in ids {
@@ -567,6 +687,7 @@ fn moved_items_are_not_in_the_menu() {
     let update = UpdateInfo {
         version: "0.2.0".into(),
         url: "https://github.com/junjuny0227/busypets/releases/tag/v0.2.0".into(),
+        staged: None,
     };
     let model = build_menu(
         &conflict_snapshot(),

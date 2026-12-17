@@ -59,13 +59,13 @@ busypets 是一个小巧的 macOS 菜单栏应用。每个 Claude Code、Codex C
 3. 从“应用程序”文件夹打开 busypets。如果出现无法打开的提示，关闭它，前往 **系统设置 › 隐私与安全性**(System Settings › Privacy & Security)，在安全性部分点击 **仍要打开**(Open Anyway)，再用密码或触控 ID 确认。在 macOS 15 及更高版本中，右键 › 打开已无法绕过这一步。也可以运行 `xattr -dr com.apple.quarantine "/Applications/busypets.app"`(项目未测试过此方法)。
 4. busypets 启动后，首次运行提示会列出在这台 Mac 上找到的代理。勾选要连接的代理并点击 **Connect**。**在你打开并批准应用之前，busypets 不会添加任何代理钩子。** 批准之前，不要在终端中运行应用包内的任何程序: macOS 会把它停在批准提示上。
 5. 如果看不到菜单栏图标，点击菜单栏右侧的 `≪` 显示隐藏的项目(带刘海的 Mac)。
-6. **更新:** 退出 busypets，用同样的方法把新版本拖到“应用程序”文件夹，然后在再次使用代理之前先打开一次应用(如果被拦截，按第 3 步批准)。
+6. **更新:** busypets 会在后台下载新版本，并在解压之前校验签名。准备好后，菜单中会出现 **Install version x.y.z and restart**，点击之前不会有任何改变。如果菜单显示的是 **New version x.y.z available**(应用无法替换自身，例如从没有写入权限的文件夹运行)，请退出 busypets，用同样的方法把新版本拖到“应用程序”文件夹，然后在再次使用代理之前先打开一次应用(如果被拦截，按第 3 步批准)。
 
 busypets 没有代码签名，也没有公证: 作者没有 Apple Developer 账号。每个发布都会列出 `.dmg` 的 SHA-256，可以用 `shasum -a 256 -c busypets-<版本>.dmg.sha256` 校验。
 
 ## 隐私
 
-- 唯一的网络请求是每天一次在 GitHub Releases 上检查新版本。可在 Settings… › General › Check for updates automatically 中关闭。
+- 唯一的网络请求是每天一次在 GitHub Releases 上检查新版本，以及有新版本时下载它。可在 Settings… › General › Check for updates automatically 中关闭。
 - 你的代码和对话永远不会离开你的 Mac。钩子事件只通过本地套接字从代理发送到应用。
 
 ## 卸载

@@ -38,7 +38,7 @@ fn repo_assets_load() {
     assert_eq!(pack.body_color(0), Some(0x47c752));
     assert_eq!(pack.body_color(8), None);
 
-    assert_eq!(PetAnim::ALL.len(), 17);
+    assert_eq!(PetAnim::ALL.len(), 18);
     for anim in PetAnim::ALL {
         let (sheet, _effect) = pack.resolve(anim);
         assert!(
@@ -47,7 +47,14 @@ fn repo_assets_load() {
             sheet.color_png.display()
         );
     }
-    assert_eq!(pack.sheets.len(), 17, "slime은 17개 상태 모두 시트가 있다");
+    // 선택 상태(held)를 뺀 17개 상태는 모두 시트가 있다. held 시트는 있어도 없어도 된다.
+    let required = PetAnim::ALL
+        .iter()
+        .filter(|a| !PetAnim::OPTIONAL.iter().any(|(o, _)| o == *a));
+    for a in required {
+        assert!(pack.sheets.contains_key(a), "slime {a:?} 시트");
+    }
+    assert!((17..=18).contains(&pack.sheets.len()));
     for (anim, sheet) in &pack.sheets {
         assert_eq!(sheet.color_png, dir.join(format!("{}.png", anim.name())));
         assert_eq!(sheet.glow_png.len(), 8, "{anim:?}");
@@ -158,4 +165,56 @@ fn broken_json_is_error_not_panic() {
     fs::write(fx.path().join("effects.toml"), b"[effects.poof]\nsheet = 3").unwrap();
     assert!(load_effects(fx.path()).is_err());
     assert!(load_effects(&tmp.path().join("nowhere")).is_err());
+}
+
+/// `held`(2026-12-17)는 선택 상태다: 시트도 fallback도 없는 팩(예전 사용자 팩)도 읽히고 idle로 그린다.
+#[test]
+fn pack_without_held_draws_idle() {
+    let tmp = tempfile::tempdir().unwrap();
+    copy_pack(tmp.path());
+    let toml = fs::read_to_string(tmp.path().join("pet.toml")).unwrap();
+    let toml: String = toml
+        .lines()
+        .filter(|l| !l.trim_start().starts_with("held"))
+        .map(|l| format!("{l}\n"))
+        .collect();
+    fs::write(tmp.path().join("pet.toml"), toml).unwrap();
+    for f in ["held.json", "held.png"] {
+        let _ = fs::remove_file(tmp.path().join(f));
+    }
+    let pack = load_pack(tmp.path()).expect("pack without held");
+    assert!(!pack.sheets.contains_key(&PetAnim::Held));
+    let (sheet, effect) = pack.resolve(PetAnim::Held);
+    assert_eq!(sheet.color_png, tmp.path().join("idle.png"));
+    assert_eq!(effect, None, "idle만, shocked나 이펙트가 아니다");
+    assert_eq!(pack.sheet_anim(PetAnim::Held), PetAnim::Idle);
+    // 그래도 필수 상태가 빠지면 오류다.
+    fs::remove_file(tmp.path().join("walk.json")).unwrap();
+    assert!(load_pack(tmp.path()).is_err());
+}
+
+/// `held` 시트가 있는 팩은 그 시트로 그린다.
+#[test]
+fn pack_with_held_uses_its_sheet() {
+    let tmp = tempfile::tempdir().unwrap();
+    copy_pack(tmp.path());
+    let toml = fs::read_to_string(tmp.path().join("pet.toml")).unwrap();
+    if !toml.lines().any(|l| l.trim_start().starts_with("held")) {
+        let toml = toml.replacen("[states]", "[states]\nheld = \"held\"", 1);
+        fs::write(tmp.path().join("pet.toml"), toml).unwrap();
+    }
+    if !tmp.path().join("held.json").is_file() {
+        fs::copy(
+            tmp.path().join("shocked.json"),
+            tmp.path().join("held.json"),
+        )
+        .unwrap();
+        fs::write(tmp.path().join("held.png"), b"").unwrap();
+    }
+    let pack = load_pack(tmp.path()).expect("pack with held");
+    let (sheet, effect) = pack.resolve(PetAnim::Held);
+    assert_eq!(sheet.color_png, tmp.path().join("held.png"));
+    assert_eq!(effect, None);
+    assert_eq!(pack.sheet_anim(PetAnim::Held), PetAnim::Held);
+    assert_eq!(PetAnim::from_name("held"), Some(PetAnim::Held));
 }

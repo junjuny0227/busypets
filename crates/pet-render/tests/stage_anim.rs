@@ -190,11 +190,14 @@ fn conducting_caps_minis_at_4() {
 
 #[test]
 fn minis_flip_with_conductor() {
-    // 오른쪽으로 갔다가 왼쪽으로 걸어 집에 돌아온 지휘자는 뒤집힌 채이고, mini도 왼쪽(뒤집힌 쪽)에 선다.
+    // 오른쪽으로 갔다가 왼쪽으로 걸어온 지휘자는 뒤집힌 채이고, mini도 왼쪽(뒤집힌 쪽)에 선다.
     let (mut st, now) = settled(PetState::Waiting);
     st.set_cursor_x(Some(1100));
     let now = run(&mut st, now, now + 20_000, |_, _| {});
     assert!(!st.sprites()[0].flip);
+    st.set_cursor_x(Some(500));
+    let now = run(&mut st, now, now + 20_000, |_, _| {});
+    assert!(st.sprites()[0].flip);
     st.update(
         &snap(vec![view("a", PetState::Conducting { n: 3 })], vec![]),
         now,
@@ -265,7 +268,7 @@ fn held_done_uses_low_wake_rate() {
 }
 
 #[test]
-fn done_while_walking_plays_in_place_then_goes_home() {
+fn done_while_walking_plays_in_place_and_stays() {
     let (mut st, now) = settled(PetState::Waiting);
     st.set_cursor_x(Some(1100));
     let now = run(&mut st, now, now + 3_000, |_, _| {});
@@ -279,8 +282,9 @@ fn done_while_walking_plays_in_place_then_goes_home() {
     let now = run(&mut st, now + STEP_MS, now + 1_000, |st, _| {
         assert_eq!(st.sprites()[0].anim, PetAnim::Done);
     });
+    // 정해진 자리가 없다(2026-12-17 사용자 결정): 끝나도 그 자리에 머문다.
     run(&mut st, now, now + 20_000, |_, _| {});
-    assert!((st.sprites()[0].x - 600.0).abs() < 1e-6, "끝나면 집으로");
+    assert!((st.sprites()[0].x - x).abs() < 1.0, "끝나도 그 자리");
 }
 
 #[test]

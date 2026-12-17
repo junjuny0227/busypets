@@ -82,7 +82,7 @@ struct LayerEntry {
 /// 레이어에 넣는 값: (contentsRect x, y, w, h, 폭, 높이, 가운데 x, y, 뒤집기, z).
 type Geometry = [f64; 10];
 
-/// 오버레이 창 루트 CALayer 아래의 펫·mini·이펙트·이름표·말풍선 레이어.
+/// 오버레이 창 루트 CALayer 아래의 펫·mini·이펙트·이름표 레이어.
 pub struct LayerPresenter {
     root: Retained<CALayer>,
     surfaces: HashMap<SheetId, Surface>,
@@ -141,7 +141,7 @@ impl LayerPresenter {
         self.write(SheetId::Effect(name.to_string()), size, fill)
     }
 
-    /// 이름표·말풍선 같은 작은 이미지(premultiplied RGBA → BGRA).
+    /// 이름표 같은 작은 이미지(premultiplied RGBA → BGRA).
     pub fn set_image(&mut self, id: ImageId, img: &Rgba) -> Result<(), PlatformError> {
         let w = img.w as usize;
         self.write(SheetId::Image(id), (img.w, img.h), |dst, stride| {

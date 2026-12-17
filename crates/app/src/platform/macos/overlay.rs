@@ -6,7 +6,12 @@
 //! winit은 이벤트 루프와 메뉴바에만 쓴다. 클릭과 끌기는 content view(`ClickView`)의 `mouseDown:`·
 //! `mouseDragged:`·`mouseUp:`이 `EventLoopProxy`로 `OverlayEvent::Press`·`Drag`·`Release`를 보낸다. AppKit은 누른
 //! 창에 커서가 띠 밖으로 나가도 끌기·떼기를 계속 보낸다(그동안 창은 마우스를 받는 채로 둔다, `Pointer::on_cursor`).
+//!
+//! 펫을 끄는 동안 창은 띠에서 위로 화면 높이까지 커진다([`OverlayWindow::set_lift`], 2026-12-17 사용자 결정).
+//! 그래서 이벤트 좌표는 창이 아니라 띠(왼쪽 위 원점) 기준으로 넘긴다: 창 크기가 바뀌는 사이에 온 이벤트도 같은
+//! 기준이다.
 
+use std::cell::Cell;
 use std::ffi::c_void;
 
 use objc2::rc::Retained;
@@ -47,9 +52,10 @@ define_class!(
     }
 );
 
-/// `ClickView`가 클릭을 넘기는 곳.
+/// `ClickView`가 클릭을 넘기는 곳과 띠 왼쪽 위(AppKit 전역 좌표 x, 위 끝 y).
 struct ClickIvars {
     sink: Box<dyn Fn(OverlayEvent)>,
+    band_top_left: Cell<(f64, f64)>,
 }
 
 define_class!(
@@ -69,7 +75,7 @@ define_class!(
             true
         }
 
-        /// 왼쪽 위 원점. 클릭 좌표를 커서 폴링(`cursor_in_band`)과 같은 방향으로 맞춘다.
+        /// 왼쪽 위 원점(그리기 좌표가 띠 좌표와 같은 방향).
         #[unsafe(method(isFlipped))]
         fn is_flipped(&self) -> bool {
             true
@@ -96,10 +102,16 @@ define_class!(
 );
 
 impl ClickView {
-    /// 이벤트 자리(띠 왼쪽 위 원점 pt). 창 밖이면 띠 밖 값이다.
+    /// 이벤트 자리(띠 왼쪽 위 원점 pt). 띠 밖이면 띠 밖 값이다(창을 키운 동안 띠 위는 음수 y).
     fn at(&self, event: &NSEvent) -> (f64, f64) {
-        let p = self.convertPoint_fromView(event.locationInWindow(), None);
-        (p.x, p.y)
+        let p = event.locationInWindow();
+        let origin = self
+            .window()
+            .map_or(NSPoint::new(0.0, 0.0), |w| w.frame().origin);
+        band_point(
+            self.ivars().band_top_left.get(),
+            (origin.x + p.x, origin.y + p.y),
+        )
     }
 
     fn new(
@@ -107,10 +119,18 @@ impl ClickView {
         frame: NSRect,
         sink: Box<dyn Fn(OverlayEvent)>,
     ) -> Retained<Self> {
-        let this = Self::alloc(mtm).set_ivars(ClickIvars { sink });
+        let this = Self::alloc(mtm).set_ivars(ClickIvars {
+            sink,
+            band_top_left: Cell::new((0.0, 0.0)),
+        });
         // SAFETY: NSView의 지정 초기화 메서드다.
         unsafe { msg_send![super(this), initWithFrame: frame] }
     }
+}
+
+/// AppKit 전역 좌표 `screen`(왼쪽 아래 원점)을 띠 좌표(띠 왼쪽 위 `top_left` 원점, y가 아래로)로.
+fn band_point(top_left: (f64, f64), screen: (f64, f64)) -> (f64, f64) {
+    (screen.0 - top_left.0, top_left.1 - screen.1)
 }
 
 /// 주 모니터 아래 띠에 뜨는 투명 오버레이 창.
@@ -179,14 +199,18 @@ impl OverlayWindow {
         self.panel.setIgnoresMouseEvents(!on);
     }
 
-    /// 주 모니터(`NSScreen.screens[0]`)의 `frame`(visibleFrame 아님) 아래쪽 `height_pt` 띠로 창을 옮긴다.
-    /// 화면이 하나도 없으면(로그인 직후, 덮개 닫은 노트북 등) 옮기지 않고 None이다.
+    /// 주 모니터(`NSScreen.screens[0]`)의 `frame`(visibleFrame 아님) 아래쪽 `height_pt` 띠로 창을 옮긴다(키운 창도
+    /// 띠로 줄인다). 화면이 하나도 없으면(로그인 직후, 덮개 닫은 노트북 등) 옮기지 않고 None이다.
     pub fn place_bottom_band(&self, height_pt: f64) -> Option<BandGeometry> {
         let mtm = MainThreadMarker::from(&*self.panel);
         let screens = NSScreen::screens(mtm);
         let screen = screens.firstObject()?;
         let sf = screen.frame();
         let rect = NSRect::new(sf.origin, NSSize::new(sf.size.width, height_pt));
+        self.view
+            .ivars()
+            .band_top_left
+            .set((rect.origin.x, rect.origin.y + rect.size.height));
         self.panel.setFrame_display(rect, true);
         Some(BandGeometry {
             origin_pt: (rect.origin.x, rect.origin.y),
@@ -195,13 +219,40 @@ impl OverlayWindow {
         })
     }
 
+    /// 띠 위 끝에서 주 모니터 `visibleFrame` 위 끝(메뉴 막대 아래)까지의 높이(pt, 물리 픽셀에 맞춰 내림).
+    /// 끄는 펫을 이만큼 띠 위로 올릴 수 있다. 화면이 없으면 0.
+    pub fn lift_room(&self, band: &BandGeometry) -> f64 {
+        let mtm = MainThreadMarker::from(&*self.panel);
+        let Some(screen) = NSScreen::screens(mtm).firstObject() else {
+            return 0.0;
+        };
+        let v = screen.visibleFrame();
+        crate::ui::overlay_view::lift_room_pt(band, v.origin.y + v.size.height)
+    }
+
+    /// 창을 띠 `band`에서 위로 `lift_pt`만큼 키운다(0이면 띠 그대로). 띠 아래 끝·폭은 그대로이고, 띠 좌표의 그림은
+    /// 창 안에서 `lift_pt`만큼 아래에 놓인다(`OverlayView`가 레이어를 그만큼 내린다). 레벨·클릭 통과·key 창이
+    /// 되지 않는 성질은 그대로다.
+    pub fn set_lift(&self, band: &BandGeometry, lift_pt: f64) {
+        let rect = NSRect::new(
+            NSPoint::new(band.origin_pt.0, band.origin_pt.1),
+            NSSize::new(band.size_pt.0, band.size_pt.1 + lift_pt.max(0.0)),
+        );
+        self.panel.setFrame_display(rect, true);
+    }
+
     /// 커서 위치(띠 왼쪽 위 원점 pt). 띠 밖이면 None. 클릭 통과 중에도 읽을 수 있다(권한 필요 없음).
     pub fn cursor_in_band(&self) -> Option<(f64, f64)> {
+        let (x, y) = self.cursor_rel();
         let f = self.panel.frame();
+        let h = self.view.ivars().band_top_left.get().1 - f.origin.y;
+        (x >= 0.0 && x < f.size.width && y >= 0.0 && y < h).then_some((x, y))
+    }
+
+    /// 커서 위치(띠 왼쪽 위 원점 pt, 띠 밖 값도). 창을 키운 동안에도 띠 기준이다.
+    pub fn cursor_rel(&self) -> (f64, f64) {
         let p = NSEvent::mouseLocation();
-        let x = p.x - f.origin.x;
-        let y = f.origin.y + f.size.height - p.y;
-        (x >= 0.0 && x < f.size.width && y >= 0.0 && y < f.size.height).then_some((x, y))
+        band_point(self.view.ivars().band_top_left.get(), (p.x, p.y))
     }
 }
 

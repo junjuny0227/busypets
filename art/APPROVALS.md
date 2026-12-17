@@ -31,3 +31,13 @@
 | lightning | 2026-12-16 | 043be6b | 통과 |
 | palettes | 2026-12-16 | 043be6b | 통과 |
 | icons | 2026-12-16 | 043be6b | 통과 |
+
+## 승인 대기(초안)
+
+아래는 사용자 확인 전이다. 승인되면 위 표에 `| <id> | <날짜> | <커밋 해시> | <사용자 한마디> |` 행을 옮겨 적는다.
+
+| id | 만든 날 | 확인 이미지 | 연출 |
+|---|---|---|---|
+| slime/held | 2026-12-17 | `art/review/slime/held/` | 정수리를 집혀 물방울처럼 매달려 좌우로 천천히 흔들린다. 동그란 눈, 올라간 눈썹, 작은 o 입, 식은땀, 바닥에 맺혔다 돌아가는 물방울 |
+
+고양이·강아지 초안(`cat/*`, `dog/*`, `held` 포함)은 승인 전에 뺐다(2026-12-17 사용자 결정, 전준연: "펫은 일단 슬라임만 있는거로 하자"). 마지막 전체 판은 커밋 `5b70010`에 있다(`git checkout 5b70010 -- assets/pets/cat assets/pets/dog art/fx/pets/cat art/fx/pets/dog art/fx/pets/_animal.js art/fx/pets/_states.js`).

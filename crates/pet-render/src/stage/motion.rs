@@ -1,11 +1,15 @@
-//! 펫 이동(계획 4 Task 4): 걷기 속도, 막힘, 결정적 난수.
+//! 펫 이동(계획 4 Task 4): 걷기 속도, 막힘, 결정적 난수(세션 키로 시드, 테스트에서 같은 순서로 움직인다).
 
 use pet_core::event::SessionKey;
 
 use crate::sheet::SheetMeta;
 
-/// Idle 펫이 기본 자리에서 벗어나 걸어 다니는 최대 거리(pt).
+/// Idle 펫이 한 번 산책할 때 지금 자리에서 걷는 거리(pt)의 최대와 최소(2026-12-17 사용자 결정: 정해진 자리
+/// 없이 띠를 돌아다닌다). 최소보다 짧게밖에 못 가면(띠 끝, 다른 펫) 반대쪽으로, 그것도 안 되면 idle-hop을 한다.
+/// 한 번 걷는 거리의 평균(약 28pt)을 예전 산책(기본 자리 ±40pt, 평균 약 27pt)과 맞춰, 걷는 동안의 30fps 깨우기가
+/// 늘지 않게 했다(계획 4 Task 12 CPU).
 pub const WANDER_PT: f64 = 40.0;
+pub const WANDER_MIN_PT: f64 = 16.0;
 /// Idle 펫이 가끔 하는 행동(산책 또는 idle-hop) 사이 간격(ms).
 pub const IDLE_EVENT_MIN_MS: u64 = 8_000;
 pub const IDLE_EVENT_MAX_MS: u64 = 20_000;

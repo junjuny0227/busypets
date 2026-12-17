@@ -12,6 +12,9 @@ use toml_edit::{Array, DocumentMut, Item, value};
 #[serde(default)]
 pub struct AppConfig {
     pub name_tags: bool,
+    /// 이름표 끝에 git 브랜치를 붙인다(`<이름> · <브랜치>`, 2026-12-17 사용자 결정). `name_tags`가 꺼져 있으면
+    /// 효과가 없다.
+    pub tag_branch: bool,
     pub conflict_warnings: bool,
     /// 방해 금지 끝 시각(UNIX epoch 밀리초).
     pub dnd_until_ms: Option<u64>,
@@ -24,7 +27,7 @@ pub struct AppConfig {
     pub onboarded: bool,
     /// 펫 크기(작게·보통·크게 = 픽셀 배율 1·2·3).
     pub pet_size: SizeStep,
-    /// 이름표와 호버 말풍선의 글자 크기(작게·보통·크게 = 글꼴 배율 1·2·3).
+    /// 이름표 글자 크기(작게·보통·크게 = 글꼴 배율 1·2·3).
     pub text_size: SizeStep,
 }
 
@@ -90,6 +93,7 @@ impl Default for AppConfig {
     fn default() -> Self {
         AppConfig {
             name_tags: true,
+            tag_branch: true,
             conflict_warnings: true,
             dnd_until_ms: None,
             pet: "slime".to_string(),
@@ -166,6 +170,7 @@ pub fn save_config(path: &Path, cfg: &AppConfig) -> io::Result<()> {
         .and_then(|t| t.parse::<DocumentMut>().ok())
         .unwrap_or_default();
     doc["name_tags"] = value(cfg.name_tags);
+    doc["tag_branch"] = value(cfg.tag_branch);
     doc["conflict_warnings"] = value(cfg.conflict_warnings);
     match cfg.dnd_until_ms {
         // TOML 정수는 i64다. 넘치는 값은 가장 큰 값으로 둔다.

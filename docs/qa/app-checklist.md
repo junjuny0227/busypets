@@ -53,14 +53,14 @@
 | 1 | `/Applications`에 처음 열면 연결 알림, 고른 에이전트에 hook 등록 | 사용자가 2026-12-16에 했다(규칙 파일 기준). 오늘 밤에는 임시 HOME의 알림 문구만 다시 봤다(Step 1의 4b) | `qa-night/perf/new-1/alert-23509.png` |
 | 2 | `/Applications` 밖에서 열면 hook을 등록하지 않고 옮기라고 안내 | 통과. `target/dev-app/busypets.app`(임시 HOME, 첫 실행)에서 알림 "응용 프로그램 폴더로 옮겨 주세요"(확인 버튼 하나)가 떴다. 임시 HOME의 `.claude/settings.json`·`.codex/hooks.json`은 `{}` 그대로였고 백업 파일도 생기지 않았다. `onboarded = true`여도 실행할 때마다 같은 알림이 뜬다. 알림이 열린 동안 CPU가 92.6%다(BUG) | `qa-night/item2/first-run-outside-23597.png` |
 | 3 | 전체화면 앱 위, Space 이동, Mission Control | **사용자 확인 필요**(화면 잠김). 2026-12-16 `overlay_demo`로 전체화면·Mission Control은 확인했다(계획 4 확인 기록) | — |
-| 4 | 빈 곳·glow 클릭 통과, 호버 말풍선, 펫 클릭 시 포커스 안 뺏음 | **사용자 확인 필요**(실제 클릭 불가). 호버 말풍선은 커서 아래로 걸어온 펫에서 우연히 찍혔다. 이름표를 끄면 말풍선 첫 줄에 이름이 나오고, 켜면 빠진다 | `qa-night/items2/contact9.png` |
+| 4 | 빈 곳·glow 클릭 통과, 펫 클릭 시 포커스 안 뺏음 | **사용자 확인 필요**(실제 클릭 불가). 호버 말풍선은 2026-12-17 사용자 결정으로 뺐다(그전 밤 점검에서는 커서 아래로 걸어온 펫에서 우연히 찍혔다). 펫 위에 커서를 두어도 아무것도 뜨지 않는지 함께 본다 | `qa-night/items2/contact9.png` |
 | 5 | 해상도 변경, 모니터 연결·해제 | **사용자 확인 필요** | — |
 | 6 | Claude Code와 Codex가 다른 worktree에서 같은 함수를 고치면 싸움 장면과 경고 | 통과(메뉴 캡처 빼고). busypets 분리(detached) worktree 두 개(`target/e2e/qa-wt-a`, `-b`)를 썼다. 실제 Claude Code 2.1.348(qa-wt-a)과 Codex 0.178(qa-wt-b)가 `crates/app/src/cli.rs` `no_more`에 주석 한 줄씩 넣었다. `serve` 출력: `Conflict level 2`, function `no_more`. Codex가 경고를 그대로 인용했다: "⚠ busypets: Another agent is editing the same function. claude · busypets › (detached) (claude) is changing `no_more()` …". 앱에서는 두 펫이 다가가 먼지 구름과 "POW!"로 싸웠다(창 캡처 40장을 1초 간격으로 찍어 GIF로 만듦). **메뉴의 충돌 카드·`⚔ 1` 캡처는 사용자 확인 필요**(메뉴를 열 수 없음). 주의: 사용자 Codex의 busypets hook이 지금 "New hook - review required"(미신뢰)라 그대로는 Codex hook이 돌지 않았다. 이번 실행에만 `--dangerously-bypass-hook-trust`를 썼다(아래 "열린 일") | `docs/screenshots/conflict-claude-codex.gif`, `qa-night/conflict/sheet.png`, `qa-night/agents/serve.jsonl` |
 | 7 | 같은 레포 두 에이전트 이름표가 `레포 › 브랜치`, 겹치지 않음 | 통과. 펫 7마리 순환 장면에서 `busypets › feat/app (claude)` 이름표 7개가 세 줄로 나뉘어 겹치지 않았다. 몰린 순간에는 끝이 `…`로 잘렸다. Claude·Codex는 `busypets › (detached) (claude)` / `(codex)`로 두 줄에 나왔다. 세션이 하나뿐이면 `busypets`만 나온다 | `qa-night/perf/new-1/band-cycle.png`, `band7.png`, `qa-night/conflict/sheet.png` |
 | 8 | 승인 대기 펫이 커서 쪽으로 걸어옴 | 통과. 커서 x = 1302pt일 때 PermissionRequest 전 펫 x는 756pt였다. +6초에 912pt, +12초에 1147pt로 다가갔고, 머리 위에 `!`가 떴다 | `qa-night/items2/8-*.png` |
 | 9 | ⌥⌘P 숨기기, 방해 금지, 이름표 끄기, 경고 끄기, 로그인 시 실행 | 일부. 이름표 끄기는 `config.toml`의 `name_tags = false`로 앱을 다시 열지 않고 적용됐고 되돌리면 다시 나왔다. ⌥⌘P(전역 단축키), 방해 금지·경고 끄기(메뉴/설정 창 클릭)는 **사용자 확인 필요**. 로그인 시 실행은 규칙대로 하지 않았다 | `qa-night/items2/contact9.png` |
 | 10 | 로그인 시 실행 → 로그아웃·로그인 | **사용자 확인 필요** | — |
-| 11 | 밝은·어두운 배경화면 | 배경화면은 바꾸지 않았다(잠긴 화면). 대신 창 캡처(알파 포함)를 흰 배경과 어두운 배경에 합성했다. 그때 펫 5종 × 크기 3단계 모두 외곽선과 이름표가 읽혔다(캡처에는 내장 3종 줄만 남겼다). 실제 배경화면 확인은 **사용자 확인 필요** | `docs/screenshots/pets-sizes.png` |
+| 11 | 밝은·어두운 배경화면 | 배경화면은 바꾸지 않았다(잠긴 화면). 대신 창 캡처(알파 포함)를 흰 배경과 어두운 배경에 합성했다. 그때 펫 5종 × 크기 3단계 모두 외곽선과 이름표가 읽혔다(캡처에는 그때 내장 3종(슬라임·고양이·강아지) 줄만 남겼다. 2026-12-17부터 내장 펫은 슬라임 하나다). 실제 배경화면 확인은 **사용자 확인 필요** | `docs/screenshots/pets-sizes.png` |
 | 12 | 앱을 종료한 상태에서 에이전트 사용 | 통과. 등록 명령 형식(`"…/busypets" hook --agent claude 2>/dev/null \|\| true # busypets-hook`)을 `sh -c`로 20회 실행했다. 소켓이 없을 때 종료 코드 0, stdout 0B, p50 8.0ms, 최대 9.0ms. 남은 `pet.sock`(받는 쪽 없음)이 있을 때도 0, 0B, 8.0/9.5ms | `qa-night/items.zsh` 출력(qa.md) |
 | 13 | 앱을 지운 뒤(연결 해제 없이) 에이전트 사용 | 통과(임시 사본). 사본을 지운 경로로 같은 명령을 실행하면 종료 코드 0, stdout 0B, p50 4.5ms였다. 사본이 있을 때의 첫 실행은 256ms(새 실행 파일 첫 서명 확인)였다 | 같음 |
 | 14 | 메뉴 `종료`로 끝낼 때 crash 보고서 없음 | 일부. AppleEvent 종료(`tell application id … to quit`) 뒤 보고서 21 → 21, 프로세스는 끝났다. 하지만 `pet.sock`이 남았다(BUG, 낮음). 메뉴 `종료` 클릭은 **사용자 확인 필요** | `qa-night/items2.py` 출력 |
@@ -70,7 +70,7 @@
 
 | 항목 | 결과 | 증거 |
 |---|---|---|
-| 펫 끌기(내장 펫 3종마다 한 번 이상, 끄는 중·놓은 뒤 앞 앱 그대로, 그냥 클릭은 터미널 앞으로) | **사용자 확인 필요**(화면 잠김으로 HID 끌기 불가). drag 노드가 2026-12-16 슬라임으로 확인했다 | drag 노드 handoff |
+| 펫 끌기(슬라임과, 있으면 사용자 펫 폴더 팩 하나 이상. 2026-12-17부터 내장 펫은 슬라임 하나다. 끄는 중·놓은 뒤 앞 앱 그대로, 그냥 클릭은 터미널 앞으로. 2026-12-17부터: 화면 위쪽까지 들어 올려지는지, 잡힌 모습이 `held`인지, 떨어져 놓은 x에 머무는지, 키운 창 때문에 다른 앱 클릭이 막히지 않는지) | **사용자 확인 필요**(화면 잠김으로 HID 끌기 불가). drag 노드가 2026-12-16 슬라임으로 확인했다. 2026-12-17 화면 어디로든 끌기는 `overlay_demo --drag`(마우스 없는 끌기)로 창 키우기·줄이기와 그림만 확인했다 | drag 노드 handoff, 계획 4 "변경 기록" 2026-12-17 |
 | 설정 창: 메뉴바 아이콘으로 열기, 탭마다 컨트롤 실제 클릭 | **사용자 확인 필요**. 디버그 빌드에서 `BUSYPETS_OPEN_SETTINGS`로 연 세 탭은 찍었다. 일반: 펫 종류·펫 크기·글자 크기 팝업, 체크 4개. 에이전트: 4개 + 모두 연결 해제. 고급: Building 패턴, 충돌 무시 목록, 설정 파일 열기. 잘리거나 겹친 곳은 없다. 재시작 안내 문구도 없다 | `docs/screenshots/settings-*.png` |
 | 설정 창에서 펫 종류 고르기 + 크기별 모습 | 창 팝업은 클릭할 수 없어 **사용자 확인 필요**. 같은 적용 경로(`apply_config`)인 `config.toml` 편집으로 펫 5종(그때: 슬라임·고양이·강아지·헬로키티·쿠로미) × 작게·보통·크게를 앱을 다시 열지 않고 바꿨다. 모두 Idle·Typing으로 그려졌고, 확대해 보면 픽셀이 각지고 번짐이 없다(쿠로미 크게, 헬로키티 작게 확대 확인). 완료 반짝임은 모든 펫에서 같은 높이(이름표 근처)에 나와, 키가 작은 펫은 머리와 떨어져 보인다(관찰) | `docs/screenshots/pets-sizes.png`, `qa-night/pets/fx-sheet.png` |
 | 펫을 바꾼 뒤 메뉴바 세션 점 색 | **사용자 확인 필요**(메뉴를 열 수 없음) | — |
@@ -106,6 +106,6 @@
 
 ## 사용자에게 남긴 것
 
-1. 화면 잠금을 푼 상태에서 할 항목: 3, 4, 5, 9(⌥⌘P·방해 금지·경고 끄기), 10, 11(실제 배경화면), 14(메뉴 `종료`), 15. 오늘 밤 기능 중 펫 끌기(내장 3종), 설정 창 실제 클릭, 펫 종류 팝업(사용자 펫 폴더 팩 포함), 메뉴 점 색, 설정 창 뒤 펫 클릭 포커스, 충돌 메뉴 카드 캡처.
+1. 화면 잠금을 푼 상태에서 할 항목: 3, 4, 5, 9(⌥⌘P·방해 금지·경고 끄기), 10, 11(실제 배경화면), 14(메뉴 `종료`), 15. 오늘 밤 기능 중 펫 끌기(슬라임, 사용자 펫 폴더 팩), 설정 창 실제 클릭, 펫 종류 팝업(사용자 펫 폴더 팩 포함), 메뉴 점 색, 설정 창 뒤 펫 클릭 포커스, 충돌 메뉴 카드 캡처.
 2. 외장 모니터(배율 1)에서 Step 1을 다시 재기.
 3. Codex에서 `/hooks`를 열어 busypets hook(`"/Applications/busypets.app/Contents/MacOS/busypets" hook --agent codex …`)을 `t`로 신뢰하기. 지금은 "New hook - review required"라 Codex 상태·경고가 앱에 오지 않는다. 사용자 설정이 바뀌는 일이라 실행자는 하지 않았다.

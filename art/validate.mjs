@@ -24,7 +24,7 @@ import { PETS, EFFECTS, N_PALETTES, parseId, readPet, readPNG, hexKey, keyHex, r
 
 const MAX_FRAME_H = 80, MAX_SHEET_PX = 552000;
 // fps 규칙: 계획 3 Global Constraints "fps"와 Task 3–7 표
-const CALM = new Set(["idle", "thinking", "typing", "building", "juggling", "conducting", "waiting", "glare", "mini"]);
+const CALM = new Set(["idle", "thinking", "typing", "building", "juggling", "conducting", "waiting", "glare", "mini", "held"]);
 const BIG = new Set(["walk", "enter", "exit", "idle-hop", "done", "error", "fight", "shocked"]);
 const CALM_EFFECTS = new Set(["exclaim", "think-bubble", "vein"]); // 표에서 12fps로 정한 이펙트. 나머지 이펙트는 24–30
 

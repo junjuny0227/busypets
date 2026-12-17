@@ -208,7 +208,10 @@ mod macos {
         Applied, ListErrors, ListField, SettingsAction, SettingsUi, SettingsView, UserPet,
         apply as apply_settings, settings_view, user_pets,
     };
-    use crate::update::{check_now, download_page, spawn_checker};
+    use crate::update::{
+        CheckContext, FIRST_CHECK_DELAY_MS, check_and_prepare, debug_auto_install,
+        debug_manifest_override, download_page, install, spawn_checker,
+    };
 
     /// 메뉴(경과 시간, 방해 금지 남은 시간)와 방해 금지 만료를 보는 간격.
     const MENU_REFRESH_MS: u64 = 1_000;
@@ -255,7 +258,8 @@ mod macos {
         view: Option<OverlayView>,
         /// 오버레이에 마지막으로 준 값(같은 값을 다시 주면 다시 그린다).
         shown_hidden: Option<bool>,
-        shown_tags: Option<bool>,
+        /// 오버레이에 준 (이름표, 이름표 브랜치).
+        shown_tags: Option<(bool, bool)>,
         /// 오버레이에 마지막으로 준 (펫 배율, 글자 배율).
         shown_sizes: Option<(u32, u32)>,
         hotkey: Option<HideHotkey>,
@@ -343,6 +347,13 @@ mod macos {
                 return ExitCode::FAILURE;
             }
         };
+
+        // 자동 업데이트로 바뀐 새 앱이면 도우미에게 떴다고 알린다(계획 5 Task 4a).
+        if !duplicate
+            && install::confirm_started(&install::updates_dir(&data), env!("CARGO_PKG_VERSION"))
+        {
+            eprintln!("{APP_NAME}: updated to {}", env!("CARGO_PKG_VERSION"));
+        }
 
         let proxy = event_loop.create_proxy();
         if let Some(h) = &engine {
@@ -514,7 +525,7 @@ mod macos {
                 return;
             };
             let pet = overlay_pet(&self.assets, &paths::user_pets_dir(), &self.cfg.pet);
-            match OverlayView::new(mtm, self.proxy.clone(), &self.assets, &pet, self.lang) {
+            match OverlayView::new(mtm, self.proxy.clone(), &self.assets, &pet) {
                 Ok(mut view) => {
                     view.update(&self.snap, now_ms());
                     self.view = Some(view);
@@ -592,9 +603,17 @@ mod macos {
         fn schedule_updates(&mut self) {
             let enabled = self.update_enabled.clone();
             let proxy = self.proxy.clone();
+            let ctx = CheckContext::for_app(self.exe.clone(), &paths::data_dir());
+            // 디버그 빌드의 확인용 주소(`BUSYPETS_UPDATE_URL`)는 곧바로 확인한다.
+            let delay = if debug_manifest_override().is_some() {
+                2_000
+            } else {
+                FIRST_CHECK_DELAY_MS
+            };
             let spawned = spawn_checker(
+                delay,
                 move || enabled.load(Ordering::Relaxed),
-                || check_now(REPO, env!("CARGO_PKG_VERSION")),
+                move || check_and_prepare(&ctx),
                 move |info| {
                     let _ = proxy.send_event(UserEvent::Update(info));
                 },
@@ -648,9 +667,11 @@ mod macos {
                 view.set_hidden(hidden);
                 self.shown_hidden = Some(hidden);
             }
-            if self.shown_tags != Some(self.cfg.name_tags) {
-                view.set_name_tags(self.cfg.name_tags);
-                self.shown_tags = Some(self.cfg.name_tags);
+            let tags = (self.cfg.name_tags, self.cfg.tag_branch);
+            if self.shown_tags != Some(tags) {
+                view.set_name_tags(tags.0);
+                view.set_tag_branch(tags.1, now);
+                self.shown_tags = Some(tags);
             }
             let sizes = (self.cfg.pet_size.scale(), self.cfg.text_size.scale());
             if self.shown_sizes != Some(sizes) {
@@ -772,6 +793,11 @@ mod macos {
                 }
                 MenuId::OpenSettings => self.open_settings(),
                 MenuId::OpenUpdate => self.open_update(),
+                MenuId::InstallUpdate => {
+                    if self.install_update(el) {
+                        return;
+                    }
+                }
                 MenuId::Quit => {
                     el.exit();
                     return;
@@ -952,6 +978,38 @@ mod macos {
             }
         }
 
+        /// "새 버전 X 설치 후 다시 시작": 도우미(`__finish-update`)를 띄우고 끝난다. 도우미가 앱을 바꾸고 다시
+        /// 연다. 시작하지 못하면 알리고 릴리스 페이지 안내로 돌아간다. 끝내기로 했으면 true.
+        fn install_update(&mut self, el: &ActiveEventLoop) -> bool {
+            let Some(info) = self.update.clone() else {
+                return false;
+            };
+            let Some(staged) = info.staged.clone() else {
+                self.open_update();
+                return false;
+            };
+            let updates = install::updates_dir(&paths::data_dir());
+            let started = install::target_bundle(&self.exe)
+                .map_err(|e| e.to_string())
+                .and_then(|target| install::spawn_finisher(&self.exe, &staged, &target, &updates));
+            match started {
+                Ok(()) => {
+                    eprintln!("{APP_NAME}: installing {} and restarting", info.version);
+                    el.exit();
+                    true
+                }
+                Err(e) => {
+                    eprintln!("{APP_NAME}: update {}: {e}", info.version);
+                    alert::inform(tr(Msg::UpdateInstallFailed, self.lang), &e);
+                    if let Some(u) = &mut self.update {
+                        u.staged = None;
+                    }
+                    self.refresh_menu(now_ms());
+                    false
+                }
+            }
+        }
+
         fn shutdown(&mut self) {
             self.hotkey = None;
             self.app_switch = None;
@@ -1006,8 +1064,13 @@ mod macos {
                     self.refresh_menu(now);
                 }
                 UserEvent::Update(info) => {
+                    let ready = info.staged.is_some();
                     self.update = Some(info);
                     self.refresh_menu(now_ms());
+                    // 디버그 빌드 확인용(`BUSYPETS_UPDATE_AUTO_INSTALL=1`): 메뉴를 누르지 않고 설치한다.
+                    if ready && debug_auto_install() {
+                        self.install_update(el);
+                    }
                 }
                 UserEvent::Startup => self.finish_startup(el),
             }

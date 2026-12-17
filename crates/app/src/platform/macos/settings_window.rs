@@ -45,6 +45,7 @@ const TAG_PET: isize = 1;
 const TAG_PET_SIZE: isize = 2;
 const TAG_TEXT_SIZE: isize = 3;
 const TAG_NAME_TAGS: isize = 11;
+const TAG_TAG_BRANCH: isize = 15;
 const TAG_CONFLICT: isize = 12;
 const TAG_LOGIN: isize = 13;
 const TAG_UPDATE: isize = 14;
@@ -166,6 +167,7 @@ define_class!(
             let on = state == STATE_ON;
             let action = match sender.tag() {
                 TAG_NAME_TAGS => SettingsAction::NameTags(on),
+                TAG_TAG_BRANCH => SettingsAction::TagBranch(on),
                 TAG_CONFLICT => SettingsAction::ConflictWarnings(on),
                 TAG_LOGIN => SettingsAction::LoginItem(on),
                 TAG_UPDATE => SettingsAction::UpdateCheck(on),
@@ -299,6 +301,7 @@ pub struct SettingsWindow {
     pet_size: Retained<NSPopUpButton>,
     text_size: Retained<NSPopUpButton>,
     name_tags: Retained<NSButton>,
+    tag_branch: Retained<NSButton>,
     conflict: Retained<NSButton>,
     login: Retained<NSButton>,
     login_note: Retained<NSTextField>,
@@ -394,7 +397,7 @@ impl SettingsWindow {
         y += 34.0;
         let text_size = popup_row(Msg::TextSize, TAG_TEXT_SIZE, Popup::TextSize, y);
         y += 48.0;
-        let check = |label: Msg, tag: isize, y: f64| {
+        let check = |label: Msg, tag: isize, x: f64, y: f64| {
             // SAFETY: target은 창과 함께 산다(`SettingsWindow`가 들고 있다).
             let b = unsafe {
                 NSButton::checkboxWithTitle_target_action(
@@ -405,14 +408,17 @@ impl SettingsWindow {
                 )
             };
             b.setTag(tag);
-            place(&general, &b, CONTROL_X, y, w - CONTROL_X - MARGIN, 20.0);
+            place(&general, &b, x, y, w - x - MARGIN, 20.0);
             b
         };
-        let name_tags = check(Msg::NameTags, TAG_NAME_TAGS, y);
-        y += 26.0;
-        let conflict = check(Msg::ConflictWarnings, TAG_CONFLICT, y);
+        let name_tags = check(Msg::NameTags, TAG_NAME_TAGS, CONTROL_X, y);
+        y += 24.0;
+        // 이름표에 딸린 설정이라 들여 쓴다. 이름표를 끄면 누를 수 없다(`update`).
+        let tag_branch = check(Msg::TagBranch, TAG_TAG_BRANCH, CONTROL_X + 20.0, y);
+        y += 28.0;
+        let conflict = check(Msg::ConflictWarnings, TAG_CONFLICT, CONTROL_X, y);
         y += 40.0;
-        let login = check(Msg::LoginItem, TAG_LOGIN, y);
+        let login = check(Msg::LoginItem, TAG_LOGIN, CONTROL_X, y);
         y += 22.0;
         let login_note = small_label(mtm, "");
         place(
@@ -424,7 +430,7 @@ impl SettingsWindow {
             16.0,
         );
         y += 24.0;
-        let update_check = check(Msg::UpdateCheck, TAG_UPDATE, y);
+        let update_check = check(Msg::UpdateCheck, TAG_UPDATE, CONTROL_X, y);
 
         // 에이전트
         let move_hint = small_label(mtm, "");
@@ -556,6 +562,7 @@ impl SettingsWindow {
             pet_size,
             text_size,
             name_tags,
+            tag_branch,
             conflict,
             login,
             login_note,
@@ -604,6 +611,8 @@ impl SettingsWindow {
             p.selectItemAtIndex(view.popup_index(popup).map_or(-1, |i| i as isize));
         }
         set_check(&self.name_tags, view.name_tags);
+        set_check(&self.tag_branch, view.tag_branch);
+        self.tag_branch.setEnabled(view.tag_branch_enabled);
         set_check(&self.conflict, view.conflict_warnings);
         set_check(&self.login, view.login_on);
         self.login.setEnabled(view.login_enabled);
