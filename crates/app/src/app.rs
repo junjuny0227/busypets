@@ -14,6 +14,7 @@ use pet_engine::AppConfig;
 
 use crate::brand::APP_NAME;
 use crate::l10n::{Lang, Msg, fill, tr};
+use crate::ui::settings_model::{is_builtin_pet, is_pet_id};
 
 /// 에셋 폴더를 덮어쓰는 환경 변수.
 pub const ASSETS_DIR_ENV: &str = "BUSYPETS_ASSETS_DIR";
@@ -107,22 +108,28 @@ pub fn assets_dir_from(env: Option<&Path>, exe: &Path, dev: &Path) -> PathBuf {
 /// 펫 종류가 없을 때 쓰는 펫.
 pub const DEFAULT_PET: &str = "slime";
 
-/// 오버레이에 쓸 펫: 설정의 `pet` 팩 폴더(`assets/pets/<pet>/pet.toml`)가 있으면 그것, 없거나 이름이 경로 성분이
-/// 아니면 [`DEFAULT_PET`](한 줄 남긴다).
-pub fn overlay_pet<'a>(assets: &Path, pet: &'a str) -> &'a str {
-    let simple = !pet.is_empty() && !pet.contains(['/', '\\']) && pet != "." && pet != "..";
-    if simple && assets.join("pets").join(pet).join("pet.toml").is_file() {
-        return pet;
+/// 오버레이에 쓸 펫 팩 폴더: 설정의 `pet`이 내장 펫(`assets/pets/<pet>/pet.toml`)이면 그것, 아니면 사용자 펫
+/// 폴더(`user_pets` = `<데이터 폴더>/pets`)의 `<pet>/`이 읽히는 팩이면 그것(내장 펫과 id가 같으면 내장 펫이
+/// 이긴다). 없거나 읽지 못하거나 이름이 경로 성분 하나가 아니면 [`DEFAULT_PET`](한 줄 남긴다).
+pub fn overlay_pet(assets: &Path, user_pets: &Path, pet: &str) -> PathBuf {
+    let builtin = |id: &str| assets.join("pets").join(id);
+    if is_pet_id(pet) {
+        if builtin(pet).join("pet.toml").is_file() {
+            return builtin(pet);
+        }
+        let user = user_pets.join(pet);
+        if !is_builtin_pet(pet) && pet_render::load_pack(&user).is_ok() {
+            return user;
+        }
     }
     eprintln!("{APP_NAME}: unknown pet {pet:?}; using {DEFAULT_PET}");
-    DEFAULT_PET
+    builtin(DEFAULT_PET)
 }
 
 /// 메뉴바 세션 점 색: 오버레이에 쓰는 펫([`overlay_pet`]) 팩의 에이전트 색마다 본체 색(이름표 점과 같은
 /// `BODY_SHADE`). 팩을 읽지 못하면 빈 목록(점은 기본 색).
-pub fn menu_dot_colors(assets: &Path, pet: &str) -> Vec<u32> {
-    let pet = overlay_pet(assets, pet);
-    pet_render::load_pack(&assets.join("pets").join(pet))
+pub fn menu_dot_colors(assets: &Path, user_pets: &Path, pet: &str) -> Vec<u32> {
+    pet_render::load_pack(&overlay_pet(assets, user_pets, pet))
         .map(|pack| {
             (0..pack.agent_palettes.len())
                 .filter_map(|i| pack.body_color(i as u8))
@@ -198,8 +205,8 @@ mod macos {
     use crate::ui::menubar::MenuBar;
     use crate::ui::overlay_view::{OverlayView, Wake};
     use crate::ui::settings_model::{
-        Applied, ListErrors, ListField, SettingsAction, SettingsUi, SettingsView,
-        apply as apply_settings, settings_view,
+        Applied, ListErrors, ListField, SettingsAction, SettingsUi, SettingsView, UserPet,
+        apply as apply_settings, settings_view, user_pets,
     };
     use crate::update::{check_now, download_page, spawn_checker};
 
@@ -266,6 +273,8 @@ mod macos {
         settings: Option<SettingsWindow>,
         /// 설정 창 목록 칸의 저장하지 못한 글의 오류.
         list_errors: ListErrors,
+        /// 사용자 펫 폴더의 팩. 설정 창을 열 때와 탭을 바꿀 때, 설정이 바뀔 때 읽는다(감시하지 않는다).
+        user_pets: Vec<UserPet>,
         update: Option<UpdateInfo>,
         update_enabled: Arc<AtomicBool>,
         next_menu: u64,
@@ -386,6 +395,7 @@ mod macos {
             login: LoginState::Off,
             settings: None,
             list_errors: ListErrors::default(),
+            user_pets: Vec::new(),
             update: None,
             next_menu: now,
             next_config: now + settings_watch::CHECK_MS,
@@ -474,7 +484,7 @@ mod macos {
         }
 
         fn start_menubar(&mut self) {
-            let dot_colors = menu_dot_colors(&self.assets, &self.cfg.pet);
+            let dot_colors = menu_dot_colors(&self.assets, &paths::user_pets_dir(), &self.cfg.pet);
             let icon = self.assets.join("icons/menubar-template@2x.png");
             let title = menubar_title(&self.snap);
             let model = self.menu_model(now_ms());
@@ -503,8 +513,8 @@ mod macos {
             let Some(mtm) = MainThreadMarker::new() else {
                 return;
             };
-            let pet = overlay_pet(&self.assets, &self.cfg.pet);
-            match OverlayView::new(mtm, self.proxy.clone(), &self.assets, pet, self.lang) {
+            let pet = overlay_pet(&self.assets, &paths::user_pets_dir(), &self.cfg.pet);
+            match OverlayView::new(mtm, self.proxy.clone(), &self.assets, &pet, self.lang) {
                 Ok(mut view) => {
                     view.update(&self.snap, now_ms());
                     self.view = Some(view);
@@ -514,8 +524,9 @@ mod macos {
                     self.apply_view(now_ms());
                 }
                 Err(e) => eprintln!(
-                    "{APP_NAME}: overlay ({}, pet {pet}): {e}",
+                    "{APP_NAME}: overlay ({}, pet {}): {e}",
                     self.assets.display(),
+                    pet.display(),
                 ),
             }
         }
@@ -664,9 +675,14 @@ mod macos {
                     self.start_overlay();
                 }
                 if let Some(bar) = &mut self.menubar {
-                    bar.set_dot_colors(&menu_dot_colors(&self.assets, &self.cfg.pet));
+                    bar.set_dot_colors(&menu_dot_colors(
+                        &self.assets,
+                        &paths::user_pets_dir(),
+                        &self.cfg.pet,
+                    ));
                 }
             }
+            self.user_pets = user_pets(&paths::user_pets_dir());
             self.apply_view(now);
             self.refresh_menu(now);
             self.refresh_settings();
@@ -679,6 +695,7 @@ mod macos {
                     can_connect: self.place.can_connect(),
                     login: self.login,
                     list_errors: self.list_errors.clone(),
+                    user_pets: self.user_pets.clone(),
                 },
                 &self.agents,
                 self.lang,
@@ -786,7 +803,10 @@ mod macos {
                     SettingsAction::ToggleAgent(agent) => self.toggle_agent(agent),
                     SettingsAction::DisconnectAll => self.disconnect_all(),
                     SettingsAction::OpenConfigFile => self.open_config_file(),
-                    SettingsAction::Refresh => self.refresh_agents(),
+                    SettingsAction::Refresh => {
+                        self.refresh_agents();
+                        self.user_pets = user_pets(&paths::user_pets_dir());
+                    }
                     _ => {}
                 },
             }
@@ -882,6 +902,7 @@ mod macos {
                 return;
             };
             self.refresh_agents();
+            self.user_pets = user_pets(&paths::user_pets_dir());
             let view = self.settings_view();
             let window = self.settings.get_or_insert_with(|| {
                 let proxy = self.proxy.clone();

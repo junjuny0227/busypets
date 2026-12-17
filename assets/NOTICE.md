@@ -6,12 +6,12 @@
 
 `assets/pets/`, `assets/effects/`, `assets/icons/`의 그림과 `art/`의 소스는 이 저장소에서 만들었고, 저장소 라이선스(MIT, 루트 `LICENSE`, Copyright (c) 2026 전준연)를 따른다. 아래의 각색 부분은 원저작자의 MIT 고지를 함께 지닌다.
 
-## 고양이·강아지·헬로키티·쿠로미 펫 (초안)
+## 고양이·강아지 펫 (초안)
 
-`assets/pets/cat`, `assets/pets/dog`, `assets/pets/hello-kitty`, `assets/pets/kuromi`와 그 소스(`art/fx/pets/_animal.js`, `art/fx/pets/_states.js`, `art/fx/pets/<pet>/`)는 2026-12-17에 만든 초안이고 아직 사용자 승인 전이다(`art/APPROVALS.md`에 행이 없다). pixelfx 코어와 `src/fx/critters/_lib.js`의 `Grid`·`spring`, `src/fx/status/_lib.js`의 `icon`·`bitmap`, `src/core/sim.js`의 `sparkle`로 그렸고, 느낌표·별 고리·화난 표시는 슬라임 상태 소스(아래 pixelfx 절의 각색)에서 옮겨 왔다.
+`assets/pets/cat`, `assets/pets/dog`와 그 소스(`art/fx/pets/_animal.js`, `art/fx/pets/_states.js`, `art/fx/pets/<pet>/`)는 2026-12-17에 만든 초안이고 아직 사용자 승인 전이다(`art/APPROVALS.md`에 행이 없다). pixelfx 코어와 `src/fx/critters/_lib.js`의 `Grid`·`spring`, `src/fx/status/_lib.js`의 `icon`·`bitmap`, `src/core/sim.js`의 `sparkle`로 그렸고, 느낌표·별 고리·화난 표시는 슬라임 상태 소스(아래 pixelfx 절의 각색)에서 옮겨 왔다.
 
 - 고양이와 강아지는 이 저장소의 MIT 라이선스를 따른다.
-- **Hello Kitty / Kuromi © Sanrio; not covered by this repo's MIT license.** 헬로키티와 쿠로미는 산리오(Sanrio Co., Ltd.)의 캐릭터다. 사용자 결정(2026-12-16)으로 공식 그림을 베끼지 않고 특징만 보고 새로 그린 팬 그림이며, 캐릭터에 대한 권리는 산리오에 있다. 이 저장소의 MIT 라이선스는 이 두 펫의 그림(`assets/pets/hello-kitty/`, `assets/pets/kuromi/`)과 소스(`art/fx/pets/hello-kitty/`, `art/fx/pets/kuromi/`)에 적용되지 않는다.
+- 이 저장소와 배포본에는 MIT로 낼 수 없는 캐릭터 그림을 넣지 않는다. 헬로키티·쿠로미(© Sanrio) 팬 그림은 2026-12-17 사용자 결정으로 저장소와 릴리스에서 뺐다. 앱은 사용자 펫 폴더(`~/Library/Application Support/busypets/pets/<id>/`)의 팩도 읽지만, 그 팩은 이 저장소의 일부가 아니고 그 라이선스는 팩을 넣은 사람이 책임진다.
 
 ## pixelfx
 

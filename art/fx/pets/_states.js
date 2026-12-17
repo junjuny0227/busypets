@@ -66,12 +66,6 @@ function build(S, name, def) {
 /** 고양이 수염: 얼굴 양옆으로 짧게 두 줄씩(몸 밖이라 소품 회색). */
 function whiskers(p, S, A) {
   if (!S.whiskers || A.k < 0.75 || A.P.flash) return;
-  if (S.whiskers === "both") {
-    // 헬로키티: 양쪽 볼 밖으로 세 가닥씩
-    const hx = A.head[0], hy = Math.round(A.head[1]), r = S.head[0] * A.P.sx;
-    for (const s of [-1, 1]) for (const [dy, ey] of [[-1, -1], [1, 0], [3, 1]]) p.line(Math.round(hx + s * (r + 0.5)), hy + dy, Math.round(hx + s * (r + 3.5)), hy + dy + ey, K2);
-    return;
-  }
   const hx = Math.round(A.head[0]), hy = Math.round(A.head[1]), r = Math.round(S.head[0] * A.P.sx);
   for (const [dy, ey] of [[1, -1], [3, 1]]) {
     // 얼굴이 오른쪽으로 돌아 있어 수염은 오른쪽 볼에만 보인다
@@ -400,7 +394,7 @@ export const STATES = {
       pose: (t) => {
         if (t < T_LAND) {
           const u = t / T_LAND, y = -FALL * (1 - u * u);
-          return { sit: 0, y, sy: 1.08, sx: 0.95, legs: S.body === "biped" ? [[-1.5, 1.5], [-1.5, -3], [1.5, 1.5], [1.5, -3]] : [[-1.5, 1.5], [1.5, 1.5], [-1.5, 1.5], [1.5, 1.5]], ear: 1, tailUp: 1, eye: "wide", mouth: "o" };
+          return { sit: 0, y, sy: 1.08, sx: 0.95, legs: [[-1.5, 1.5], [1.5, 1.5], [-1.5, 1.5], [1.5, 1.5]], ear: 1, tailUp: 1, eye: "wide", mouth: "o" };
         }
         if (t >= 1.35) return I(0);
         const age = t - T_LAND, k = Math.exp(-age * 9) * Math.cos(age * 24);
@@ -640,7 +634,7 @@ export const STATES = {
       },
       front: (p, t, C, A, P) => {
         const B = bangPose(t), top = topOf(S, A) - 1;
-        // 키 큰 펫(쿠로미 두건 귀)에서도 튀어 오른 느낌표가 캔버스 위 끝(-72) 안에 남게 낮춘다
+        // 키 큰 펫에서도 튀어 오른 느낌표가 캔버스 위 끝(-72) 안에 남게 낮춘다
         const fy = Math.max(top - 3, -38) + B.y, x = Math.round(A.head[0]);
         ticks(p, BANG[4], x, fy - 9, B.tick);
         bang(p, BANG, x, fy, B.sx, B.sy, B.flash);
@@ -721,7 +715,7 @@ export const STATES = {
       },
       front: (p, t, C, A, P) => {
         const top = topOf(S, A);
-        vein(p, Math.round(A.head[0] + S.head[0] + 2), Math.round(top + (S.ears === "pointy" ? 4 : S.body === "biped" ? 6 : -1)), throb(t));
+        vein(p, Math.round(A.head[0] + S.head[0] + 2), Math.round(top + (S.ears === "pointy" ? 4 : -1)), throb(t));
         const age = t - SNORT;
         if (age >= 0 && age < 0.55) {
           const u = age / 0.55, nx = A.head[0] + S.head[0] + (S.muzzle ? 3 : 1), ny = A.head[1] + 1.5;

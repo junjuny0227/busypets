@@ -13,7 +13,7 @@
 //!
 //! 크기 확인(2026-12-16 사용자 결정): `--pet-size small|medium|large`, `--text-size small|medium|large`(기본 medium),
 //! `--no-tags`(이름표 끄기), `--bubble <id>`(그 claude 세션의 말풍선을 커서와 관계없이 2초마다 다시 띄운다).
-//! `--pet <id>`: 펫 종류(slime, cat, dog, hello-kitty, kuromi. 기본 slime).
+//! `--pet <id>`: 펫 종류(내장 slime, cat, dog 또는 `$BUSYPETS_DATA_DIR/pets/<id>/`의 사용자 펫. 기본 slime).
 
 #[cfg(target_os = "macos")]
 mod app {
@@ -71,7 +71,7 @@ mod app {
         text_size: SizeStep,
         no_tags: bool,
         bubble: Option<String>,
-        /// `--pet <id>`: 펫 종류(기본 slime, `assets/pets/<id>/`).
+        /// `--pet <id>`: 펫 종류(기본 slime). 앱과 같이 `busypets::app::overlay_pet`으로 팩 폴더를 고른다.
         pet: String,
     }
 
@@ -106,25 +106,25 @@ mod app {
         fn init(&mut self, el: &ActiveEventLoop) {
             let mtm = MainThreadMarker::new().expect("메인 스레드");
             let assets = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../assets");
-            let view = match OverlayView::new(
-                mtm,
-                self.proxy.clone(),
+            let pet = busypets::app::overlay_pet(
                 &assets,
+                &busypets::paths::user_pets_dir(),
                 &self.opts.pet,
-                Lang::system(),
-            ) {
-                Ok(mut v) => {
-                    let o = &self.opts;
-                    v.set_sizes(o.pet_size.scale(), o.text_size.scale(), now_ms());
-                    v.set_name_tags(!o.no_tags);
-                    v
-                }
-                Err(e) => {
-                    eprintln!("overlay_demo: {e}");
-                    el.exit();
-                    return;
-                }
-            };
+            );
+            let view =
+                match OverlayView::new(mtm, self.proxy.clone(), &assets, &pet, Lang::system()) {
+                    Ok(mut v) => {
+                        let o = &self.opts;
+                        v.set_sizes(o.pet_size.scale(), o.text_size.scale(), now_ms());
+                        v.set_name_tags(!o.no_tags);
+                        v
+                    }
+                    Err(e) => {
+                        eprintln!("overlay_demo: {e}");
+                        el.exit();
+                        return;
+                    }
+                };
             let band = view.band();
             println!(
                 "ready band origin={:?} size={:?} scale={}",
