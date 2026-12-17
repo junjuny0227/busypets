@@ -1,0 +1,84 @@
+# 검사(계획 5 Task 3). PR과 main push마다 돈다.
+#   macos      전체 게이트(fmt, clippy, test, pet-core 의존성 규칙)와 .app 빌드
+#   linux      OS 무관 crate가 Linux에서 빌드·테스트되는지(스펙 6.7)
+#   art        구운 시트 검사(pixelfx 없이 되는 것만. 시트 굽기는 CI에서 하지 않는다)와 scripts/*.test.mjs
+#   actionlint 워크플로 검사
+# 액션은 모두 커밋 SHA로 고정한다(태그는 옮겨질 수 있다). 주석의 버전은 그 SHA의 태그다.
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  macos:
+    runs-on: macos-latest
+    env:
+      # 화면 세션이 없는 러너에서는 AppKit 창을 만드는 테스트(tests/layers.rs, tests/overlay_window.rs)를 건너뛴다.
+      BUSYPETS_SKIP_GUI_TESTS: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - name: Rust toolchain (rust-toolchain.toml) and both macOS targets
+        run: |
+          rustup toolchain install
+          rustup target add aarch64-apple-darwin x86_64-apple-darwin
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - run: cargo fmt --check
+      - run: cargo clippy --workspace --all-targets -- -D warnings
+      - run: cargo test --workspace
+      - run: sh scripts/check-core-deps.sh
+      - name: Build the universal app bundle
+        run: sh scripts/build-app.sh 0.0.0-ci
+
+  linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Rust toolchain (rust-toolchain.toml)
+        run: rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - name: Test the OS-independent crates
+        run: cargo test -p pet-core -p pet-git -p pet-ipc -p pet-agents -p pet-engine -p pet-render
+
+  art:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - name: Validate the baked sheets
+        run: node art/validate.mjs
+      - name: Script tests
+        run: node --test scripts/check-version.test.mjs
+
+  actionlint:
+    runs-on: ubuntu-latest
+    env:
+      ACTIONLINT_VERSION: 1.7.12
+      ACTIONLINT_SHA256: 8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install actionlint (pinned release, checksum checked)
+        run: |
+          set -eu
+          archive="actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz"
+          curl -fsSLO "https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VERSION}/${archive}"
+          echo "${ACTIONLINT_SHA256}  ${archive}" | sha256sum -c -
+          tar -xzf "${archive}" actionlint
+      - name: Lint the workflows
+        run: ./actionlint -color .github/workflows/*.yml
