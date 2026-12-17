@@ -1,0 +1,39 @@
+# 릴리스 체크리스트
+
+계획 5 Task 6에서 만들었다. 릴리스마다 위에서부터 차례로 한다.
+
+1. `gh secret list --repo junjuny0227/busypets`에 `BUSYPETS_UPDATE_KEY`가 있다. 없으면 릴리스 작업이 업데이트 서명 단계에서 실패한다.
+2. 루트 `Cargo.toml`의 `version`을 올리고 `cargo build`로 `Cargo.lock`을 맞춘다.
+3. `node scripts/check-version.mjs v<버전>`이 통과한다.
+4. 게이트(`cargo fmt --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace && sh scripts/check-core-deps.sh`)가 통과한다.
+5. `feat/app`을 `main`에 합쳐 push하고 CI가 통과한다.
+6. (사용자 확인 후) `git tag -a v<버전> -m "busypets <버전>"`을 push한다.
+7. 릴리스 작업(`check`, `build`)이 통과하고 draft에 `.dmg`, `.dmg.sha256`, `….app.tar.gz`, `.sig`, `latest.json`이 있다.
+8. draft 본문을 다듬는다.
+9. 큰 변경이면 아래 "사용자 경로 확인"을 다시 한다.
+10. (사용자 확인 후) draft를 공개하고 Latest로 둔다. 공개 뒤 `https://github.com/junjuny0227/busypets/releases/latest/download/latest.json`의 `version`이 새 버전이다.
+
+## 사용자 경로 확인
+
+계획 5 Task 6 Step 3의 1–7번이다. 브라우저로 받은 dmg를 Finder로 옮겨 설치하고 Gatekeeper 승인, translocation, 첫 실행, 로그인 항목, 체크섬, 자동 업데이트, 연결 해제와 삭제를 본다.
+
+## 리허설 기록
+
+### 2026-12-17: v0.1.0 → v0.1.1
+
+- 릴리스: `v0.1.0`(`44b3729`, run 50013679864)과 `v0.1.1`(`9188e86`, 버전만 올림, run 50072712662). 두 릴리스 모두 `check`, `build`가 통과했고, 확인한 뒤 공개했다.
+- 1. 설치와 Gatekeeper: 사용자가 브라우저(Aside)로 dmg를 받았다. dmg와 설치한 앱에 `com.apple.quarantine`이 있었다. 앱이 막혔고 "그래도 열기" 뒤 실행됐다. 창 캡처는 남기지 않았다. 그래서 README 문구와 비교하지 않았다.
+- 2. translocation: 실행 경로는 `/Applications/busypets.app/Contents/MacOS/busypets`였고 `/AppTranslocation/`가 아니었다.
+- 3. 첫 실행: 연결 알림창이 뜨지 않았다. 앱만 지웠고 데이터 폴더(`config.toml`의 `onboarded = true`)와 에이전트 hook이 남아 있었기 때문이다(정상). 새 사용자 첫 실행 알림창은 이 리허설에서 보지 않았다(계획 4에서 임시 HOME으로 확인). 펫은 정상으로 떴다.
+- 4. 로그인 항목(로그아웃 후 다시 로그인): 하지 않았다.
+- 5. 체크섬: `shasum -a 256 -c busypets-0.1.0.dmg.sha256`이 OK였다. `latest.json`의 `signature`는 `.sig`와 같았다. CI는 서명한 뒤 앱 공개 키(`6C7094A5AFB7C7C1`)로 다시 확인했다.
+- 6. 연결 해제와 삭제: 하지 않았다.
+- 7. 자동 업데이트: `v0.1.1`을 공개한 뒤 사용자가 앱을 다시 열었다. 메뉴의 "새 버전 0.1.1 설치 후 다시 시작"을 누르자 앱이 다시 떴다. 확인한 결과는 다음과 같다.
+  - `CFBundleShortVersionString`이 0.1.1이었다.
+  - `com.apple.quarantine`이 없었다(`com.apple.provenance`만 있었다).
+  - `/Applications`에 백업이 남지 않았다.
+  - `install.log`에 `busypets: updated to 0.1.1`이 있었다.
+  - `codesign --verify --deep --strict`가 통과했다.
+  - 새 프로세스가 `/Applications`의 경로에서 돌았다.
+  - 사용자가 Gatekeeper 창이나 권한 요청을 보고하지 않았다.
+  - 펫 클릭 자동화 허용을 다시 묻는지는 펫을 클릭해 봐야 알 수 있다. 확인하지 않았다.
