@@ -951,10 +951,10 @@ fn config_round_trip() {
 
     std::fs::write(
         &path,
-        "# user note\nfuture_key = \"keep me\"\npet = \"cat\"\n",
+        "# user note\nfuture_key = \"keep me\"\npet = \"my-pet\"\n",
     )
     .unwrap();
-    assert_eq!(load_config(&path).pet, "cat", "unknown keys are ignored");
+    assert_eq!(load_config(&path).pet, "my-pet", "unknown keys are ignored");
     let cfg = AppConfig {
         name_tags: false,
         conflict_warnings: false,
@@ -1269,8 +1269,8 @@ fn save_config_keeps_broken_file() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("config.toml");
     for (i, text) in [
-        "# my notes\npet = \"cat\"\nname_tags = [not toml\n",
-        "pet = \"dog\"\nname_tags = \"yes\"\n",
+        "# my notes\npet = \"my-pet\"\nname_tags = [not toml\n",
+        "pet = \"other-pet\"\nname_tags = \"yes\"\n",
     ]
     .into_iter()
     .enumerate()

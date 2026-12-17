@@ -39,5 +39,5 @@
 | id | 만든 날 | 확인 이미지 | 연출 |
 |---|---|---|---|
 | slime/held | 2026-12-17 | `art/review/slime/held/` | 정수리를 집혀 물방울처럼 매달려 좌우로 천천히 흔들린다. 동그란 눈, 올라간 눈썹, 작은 o 입, 식은땀, 바닥에 맺혔다 돌아가는 물방울 |
-| cat/held | 2026-12-17 | `art/review/cat/held/` | 목덜미를 집혀 머리는 그 자리에, 몸·뒷다리·꼬리는 아래로 늘어져 한 박자 늦게 흔들린다. 앞발은 가슴 앞에 모으고, 위를 보는 눈, 작은 o 입, 식은땀 |
-| dog/held | 2026-12-17 | `art/review/dog/held/` | cat/held와 같은 연출(늘어진 귀, 짧은 꼬리) |
+
+고양이·강아지 초안(`cat/*`, `dog/*`, `held` 포함)은 승인 전에 뺐다(2026-12-17 사용자 결정, 전준연: "펫은 일단 슬라임만 있는거로 하자"). 마지막 전체 판은 커밋 `5b70010`에 있다(`git checkout 5b70010 -- assets/pets/cat assets/pets/dog art/fx/pets/cat art/fx/pets/dog art/fx/pets/_animal.js art/fx/pets/_states.js`).

@@ -199,12 +199,10 @@ fn unknown_pet_falls_back_to_slime() {
     let assets = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets");
     let dir = tempfile::tempdir().unwrap();
     let user = dir.path().join("pets");
-    for pet in ["slime", "cat", "dog"] {
-        assert_eq!(
-            overlay_pet(&assets, &user, pet),
-            assets.join("pets").join(pet)
-        );
-    }
+    assert_eq!(
+        overlay_pet(&assets, &user, "slime"),
+        assets.join("pets/slime")
+    );
     let slime = assets.join("pets").join(DEFAULT_PET);
     for bad in ["hamster", "", "..", "../pets/slime", "slime/../slime"] {
         assert_eq!(overlay_pet(&assets, &user, bad), slime, "{bad:?}");
@@ -218,20 +216,34 @@ fn user_pet_pack_is_used_and_built_ins_win() {
     let assets = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets");
     let dir = tempfile::tempdir().unwrap();
     let user = dir.path().join("pets");
-    let mine = copy_pack(&user, "dog", "my-pet");
-    copy_pack(&user, "slime", "cat");
+    let mine = copy_pack(&user, "slime", "my-pet");
+    // 슬라임과 점 색이 달라야 사용자 팩을 읽었는지 안다: 에이전트 색 1(파랑)과 2(보라)를 맞바꾼다.
+    let toml = std::fs::read_to_string(mine.join("pet.toml")).unwrap();
+    let blue = toml.lines().find(|l| l.ends_with("# 1 파랑")).unwrap();
+    let purple = toml.lines().find(|l| l.ends_with("# 2 보라")).unwrap();
+    let swapped = toml
+        .replace(blue, "@BLUE@")
+        .replace(purple, blue)
+        .replace("@BLUE@", purple);
+    std::fs::write(mine.join("pet.toml"), swapped).unwrap();
+    // 내장 펫과 id가 같은 사용자 팩은 쓰지 않는다.
+    copy_pack(&user, "slime", "slime");
     std::fs::create_dir_all(user.join("broken")).unwrap();
     std::fs::write(user.join("broken/pet.toml"), "id = ").unwrap();
     assert_eq!(overlay_pet(&assets, &user, "my-pet"), mine);
-    assert_eq!(overlay_pet(&assets, &user, "cat"), assets.join("pets/cat"));
+    assert_eq!(
+        overlay_pet(&assets, &user, "slime"),
+        assets.join("pets/slime")
+    );
     let slime = assets.join("pets").join(DEFAULT_PET);
     assert_eq!(overlay_pet(&assets, &user, "broken"), slime);
     assert_eq!(overlay_pet(&assets, &user, "../pets/my-pet"), slime);
-    let dog = pet_render::load_pack(&assets.join("pets/dog")).unwrap();
-    let dots: Vec<u32> = (0..dog.agent_palettes.len())
-        .filter_map(|i| dog.body_color(i as u8))
+    let pack = pet_render::load_pack(&mine).unwrap();
+    let dots: Vec<u32> = (0..pack.agent_palettes.len())
+        .filter_map(|i| pack.body_color(i as u8))
         .collect();
     assert_eq!(menu_dot_colors(&assets, &user, "my-pet"), dots);
+    assert_ne!(dots, menu_dot_colors(&assets, &user, "slime"));
 }
 
 #[test]
@@ -268,11 +280,9 @@ fn menu_dots_follow_the_chosen_pack() {
             .collect::<Vec<u32>>()
     };
     let user = Path::new("/nonexistent-busypets-user-pets");
-    for pet in ["slime", "cat", "dog"] {
-        let dots = menu_dot_colors(&assets, user, pet);
-        assert_eq!(dots.len(), 8, "{pet}");
-        assert_eq!(dots, colors(pet), "{pet}");
-    }
+    let dots = menu_dot_colors(&assets, user, "slime");
+    assert_eq!(dots.len(), 8);
+    assert_eq!(dots, colors("slime"));
     assert_eq!(menu_dot_colors(&assets, user, "../x"), colors("slime"));
     assert_eq!(menu_dot_colors(&assets, user, "hamster"), colors("slime"));
 }
@@ -283,7 +293,7 @@ fn engine_config_pushed_only_for_engine_fields() {
     let base = AppConfig::default();
     for other in [
         AppConfig {
-            pet: "cat".into(),
+            pet: "my-pet".into(),
             ..base.clone()
         },
         AppConfig {
@@ -341,7 +351,7 @@ fn broken_config_keeps_onboarded() {
     assert!(!broken_config_fallback(Some(&last)).onboarded);
     let last = AppConfig {
         onboarded: true,
-        pet: "cat".into(),
+        pet: "my-pet".into(),
         ..AppConfig::default()
     };
     let cfg = broken_config_fallback(Some(&last));

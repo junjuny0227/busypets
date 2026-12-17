@@ -17,7 +17,7 @@
 | `art/fx/pets/<pet>/<state>.js` | 펫 상태 소스. `bake.mjs`가 `art/.pixelfx/src/fx/busypets-<pet>/<state>.js`에 복사한다(pixelfx id `busypets-<pet>/<state>`) |
 | `art/fx/effects/<name>.js` | 공용 이펙트 소스. `art/.pixelfx/src/fx/busypets/<name>.js`에 복사한다(pixelfx id `busypets/<name>`) |
 | `art/fx/…/_*.js` | 같은 폴더의 도우미. 소스와 함께 복사된다 |
-| `art/fx/pets/_*.js` | 펫끼리 같이 쓰는 도우미(`_animal.js` 네 발 몸 그리기, `_states.js` 18개 상태 연출). `bake.mjs`가 모든 펫 폴더에 함께 복사한다(펫 폴더의 같은 이름 파일이 이긴다). 고양이·강아지의 상태 파일은 `_species.js`(종 설정)와 이 둘로 만든다 |
+| `art/fx/pets/_*.js` | 펫끼리 같이 쓰는 도우미. `bake.mjs`가 모든 펫 폴더에 함께 복사한다(펫 폴더의 같은 이름 파일이 이긴다). 지금은 없다: 고양이·강아지용이던 `_animal.js`(네 발 몸)·`_states.js`(상태 연출)는 두 펫과 함께 뺐다(커밋 `5b70010`에 있다) |
 | `art/lib/common.mjs` | 세 스크립트가 같이 쓰는 것(toml·PNG 읽기, 앱과 같은 층 합성 `compositeLayers`, premultiplied 얹기) |
 | `art/fixtures/composite/` | 층 합성 fixture(계획 4 Task 2). `make.mjs`가 만들고 비교한다 |
 | `assets/pets/<pet>/pet.toml` | 펫 목록: 팔레트, 소품 색, `[states]`, `[fallback]` |
@@ -60,10 +60,10 @@ node art/icons.mjs [--review]           # 아이콘(idle을 다시 구운 뒤). 
 - 소품(노트북, 망치, 지휘봉, 몸 밖 표시)은 `pet.toml`의 `prop_colors` 색만 쓴다. `p.blend`나 반투명 `p.disc`처럼 색을 섞는 그리기는 팔레트 밖 색을 만들므로 쓰지 않는다(`palette_purity`). pixelfx `sparkle()`의 가운데 점은 `#ffffff`라 `prop_colors`에 있다.
 - 캔버스는 `size: [96, 80]`, `origin: [48, 72]`(pivot = 발바닥 중앙)을 기준으로 한다. 프레임 높이는 80px 이하, 시트 픽셀 수는 552,000 이하.
 - `meta.anchors.head`(pivot 기준 [x, y])는 머리 위 이펙트가 붙는 자리다. 모든 펫 상태에 넣는다(Idle은 `[0, -31]`).
-- `held`(마우스로 집어 든 동안, 2026-12-17 사용자 결정)는 `meta.anchors.grab`(pivot 기준 [x, y])에 마우스가 집은 점(정수리)을 더 적는다. 이 점은 모든 프레임에서 같은 자리이고, 몸은 그 아래에 매달려 흔들린다. 첫 프레임의 몸 가장 아래 줄(슬라임은 몸 끝, 고양이·강아지는 늘어진 뒷발)이 다른 상태처럼 pivot에 있다. 세 펫 모두 승인 전 초안이다.
+- `held`(마우스로 집어 든 동안, 2026-12-17 사용자 결정)는 `meta.anchors.grab`(pivot 기준 [x, y])에 마우스가 집은 점(정수리)을 더 적는다. 이 점은 모든 프레임에서 같은 자리이고, 몸은 그 아래에 매달려 흔들린다. 첫 프레임의 몸 가장 아래 줄(슬라임은 몸 끝)이 다른 상태처럼 pivot에 있다. `slime/held`는 승인 전 초안이다.
 - 첫 프레임의 발이 바닥에 없는 상태(예: 위에서 떨어지는 `enter`)는 `meta.sheet.feet_frame`에 발이 바닥에 닿은 프레임 번호를 적는다. `validate.mjs`가 그 프레임으로 발 위치를 본다.
 - 머리 주석에 연출 한 줄(Task 3–7 표)과, pixelfx 코드를 가져왔으면 출처(`pixelfx src/fx/…`, MIT)를 적는다. 슬라임 웅덩이는 Sprite Fusion(Hugo Duprez, MIT) 각색이다.
-- 고양이·강아지(2026-12-17)는 승인 전 초안이다. 슬라임처럼 몸 전체가 기준 팔레트다.
+- 내장 펫은 슬라임 하나다(2026-12-17 사용자 결정). 2026-12-17에 만든 고양이·강아지 초안(`assets/pets/{cat,dog}`, `art/fx/pets/{cat,dog}`, `art/fx/pets/_animal.js`·`_states.js`)은 승인 전에 뺐다. 되살릴 때는 `git checkout 5b70010 -- <그 경로들>`로 가져오고 `settings_model::PETS`·`l10n`의 이름 문구를 다시 더한다.
 - 이 폴더와 `assets/`에는 MIT로 낼 수 있는 그림만 둔다. © 캐릭터 팬 그림(헬로키티·쿠로미)은 2026-12-17 사용자 결정으로 저장소 밖에 두고, 구운 팩은 사용자 펫 폴더(`<데이터 폴더>/pets/<id>/`)로만 쓴다(스펙 5.1, 6.5). 그런 팩을 저장소 안에서 굽지 않는다.
 
 ### review.mjs

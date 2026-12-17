@@ -13,7 +13,7 @@
 //!
 //! 크기 확인(2026-12-16 사용자 결정): `--pet-size small|medium|large`, `--text-size small|medium|large`(기본 medium),
 //! `--no-tags`(이름표 끄기), `--bubble <id>`(그 claude 세션의 말풍선을 커서와 관계없이 2초마다 다시 띄운다).
-//! `--pet <id>`: 펫 종류(내장 slime, cat, dog 또는 `$BUSYPETS_DATA_DIR/pets/<id>/`의 사용자 펫. 기본 slime).
+//! `--pet <id>`: 펫 종류(내장 slime 또는 `$BUSYPETS_DATA_DIR/pets/<id>/`의 사용자 펫. 기본 slime).
 //! `--drag <id>`(2026-12-17 화면 어디로든 끌기 확인): 마우스 없이 그 claude 세션 펫을 3초 뒤에 잡아 1.5초 동안
 //! 오른쪽 위(띠 위 300pt)로 끌고, 3초 들고 있다가 놓는다. `OverlayView::apply_drag`로 마우스 끌기와 같은 무대·창
 //! 경로를 쓰고(클릭 판정만 거치지 않는다, 창은 클릭을 받지 않는다), 단계마다 `drag-sim …`(창 번호, 창 frame)을

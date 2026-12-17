@@ -25,22 +25,13 @@ pub struct PetKind {
 }
 
 /// 내장 펫(설정 창 목록 앞쪽 순서). 내장 펫 목록은 이것 하나다: 팩을 더하면 여기 한 줄과 이름 문구(`Msg`)를
-/// 더한다(`assets/pets/`의 폴더와 같은지 테스트가 본다). 고양이·강아지는 초안 그림이다(사용자 승인 전).
+/// 더한다(`assets/pets/`의 폴더와 같은지 테스트가 본다). 지금은 슬라임 하나다(2026-12-17 사용자 결정. 고양이·강아지
+/// 초안은 뺐고 커밋 5b70010에서 되살릴 수 있다).
 /// MIT로 낼 수 없는 팩은 넣지 않고 사용자 펫 폴더([`user_pets`])로 쓴다(2026-12-17 사용자 결정).
-pub const PETS: [PetKind; 3] = [
-    PetKind {
-        id: "slime",
-        label: Msg::PetSlime,
-    },
-    PetKind {
-        id: "cat",
-        label: Msg::PetCat,
-    },
-    PetKind {
-        id: "dog",
-        label: Msg::PetDog,
-    },
-];
+pub const PETS: [PetKind; 1] = [PetKind {
+    id: "slime",
+    label: Msg::PetSlime,
+}];
 
 /// 내장 펫 종류 이름. 목록에 없는 펫은 설정 값 그대로.
 pub fn pet_label(pet: &str, lang: Lang) -> String {

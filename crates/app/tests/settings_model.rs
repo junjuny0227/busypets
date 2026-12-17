@@ -75,10 +75,7 @@ fn general_values_come_from_config() {
         .iter()
         .map(|(id, l)| (id.as_str(), l.as_str()))
         .collect();
-    assert_eq!(
-        names,
-        [("slime", "슬라임"), ("cat", "고양이"), ("dog", "강아지"),]
-    );
+    assert_eq!(names, [("slime", "슬라임")]);
     assert_eq!(v.pet_size, SizeStep::Large);
     assert_eq!(v.text_size, SizeStep::Small);
     assert!(!v.name_tags);
@@ -433,11 +430,11 @@ fn english_view_has_no_hangul() {
 fn pet_list_has_english_names_and_switches_pet() {
     let v = settings_view(&AppConfig::default(), &ui(), &agents(), Lang::En);
     let labels: Vec<&str> = v.pet_options.iter().map(|(_, l)| l.as_str()).collect();
-    assert_eq!(labels, ["Slime", "Cat", "Dog"]);
+    assert_eq!(labels, ["Slime"]);
     let base = AppConfig::default();
-    for pet in ["cat", "dog", "slime"] {
+    for pet in ["my-pet", "other-pet", "slime"] {
         let from = if pet == "slime" {
-            config(apply(&base, &SettingsAction::PetType("cat".into())))
+            config(apply(&base, &SettingsAction::PetType("my-pet".into())))
         } else {
             base.clone()
         };
@@ -481,7 +478,7 @@ fn pet_catalog_matches_asset_folders() {
     let view_ids: Vec<&str> = v.pet_options.iter().map(|(id, _)| id.as_str()).collect();
     let catalog: Vec<&str> = PETS.iter().map(|p| p.id).collect();
     assert_eq!(view_ids, catalog);
-    assert_eq!(pet_label("dog", Lang::Ko), "강아지");
+    assert_eq!(pet_label("slime", Lang::Ko), "슬라임");
     assert_eq!(pet_label("custom", Lang::En), "custom");
 }
 
@@ -489,12 +486,26 @@ fn pet_catalog_matches_asset_folders() {
 #[test]
 fn popups_map_index_through_view_options() {
     let cfg = AppConfig {
-        pet: "dog".into(),
+        pet: "other-pet".into(),
         pet_size: SizeStep::Small,
         text_size: SizeStep::Large,
         ..AppConfig::default()
     };
-    let v = ko(&cfg);
+    // 팝업 줄이 여럿이도록 사용자 펫 둘을 더한다(내장 펫은 슬라임 하나).
+    let with_user_pets = SettingsUi {
+        user_pets: vec![
+            UserPet {
+                id: "my-pet".into(),
+                name: "My Pet".into(),
+            },
+            UserPet {
+                id: "other-pet".into(),
+                name: "Other Pet".into(),
+            },
+        ],
+        ..ui()
+    };
+    let v = settings_view(&cfg, &with_user_pets, &agents(), Lang::Ko);
     let sizes: Vec<(SizeStep, &str)> = v
         .size_options
         .iter()
@@ -508,14 +519,14 @@ fn popups_map_index_through_view_options() {
             (SizeStep::Large, "크게")
         ]
     );
-    assert_eq!(v.popup_items(Popup::Pet), ["슬라임", "고양이", "강아지"]);
+    assert_eq!(v.popup_items(Popup::Pet), ["슬라임", "My Pet", "Other Pet"]);
     assert_eq!(v.popup_items(Popup::TextSize), ["작게", "보통", "크게"]);
     assert_eq!(v.popup_index(Popup::Pet), Some(2));
     assert_eq!(v.popup_index(Popup::PetSize), Some(0));
     assert_eq!(v.popup_index(Popup::TextSize), Some(2));
     assert_eq!(
         v.popup_action(Popup::Pet, 1),
-        Some(SettingsAction::PetType("cat".into()))
+        Some(SettingsAction::PetType("my-pet".into()))
     );
     assert_eq!(
         v.popup_action(Popup::PetSize, 1),
@@ -623,7 +634,7 @@ fn copy_pack(pets: &std::path::Path, from: &str, id: &str, name: &str) -> std::p
     let toml = std::fs::read_to_string(dst.join("pet.toml")).unwrap();
     let toml = toml
         .replace(&format!("id = \"{from}\""), &format!("id = \"{id}\""))
-        .replace("name = \"Cat\"", &format!("name = \"{name}\""));
+        .replace("name = \"Slime\"", &format!("name = \"{name}\""));
     std::fs::write(dst.join("pet.toml"), toml).unwrap();
     dst
 }
@@ -635,9 +646,9 @@ fn user_pet_folder_lists_valid_packs() {
     let dir = tempfile::tempdir().unwrap();
     let pets = dir.path().join("pets");
     assert_eq!(user_pets(&pets), Vec::new(), "no folder");
-    copy_pack(&pets, "cat", "my-pet", "My Pet");
-    copy_pack(&pets, "cat", "a-nameless", "");
-    copy_pack(&pets, "cat", "cat", "Not The Built-in Cat");
+    copy_pack(&pets, "slime", "my-pet", "My Pet");
+    copy_pack(&pets, "slime", "a-nameless", "");
+    copy_pack(&pets, "slime", "slime", "Not The Built-in Slime");
     std::fs::create_dir_all(pets.join("broken")).unwrap();
     std::fs::write(pets.join("broken/pet.toml"), "id = ").unwrap();
     std::fs::create_dir_all(pets.join("empty")).unwrap();
@@ -672,9 +683,9 @@ fn user_pets_follow_built_ins_in_the_popup() {
         ..AppConfig::default()
     };
     let v = settings_view(&cfg, &ui, &agents(), Lang::En);
-    assert_eq!(v.popup_items(Popup::Pet), ["Slime", "Cat", "Dog", "My Pet"]);
-    assert_eq!(v.popup_index(Popup::Pet), Some(3));
-    let action = v.popup_action(Popup::Pet, 3).unwrap();
+    assert_eq!(v.popup_items(Popup::Pet), ["Slime", "My Pet"]);
+    assert_eq!(v.popup_index(Popup::Pet), Some(1));
+    let action = v.popup_action(Popup::Pet, 1).unwrap();
     assert_eq!(action, SettingsAction::PetType("my-pet".into()));
     let new = config(apply(&AppConfig::default(), &action));
     assert_eq!(new.pet, "my-pet");
