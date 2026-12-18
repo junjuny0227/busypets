@@ -229,10 +229,19 @@ fn yaml_value<'a>(text: &'a str, key: &str) -> Option<&'a str> {
     })
 }
 
-/// Copilot `-p`/`--prompt`(헤드리스).
+/// Copilot `-p`/`--prompt`(헤드리스)와 편집기가 띄운 런타임. VS Code의 Copilot 에이전트 호스트는
+/// `copilot-runtime --headless --stdio`로 같은 `session-state`에 세션 폴더를 만들고, 처음에는
+/// `workspace.yaml` 없이 잠금 파일만 둔다(실측 2026-12-19: cwd `/`인 펫이 떴다). 사용자가 터미널에서
+/// 연 대화형 CLI가 아니므로 건너뛴다.
 fn copilot_headless(args: &str) -> bool {
-    args.split_whitespace()
-        .any(|w| w == "-p" || w == "--prompt" || w.starts_with("--prompt="))
+    args.split_whitespace().any(|w| {
+        w == "-p"
+            || w == "--prompt"
+            || w.starts_with("--prompt=")
+            || w == "--headless"
+            || w == "--stdio"
+            || w.rsplit('/').next() == Some("copilot-runtime")
+    })
 }
 
 /// agy `-p`/`--print`/`--prompt`(헤드리스).

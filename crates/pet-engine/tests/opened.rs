@@ -338,6 +338,28 @@ fn copilot_headless_and_other_clients_are_skipped() {
     assert!(w.poll(POLL_MS + OPEN_GRACE_MS).is_empty());
 }
 
+/// VS Code의 Copilot 에이전트 호스트(`copilot-runtime --headless --stdio`)는 `workspace.yaml` 없이
+/// 잠금 파일만 둔 세션 폴더를 만든다. 대화형 CLI가 아니므로 펫을 띄우지 않는다(실측 2026-12-19).
+#[test]
+fn copilot_editor_runtime_is_skipped() {
+    let d = dirs();
+    let procs = Fake::default();
+    procs.add(
+        302,
+        now_us(),
+        Path::new("/"),
+        "/Applications/Visual Studio Code.app/Contents/Resources/app/node_modules.asar.unpacked/@microsoft/copilot-sdk-darwin-arm64/prebuilds/darwin-arm64/copilot-runtime --headless --no-auto-update --log-level info --stdio --no-auto-login",
+        false,
+    );
+    let mut w = watcher(&d, &procs);
+    settle();
+    let dir = d.copilot.join(UUID_B);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("inuse.302.lock"), "302").unwrap();
+    assert!(w.poll(POLL_MS).is_empty());
+    assert!(w.poll(POLL_MS + OPEN_GRACE_MS).is_empty());
+}
+
 #[test]
 fn agy_crash_file_opens_pid_session() {
     let d = dirs();
