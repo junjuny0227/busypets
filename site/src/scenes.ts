@@ -1,5 +1,5 @@
 // What the page animates: which slime sheets play in which agent color, in what order.
-// The build (build/assets.ts) reads this list to bake exactly these sheets from assets/pets/slime,
+// The build (vite-plugins/busypets-assets.ts) reads this list to bake exactly these sheets from assets/pets/slime,
 // so art changes flow into the site on the next build. Timings and gaps follow the app
 // (crates/pet-render/src/stage: conflict gaps, mini positions, the effect between two pets).
 

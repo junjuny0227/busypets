@@ -1,4 +1,4 @@
-// Plays the slime sheets the build baked (build/assets.ts): one <img> per sheet inside a box the
+// Plays the slime sheets the build baked (vite-plugins/busypets-assets.ts): one <img> per sheet inside a box the
 // size of one frame, moved to the current frame with a transform. One shared clock drives every
 // visible sprite; it stops for prefers-reduced-motion, the pause button, hidden tabs and sprites
 // scrolled out of view. Without JavaScript each sprite shows its first frame.

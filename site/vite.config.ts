@@ -1,6 +1,6 @@
 import react from '@vitejs/plugin-react';
 import { defineConfig, type Plugin } from 'vitest/config';
-import { busypetsAssets } from './build/assets.ts';
+import { busypetsAssets } from './vite-plugins/busypets-assets.ts';
 import { headTags, noscript } from './src/head.ts';
 import { BASE, isLocale, LOCALES } from './src/i18n.ts';
 

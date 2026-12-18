@@ -1,6 +1,6 @@
 # 소개 사이트(site/)를 GitHub Pages(https://junjuny0227.github.io/busypets/)에 올린다.
 # Repot의 pages.yml과 같은 모양이다: 빌드·검사 → configure-pages → upload-pages-artifact → deploy-pages.
-#   - 사이트는 빌드할 때 assets/의 슬라임 시트·이펙트·아이콘과 Cargo.toml의 버전을 읽는다(site/build/assets.ts).
+#   - 사이트는 빌드할 때 assets/의 슬라임 시트·이펙트·아이콘과 Cargo.toml의 버전을 읽는다(site/vite-plugins/busypets-assets.ts).
 #   - 릴리스를 공개하면(release published) 다운로드 링크와 버전이 맞도록 다시 올린다.
 # 액션은 모두 커밋 SHA로 고정한다(ci.yml과 같은 규칙). 주석의 버전은 그 SHA의 태그다.
 name: Pages
