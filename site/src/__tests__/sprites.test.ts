@@ -11,7 +11,7 @@ import {
   pixelText,
   sheetMeta,
   unpremultiply,
-} from '../../build/assets';
+} from '../../vite-plugins/busypets-assets';
 import {
   bakedPetSheets,
   CONFLICTS,

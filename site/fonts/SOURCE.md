@@ -8,4 +8,4 @@
 - `Galmuri11.woff2` SHA-256: `8bad9322b3340bfb5cb26cb00f4752bf4c8e7d1b526bb07205f4af458eebed31`
 - License: SIL Open Font License 1.1. The license text is `assets/fonts/OFL.txt` (the release's `LICENSE.txt`, byte for byte). The site build publishes it as `fonts/OFL.txt` next to the fonts.
 
-The build (`site/build/assets.ts`) subsets this file per page language to the characters that page uses, so each page loads a small `fonts/galmuri11-<locale>.woff2`. The subsets stay under the OFL; the font name is unchanged because the OFL notice declares no Reserved Font Name.
+The build (`site/vite-plugins/busypets-assets.ts`) subsets this file per page language to the characters that page uses, so each page loads a small `fonts/galmuri11-<locale>.woff2`. The subsets stay under the OFL; the font name is unchanged because the OFL notice declares no Reserved Font Name.
