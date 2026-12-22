@@ -175,6 +175,10 @@ impl Engine {
         let (canonical, headless, edit, ignore, own_warm, worktrees) = {
             let mut st = lock(&self.state);
             let canonical = st.apply(&ev);
+            // 큐에서 기다리는 동안 앞 이벤트의 `prune`이 아직 없는 세션의 pid를 지웠을 수 있다.
+            if let (Some(_), Some(p)) = (&canonical, pid) {
+                st.agent_pid.entry(ev.key.clone()).or_insert(p);
+            }
             if let Some(k) = &canonical {
                 st.session_repo.insert(k.clone(), repo.clone());
             }
