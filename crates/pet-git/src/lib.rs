@@ -17,7 +17,10 @@ pub use enclosing::{
 };
 pub use exec::run_with_deadline;
 pub use merge::{merge_conflict_files, merge_supported};
-pub use repo::{RepoCache, RepoInfo, file_matches_head, is_ignored, relative_path, repo_info};
+pub use repo::{
+    RepoCache, RepoInfo, file_matches_head, head_commit, head_contains, is_ignored, relative_path,
+    repo_info,
+};
 
 /// 조회 명령(`rev-parse`, `ls-tree` 등) 하나의 마감.
 const QUERY_LIMIT: Duration = Duration::from_secs(5);

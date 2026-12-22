@@ -3,8 +3,8 @@ use std::process::Command;
 use std::time::{Duration, Instant};
 
 use pet_git::{
-    RepoCache, file_matches_head, is_ignored, locate_lines, relative_path, repo_info,
-    run_with_deadline,
+    RepoCache, file_matches_head, head_commit, head_contains, is_ignored, locate_lines,
+    relative_path, repo_info, run_with_deadline,
 };
 
 // 테스트용 git. 사용자 전역 설정과 서명 설정을 쓰지 않고 로컬 identity를 준다.
@@ -180,6 +180,35 @@ fn file_matches_head_after_revert() {
         "not a repo"
     );
     assert!(file_matches_head(&root.join("missing"), "src/a.rs").is_err());
+}
+
+#[test]
+fn head_contains_merged_or_equal_work() {
+    let (_tmp, root) = temp_repo("repo");
+    git(&root, &["worktree", "add", "-q", "../wt-b", "-b", "feat-b"]);
+    let wt = root.parent().unwrap().join("wt-b");
+    let start = head_commit(&root).unwrap();
+    std::fs::write(root.join("src/a.rs"), "fn a() { 1 }\n").unwrap();
+    git(&root, &["commit", "-q", "-am", "a"]);
+    let a = head_commit(&root).unwrap();
+    assert_ne!(a, start);
+
+    let contains = |into: &str| head_contains(&root, &a, into, "src/a.rs");
+    assert!(!contains(&start).unwrap(), "not merged yet");
+
+    // 다른 커밋이지만 파일 내용이 같다(스쿼시, 체리픽).
+    std::fs::write(wt.join("src/a.rs"), "fn a() { 1 }\n").unwrap();
+    git(&wt, &["commit", "-q", "-am", "same content"]);
+    assert!(contains(&head_commit(&wt).unwrap()).unwrap());
+
+    // 머지한 뒤 그 위에서 더 고쳤다: 조상이므로 들어 있다.
+    git(&wt, &["merge", "-q", "--no-edit", "main"]);
+    std::fs::write(wt.join("src/a.rs"), "fn a() { 2 }\n").unwrap();
+    git(&wt, &["commit", "-q", "-am", "more"]);
+    assert!(contains(&head_commit(&wt).unwrap()).unwrap());
+
+    assert!(contains("no-such-commit").is_err(), "unknown is an error");
+    assert_eq!(head_commit(root.parent().unwrap()), None, "not a repo");
 }
 
 /// 답하지 않는 git은 마감에 끊고, git이 띄운 자식도 함께 끝낸다.

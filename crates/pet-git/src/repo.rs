@@ -124,6 +124,34 @@ pub fn is_ignored(root: &Path, rel: &str) -> bool {
     query(cmd).is_ok_and(|o| o.status.success())
 }
 
+/// worktree의 HEAD 커밋. 저장소가 아니거나 HEAD가 없거나 git이 실패하면 None.
+pub fn head_commit(worktree: &Path) -> Option<String> {
+    let mut cmd = git_command(worktree);
+    cmd.args(["rev-parse", "--verify", "-q", "HEAD"]);
+    let out = query(cmd).ok().filter(|o| o.status.success())?;
+    let head = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    (!head.is_empty()).then_some(head)
+}
+
+/// 커밋 `from`에 있는 `rel`(레포 루트 기준)의 작업이 커밋 `into`에 이미 들어 있는가(머지 찾기).
+/// `from`이 `into`의 조상이거나(머지, fast-forward), 두 커밋의 파일 내용이 같으면(스쿼시, 체리픽) true.
+/// git이 실패하면 `Err`(판단 못 함).
+pub fn head_contains(dir: &Path, from: &str, into: &str, rel: &str) -> Result<bool, GitError> {
+    let yes_no = |args: &[&str]| {
+        let mut cmd = git_command(dir);
+        cmd.args(["--no-optional-locks", "--literal-pathspecs"])
+            .args(args);
+        let out = query(cmd)?;
+        match out.status.code() {
+            Some(0) => Ok(true),
+            Some(1) => Ok(false),
+            _ => Err(exit_error(&out)),
+        }
+    };
+    Ok(yes_no(&["merge-base", "--is-ancestor", from, into])?
+        || yes_no(&["diff-tree", "-r", "--quiet", from, into, "--", rel])?)
+}
+
 /// worktree의 `rel`(레포 루트 기준) 파일이 HEAD와 같은 상태인가(되돌린 수정 찾기).
 /// - HEAD에 있는 파일: 작업 파일 내용(clean 필터를 거친 blob 해시)이 HEAD의 blob과 같으면 true.
 ///   stage만 한 변경도 다르다고 본다. 지운 추적 파일은 HEAD와 다르다(false).
