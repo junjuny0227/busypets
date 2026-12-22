@@ -20,7 +20,7 @@ ureq = "3.6.0"
 semver = "1.0.28"
 # 자동 업데이트 서명 확인(계획 5 Task 4a). 의존성 없는 순수 Rust.
 minisign-verify = "0.3.2"
-pet-render = { version = "0.1.0", path = "../pet-render" }
+pet-render = { path = "../pet-render" }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 winit = "0.30.13"
