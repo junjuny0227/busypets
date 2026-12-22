@@ -2,9 +2,8 @@
 
 use std::collections::HashMap;
 use std::path::{Component, Path, PathBuf};
-use std::process::Stdio;
 
-use crate::{GitError, git_command};
+use crate::{GitError, git_command, query};
 
 /// 레포 정보 캐시 유지 시간. 브랜치가 바뀔 수 있어 짧게 둔다.
 const CACHE_MS: u64 = 5_000;
@@ -25,17 +24,14 @@ pub struct RepoInfo {
 
 /// `cwd`가 속한 레포 정보. git 저장소가 아니거나 git을 실행하지 못하면 None.
 pub fn repo_info(cwd: &Path) -> Option<RepoInfo> {
-    let out = git_command(cwd)
-        .args([
-            "rev-parse",
-            "--path-format=absolute",
-            "--show-toplevel",
-            "--git-common-dir",
-        ])
-        .stdin(Stdio::null())
-        .stderr(Stdio::null())
-        .output()
-        .ok()?;
+    let mut cmd = git_command(cwd);
+    cmd.args([
+        "rev-parse",
+        "--path-format=absolute",
+        "--show-toplevel",
+        "--git-common-dir",
+    ]);
+    let out = query(cmd).ok()?;
     if !out.status.success() {
         return None;
     }
@@ -69,12 +65,9 @@ fn repo_name(common_dir: &Path) -> Option<String> {
 }
 
 fn branch(cwd: &Path) -> Option<String> {
-    let out = git_command(cwd)
-        .args(["symbolic-ref", "--short", "-q", "HEAD"])
-        .stdin(Stdio::null())
-        .stderr(Stdio::null())
-        .output()
-        .ok()?;
+    let mut cmd = git_command(cwd);
+    cmd.args(["symbolic-ref", "--short", "-q", "HEAD"]);
+    let out = query(cmd).ok()?;
     if !out.status.success() {
         return None;
     }
@@ -126,13 +119,9 @@ fn resolve(path: &Path) -> Option<PathBuf> {
 
 /// `rel`(레포 루트 기준)이 `.gitignore` 등에 걸리는지(`git check-ignore -q`). 판단할 수 없으면 false.
 pub fn is_ignored(root: &Path, rel: &str) -> bool {
-    git_command(root)
-        .args(["check-ignore", "-q", "--", rel])
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status()
-        .is_ok_and(|s| s.success())
+    let mut cmd = git_command(root);
+    cmd.args(["check-ignore", "-q", "--", rel]);
+    query(cmd).is_ok_and(|o| o.status.success())
 }
 
 /// worktree의 `rel`(레포 루트 기준) 파일이 HEAD와 같은 상태인가(되돌린 수정 찾기).
@@ -144,19 +133,18 @@ pub fn is_ignored(root: &Path, rel: &str) -> bool {
 /// 저장소가 아니거나 HEAD가 없거나 git이 실패하면 `Err`(판단 못 함, 되돌렸다고 보지 않는다).
 pub fn file_matches_head(worktree: &Path, rel: &str) -> Result<bool, GitError> {
     // HEAD의 blob 해시(없으면 None). `--full-tree`로 경로를 루트 기준으로 본다.
-    let out = git_command(worktree)
-        .args([
-            "--no-optional-locks",
-            "--literal-pathspecs",
-            "ls-tree",
-            "-z",
-            "--full-tree",
-            "HEAD",
-            "--",
-            rel,
-        ])
-        .stdin(Stdio::null())
-        .output()?;
+    let mut cmd = git_command(worktree);
+    cmd.args([
+        "--no-optional-locks",
+        "--literal-pathspecs",
+        "ls-tree",
+        "-z",
+        "--full-tree",
+        "HEAD",
+        "--",
+        rel,
+    ]);
+    let out = query(cmd)?;
     if !out.status.success() {
         return Err(exit_error(&out));
     }
@@ -189,14 +177,13 @@ pub fn file_matches_head(worktree: &Path, rel: &str) -> Result<bool, GitError> {
         // 새 파일이 아직 있거나, HEAD에서는 파일이 아니었다(폴더, 서브모듈).
         return Ok(false);
     };
-    let out = git_command(worktree)
-        .arg("--no-optional-locks")
+    let mut cmd = git_command(worktree);
+    cmd.arg("--no-optional-locks")
         .arg("hash-object")
         .arg(format!("--path={rel}"))
         .arg("--")
-        .arg(&path)
-        .stdin(Stdio::null())
-        .output()?;
+        .arg(&path);
+    let out = query(cmd)?;
     if !out.status.success() {
         return Err(exit_error(&out));
     }

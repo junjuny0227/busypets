@@ -1,7 +1,11 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::time::{Duration, Instant};
 
-use pet_git::{RepoCache, file_matches_head, is_ignored, locate_lines, relative_path, repo_info};
+use pet_git::{
+    RepoCache, file_matches_head, is_ignored, locate_lines, relative_path, repo_info,
+    run_with_deadline,
+};
 
 // 테스트용 git. 사용자 전역 설정과 서명 설정을 쓰지 않고 로컬 identity를 준다.
 fn git(dir: &Path, args: &[&str]) {
@@ -176,4 +180,47 @@ fn file_matches_head_after_revert() {
         "not a repo"
     );
     assert!(file_matches_head(&root.join("missing"), "src/a.rs").is_err());
+}
+
+/// 답하지 않는 git은 마감에 끊고, git이 띄운 자식도 함께 끝낸다.
+#[test]
+fn stuck_git_is_killed_at_the_deadline() {
+    let tmp = tempfile::tempdir().unwrap();
+    let pid_file = tmp.path().join("pid");
+    let mut cmd = Command::new("/bin/sh");
+    cmd.arg("-c").arg(format!(
+        "sleep 30 & echo $! > '{}'; wait",
+        pid_file.display()
+    ));
+    let started = Instant::now();
+    let err = run_with_deadline(cmd, Duration::from_millis(500)).unwrap_err();
+    assert_eq!(err.kind(), std::io::ErrorKind::TimedOut);
+    assert!(started.elapsed() < Duration::from_secs(5));
+
+    let pid = std::fs::read_to_string(&pid_file).unwrap();
+    let alive = || {
+        Command::new("/bin/kill")
+            .args(["-0", pid.trim()])
+            .stderr(std::process::Stdio::null())
+            .status()
+            .unwrap()
+            .success()
+    };
+    let until = Instant::now() + Duration::from_secs(3);
+    while alive() && Instant::now() < until {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(!alive(), "child {} still runs", pid.trim());
+}
+
+#[test]
+fn large_output_does_not_block() {
+    let mut cmd = Command::new("/bin/sh");
+    cmd.args([
+        "-c",
+        "head -c 1000000 /dev/zero; head -c 1000000 /dev/zero >&2; exit 3",
+    ]);
+    let out = run_with_deadline(cmd, Duration::from_secs(10)).unwrap();
+    assert_eq!(out.status.code(), Some(3));
+    assert_eq!((out.stdout.len(), out.stderr.len()), (1_000_000, 1_000_000));
 }

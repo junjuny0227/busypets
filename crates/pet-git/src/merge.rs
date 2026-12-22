@@ -4,8 +4,12 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Duration;
 
-use crate::{GitError, git_command};
+use crate::{GitError, git_command, query, run_with_deadline};
+
+/// 스냅샷·머지 명령 하나의 마감. 큰 레포의 `add -A`는 조회보다 오래 걸린다.
+const MERGE_LIMIT: Duration = Duration::from_secs(30);
 
 /// 임시 index·object 폴더 이름의 프로세스 안 순번. 앱 안에서 계산이 겹쳐도 이름이 겹치지 않는다.
 static TEMP_INDEX_SEQ: AtomicU64 = AtomicU64::new(0);
@@ -24,7 +28,9 @@ fn git_version_text() -> Option<&'static str> {
     static VERSION: OnceLock<Option<String>> = OnceLock::new();
     VERSION
         .get_or_init(|| {
-            let out = Command::new("git").arg("version").output().ok()?;
+            let mut cmd = Command::new("git");
+            cmd.arg("version");
+            let out = query(cmd).ok()?;
             out.status
                 .success()
                 .then(|| String::from_utf8_lossy(&out.stdout).trim().to_string())
@@ -168,7 +174,7 @@ fn objects_dir(wt: &Path) -> Result<PathBuf, GitError> {
         "--git-path",
         "objects",
     ]);
-    let path = stdout(cmd.output()?).map_err(|_| GitError::NotRepo(wt.to_path_buf()))?;
+    let path = stdout(query(cmd)?).map_err(|_| GitError::NotRepo(wt.to_path_buf()))?;
     Ok(PathBuf::from(path))
 }
 
@@ -231,7 +237,7 @@ fn run(
     if let Some(index) = index {
         cmd.env("GIT_INDEX_FILE", index);
     }
-    Ok(cmd.output()?)
+    Ok(run_with_deadline(cmd, MERGE_LIMIT)?)
 }
 
 /// 종료 코드 0이면 끝 공백을 뗀 stdout, 아니면 `GitError::Exit`.
