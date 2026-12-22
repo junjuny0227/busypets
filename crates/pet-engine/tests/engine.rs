@@ -1586,3 +1586,34 @@ fn warned_time_is_forgotten_when_session_ends() {
     assert_eq!(levels(&snap), vec![2]);
     assert_eq!(snap.conflicts[0].warned_at_ms, None);
 }
+
+#[test]
+fn shutdown_does_not_wait_for_a_stuck_git() {
+    let _g = serial();
+    let lab = lab();
+    let data = tempfile::tempdir().unwrap();
+    let (entered_tx, entered) = std::sync::mpsc::channel();
+    let e = Engine::new(
+        EngineConfig::new(
+            data.path().to_path_buf(),
+            "busypets".into(),
+            AppConfig::default(),
+        ),
+        all_connectors(),
+    )
+    .with_proc_info(|_| None)
+    .with_repo_info(move |_| {
+        let _ = entered_tx.send(());
+        std::thread::sleep(Duration::from_secs(20));
+        None
+    });
+    let handle = pet_engine::start_with(e).unwrap();
+    let socket = handle.socket_path().to_path_buf();
+    claude_start(&handle.engine(), &lab.a, CLAUDE_A, "cli", T0);
+    entered.recv_timeout(Duration::from_secs(5)).unwrap();
+    let started = Instant::now();
+    handle.shutdown();
+    let took = started.elapsed();
+    assert!(took < Duration::from_secs(5), "shutdown took {took:?}");
+    assert!(!socket.exists());
+}

@@ -12,7 +12,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{RecvTimeoutError, Sender, channel};
 use std::thread::JoinHandle;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use pet_agents::Connector;
 use pet_ipc::{HookReply, Server, ServerHandle, socket_path};
@@ -23,6 +23,8 @@ pub use engine::{Engine, EngineConfig, ProcInfo, default_proc_info};
 
 /// tick 간격.
 pub const TICK_MS: u64 = 1_000;
+/// `shutdown`이 스레드가 끝나기를 기다리는 상한. 앱은 메인 스레드에서 부른다.
+const SHUTDOWN_WAIT: Duration = Duration::from_secs(2);
 
 /// 지금 시각(UNIX epoch 밀리초).
 pub fn now_ms() -> u64 {
@@ -51,6 +53,7 @@ impl EngineHandle {
     }
 
     /// 소켓 서버, 이벤트·tick·재계산 스레드를 모두 멈추고 기다린다. 소켓 파일은 지운다.
+    /// `SHUTDOWN_WAIT` 안에 끝나지 않는 스레드(답하지 않는 git을 기다림)는 두고 돌아온다.
     /// 큐에 남은 이벤트는 버린다.
     pub fn shutdown(mut self) {
         self.stopped.store(true, Ordering::SeqCst);
@@ -58,8 +61,14 @@ impl EngineHandle {
         self.tick_stop.take();
         self.engine.stop_worker();
         self.engine.stop_events();
+        let deadline = Instant::now() + SHUTDOWN_WAIT;
         for t in self.threads.drain(..) {
-            let _ = t.join();
+            while !t.is_finished() && Instant::now() < deadline {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            if t.is_finished() {
+                let _ = t.join();
+            }
         }
     }
 }
