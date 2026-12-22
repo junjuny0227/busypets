@@ -33,8 +33,8 @@ use pet_core::session::{GuiApp, SessionInfo, Tracker, TrackerConfig};
 use pet_core::view::{RepoLabel, SessionView, Snapshot, name_tags};
 use pet_core::warning::{ConflictView, WarnPolicy, warning_text};
 use pet_git::{
-    GitError, RepoInfo, file_matches_head, function_spans, innermost_function, locate_lines,
-    merge_conflict_files, merge_supported, relative_path, repo_info,
+    GitError, RepoInfo, file_matches_head, function_spans, head_commit, innermost_function,
+    locate_lines, merge_conflict_files, merge_supported, relative_path, repo_info,
 };
 use pet_ipc::{HookReply, HookRequest, TERMINAL_ENV};
 
@@ -964,26 +964,6 @@ impl Engine {
         lock(&self.functions).retain(|p| keep.contains(p));
     }
 
-    /// worktree의 HEAD 커밋(`git rev-parse HEAD`). 알 수 없으면 None.
-    fn head_commit(worktree: &Path) -> Option<String> {
-        let out = Command::new("git")
-            .arg("-C")
-            .arg(worktree)
-            .args(["rev-parse", "--verify", "-q", "HEAD"])
-            .env_remove("GIT_DIR")
-            .env_remove("GIT_WORK_TREE")
-            .env_remove("GIT_INDEX_FILE")
-            .env_remove("GIT_COMMON_DIR")
-            .stdin(Stdio::null())
-            .stderr(Stdio::null())
-            .output()
-            .ok()?;
-        out.status
-            .success()
-            .then(|| String::from_utf8_lossy(&out.stdout).trim().to_string())
-            .filter(|s| !s.is_empty())
-    }
-
     /// 충돌을 다시 계산한다. 먼저 에이전트 밖에서 되돌린 수정(파일이 다시 HEAD와 같고 HEAD는 그대로)의
     /// Touch를 지운다. 서로 다른 브랜치(detached HEAD면 서로 다른 HEAD 커밋)의 겹친 쌍만
     /// 머지 확인으로 3단계를 확인한다. git이 머지 확인을 지원하지 않으면 2단계까지만 낸다.
@@ -1025,7 +1005,7 @@ impl Engine {
                     let mut head = |w: &PathBuf| {
                         heads
                             .entry(w.clone())
-                            .or_insert_with(|| Self::head_commit(w))
+                            .or_insert_with(|| head_commit(w))
                             .clone()
                     };
                     let (ha, hb) = (head(&ta.worktree), head(&tb.worktree));
@@ -1112,7 +1092,7 @@ impl Engine {
             };
             let head = heads
                 .entry(t.worktree.clone())
-                .or_insert_with(|| Self::head_commit(&t.worktree));
+                .or_insert_with(|| head_commit(&t.worktree));
             if head.as_ref() != Some(base) {
                 continue;
             }
@@ -1454,7 +1434,7 @@ impl Engine {
             for t in &new_touches {
                 heads
                     .entry(t.worktree.clone())
-                    .or_insert_with(|| Self::head_commit(&t.worktree));
+                    .or_insert_with(|| head_commit(&t.worktree));
             }
             {
                 let mut st = lock(&self.state);
