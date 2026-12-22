@@ -14,7 +14,7 @@
 //!
 //! 잠금 규칙: 큰 상태는 `state` 하나에 두고, git·tree-sitter·`ps` 호출은 어떤 잠금도 잡지 않은 채 한다.
 //! 레포 정보 캐시(`repos`)와 tree-sitter 캐시(`functions`)는 각각 따로 잠그고 짧게만 잡는다.
-//! 두 잠금을 겹쳐 잡지 않는다(`publish`의 `last_sent` → `subscribers` 순서만 예외).
+//! 두 잠금을 겹쳐 잡지 않는다(`publish`·`subscribe`의 `last_sent` → `state`, `subscribers` 순서만 예외).
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -1188,6 +1188,8 @@ impl Engine {
     /// snapshot이 바뀔 때마다 받는다. 처음에 지금 snapshot을 한 번 보낸다.
     pub fn subscribe(&self) -> Receiver<Snapshot> {
         let (tx, rx) = channel();
+        // `publish`와 같은 순서로 잡아, 첫 snapshot과 등록 사이에 나간 변경을 놓치지 않는다.
+        let _last = lock(&self.last_sent);
         let _ = tx.send(self.snapshot());
         lock(&self.subscribers).push(tx);
         rx
@@ -1256,8 +1258,9 @@ impl Engine {
     }
 
     fn publish(&self) {
-        let snap = self.snapshot();
+        // 보낼 차례를 잡은 뒤 snapshot을 만든다. 먼저 만들면 다른 스레드의 새 snapshot 뒤에 옛것이 나간다.
         let mut last = lock(&self.last_sent);
+        let snap = self.snapshot();
         if last.as_ref() == Some(&snap) {
             return;
         }
@@ -1768,5 +1771,35 @@ mod tests {
         assert_eq!(none.tty, None);
         assert_eq!(none.args, "/sbin/launchd");
         assert_eq!(parse_ps_line("12 ? init").unwrap().tty, None);
+    }
+
+    /// 보낼 차례를 기다리는 사이 상태가 바뀌면 옛 snapshot이 아니라 지금 상태를 보낸다.
+    #[test]
+    fn publish_sends_the_state_at_send_time() {
+        let cfg = EngineConfig::new("/nonexistent-data".into(), "t".into(), AppConfig::default());
+        let e = Engine::new(cfg, Vec::new()).with_repo_info(|_| None);
+        let rx = e.subscribe();
+        let event = |id: &str| CommonEvent {
+            key: SessionKey {
+                agent: AgentId::Claude,
+                id: id.into(),
+            },
+            at_ms: 1,
+            cwd: "/tmp".into(),
+            ppid: None,
+            interactive: Some(true),
+            from_subagent: false,
+            creates_session: true,
+            kind: EventKind::PromptSubmit,
+        };
+        lock(&e.state).apply(&event("a"));
+        std::thread::scope(|s| {
+            let turn = lock(&e.last_sent);
+            s.spawn(|| e.publish());
+            std::thread::sleep(Duration::from_millis(200));
+            lock(&e.state).apply(&event("b"));
+            drop(turn);
+        });
+        assert_eq!(rx.try_iter().last(), Some(e.snapshot()));
     }
 }
