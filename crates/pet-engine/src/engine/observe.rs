@@ -109,7 +109,7 @@ impl Engine {
     }
 
     /// cwd의 레포 정보. 5초 캐시이고, git은 캐시 잠금 밖에서 실행한다(같은 cwd를 겹쳐 조회할 수는 있다).
-    fn repo_lookup(&self, cwd: &Path, now_ms: u64) -> Option<RepoInfo> {
+    pub(super) fn repo_lookup(&self, cwd: &Path, now_ms: u64) -> Option<RepoInfo> {
         if let Some((at, info)) = lock(&self.repos).get(cwd)
             && now_ms.saturating_sub(*at) < REPO_CACHE_MS
         {

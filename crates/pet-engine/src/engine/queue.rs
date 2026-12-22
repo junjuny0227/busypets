@@ -25,6 +25,8 @@ pub(super) enum Job {
     PreEdit { ev: CommonEvent },
     /// 세션 열림 감시가 찾은 대화형 세션(첫 프롬프트 전).
     Open { o: Opened, now_ms: u64 },
+    /// 앱을 끄기 전에 저장한 세션 되살리기(`start_with`가 맨 앞에 넣는다).
+    Restore { now_ms: u64 },
     /// 완료 확인: 펫 클릭(세션 키, snapshot 키).
     Ack(SessionKey),
     /// 완료 확인: 앞 앱이 된 앱(그 앱에 확인 안 된 완료가 하나뿐일 때만).
@@ -87,6 +89,11 @@ impl Engine {
         self.queued.store(true, Ordering::SeqCst);
     }
 
+    /// 저장한 세션을 첫 이벤트보다 먼저 되살린다.
+    pub(crate) fn queue_restore(&self, now_ms: u64) {
+        self.enqueue(Job::Restore { now_ms });
+    }
+
     /// 이벤트 스레드 본체. `stop_events`까지 큐를 도착 순서로 처리한다.
     pub(crate) fn run_events(&self) {
         loop {
@@ -131,6 +138,7 @@ impl Engine {
             } => self.observe(self.connectors[conn].as_ref(), &req, ev, pid, now_ms),
             Job::PreEdit { ev } => self.apply_pre_edit(&ev),
             Job::Open { o, now_ms } => self.apply_open(o, now_ms),
+            Job::Restore { now_ms } => self.restore_sessions(now_ms),
             Job::Ack(key) => {
                 lock(&self.state).tracker.acknowledge(&key);
             }

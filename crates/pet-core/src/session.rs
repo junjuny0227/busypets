@@ -4,7 +4,7 @@
 //! 일시 상태, 충돌 단계)를 따로 저장하고, 읽을 때 우선순위로 고른다.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
@@ -146,7 +146,7 @@ pub struct SessionInfo {
 }
 
 /// 기본 활동 상태.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 enum Base {
     Idle,
     Thinking,
@@ -154,7 +154,7 @@ enum Base {
     Building,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 struct Session {
     cwd: PathBuf,
     color: u8,
@@ -174,8 +174,12 @@ struct Session {
     /// 확인 안 된 완료의 시각.
     done_since_ms: Option<u64>,
     error_until_ms: Option<u64>,
+    /// 저장하지 않는다(엔진이 다시 계산한다).
+    #[serde(skip)]
     conflict: u8,
     last_tool: Option<String>,
+    /// 저장하지 않는다(명령줄에 비밀 값이 있을 수 있다).
+    #[serde(skip)]
     last_command: Option<String>,
     /// SessionEnd(`clear`)를 받은 시각. 이어 붙일 새 키를 기다리는 중이다.
     cleared_at_ms: Option<u64>,
@@ -227,6 +231,21 @@ impl Session {
     fn end_turn(&mut self) {
         self.base = Base::Idle;
         self.open_tool = false;
+    }
+}
+
+/// 앱을 다시 켤 때 이어 갈 세션 하나(`Tracker::save`, `Tracker::restore`).
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct SavedSession {
+    pub key: SessionKey,
+    /// 이 펫으로 이어진 새 키(`/clear`, Codex `/new`).
+    pub aliases: Vec<SessionKey>,
+    session: Session,
+}
+
+impl SavedSession {
+    pub fn cwd(&self) -> &Path {
+        &self.session.cwd
     }
 }
 
@@ -460,6 +479,38 @@ impl Tracker {
         for key in stale {
             self.remove(&key);
         }
+    }
+
+    /// 지금 세션을 모두 저장할 모양으로 준다.
+    pub fn save(&self) -> Vec<SavedSession> {
+        self.sessions
+            .iter()
+            .map(|(key, s)| SavedSession {
+                key: key.clone(),
+                aliases: self
+                    .aliases
+                    .iter()
+                    .filter(|(_, (t, kind))| t == key && *kind == AliasKind::Rekey)
+                    .map(|(k, _)| k.clone())
+                    .collect(),
+                session: s.clone(),
+            })
+            .collect()
+    }
+
+    /// 저장한 세션을 색과 상태 그대로 되살린다. 지난 시간에 따른 규칙은 다음 `tick`이 적용한다.
+    pub fn restore(&mut self, saved: SavedSession) {
+        let SavedSession {
+            key,
+            aliases,
+            session,
+        } = saved;
+        self.seq = self.seq.max(session.anon_start_seq);
+        self.colors.insert(key.clone(), session.color);
+        for alias in aliases {
+            self.aliases.insert(alias, (key.clone(), AliasKind::Rekey));
+        }
+        self.sessions.insert(key, session);
     }
 
     /// 새 키를 살아 있는 `target` 펫의 별칭으로 둔다(같은 에이전트 프로세스에서 이어지는 새 대화: Codex

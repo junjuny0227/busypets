@@ -54,7 +54,7 @@ impl EngineHandle {
 
     /// 소켓 서버, 이벤트·tick·재계산 스레드를 모두 멈추고 기다린다. 소켓 파일은 지운다.
     /// `SHUTDOWN_WAIT` 안에 끝나지 않는 스레드(답하지 않는 git을 기다림)는 두고 돌아온다.
-    /// 큐에 남은 이벤트는 버린다.
+    /// 큐에 남은 이벤트는 버린다. 열린 세션은 저장해 다음에 켤 때 되살린다.
     pub fn shutdown(mut self) {
         self.stopped.store(true, Ordering::SeqCst);
         self.server.stop();
@@ -70,6 +70,7 @@ impl EngineHandle {
                 let _ = t.join();
             }
         }
+        self.engine.save_sessions();
     }
 }
 
@@ -88,6 +89,7 @@ pub fn start_with(engine: Engine) -> io::Result<EngineHandle> {
     let engine = Arc::new(engine);
     // 서버가 요청을 받기 전에 이벤트 큐를 이벤트 스레드로 돌린다.
     engine.use_event_thread();
+    engine.queue_restore(now_ms());
     let stopped = Arc::new(AtomicBool::new(false));
 
     let events = {
