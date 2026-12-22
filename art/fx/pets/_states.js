@@ -1,15 +1,17 @@
-// 우파루파 펫의 상태 연출. 상태 파일(<state>.js)이 이 파일의 makeState로 meta·draw를 만든다.
-// 길이·fps·반복은 슬라임 상태(art/fx/pets/slime/*.js, 계획 3 Task 3–7 표)와 같다. 몸은 _axolotl.js가 그린다.
+// 두 발 펫이 같이 쓰는 상태 연출. 상태 파일(<pet>/<state>.js)이 makeState로 meta·draw를 만든다.
+// 길이·fps·반복은 슬라임 상태(art/fx/pets/slime/*.js, 계획 3 Task 3–7 표)와 같다. 몸은 <pet>/_body.js가 그린다.
+// _body.js: PINCH(선택. held에서 집힌 정수리 색. 털색이 고정인 펫만), NAME, CREST(설명에 쓰는 머리 장식 이름), PAL0, layout, drawBody, 그리고 선택으로
+// TWEAK = { <state>: { pose(P, t) → P, front(p, t, C, A) } }(그 펫만의 연출. front는 공용 연출 위에 더 그린다).
 // 소품(노트북, 망치, 구름, 지휘봉)은 커밋 5b70010의 _states.js에서, 느낌표·별 고리·화난 표시는 pixelfx
 // src/fx/ui/exclamation.js, src/fx/status/{stunned,rage}.js 각색(MIT, Copyright (c) 2026 Patch)에서 가져왔다.
 import { fit, seg, ease, lerp, hex, rand, sparkle, TAU } from "../../core/index.js";
 import { icon, bitmap } from "../status/_lib.js";
 import { Grid } from "../critters/_lib.js";
-import { drawBody, bigGrid, layout, topOf, K0, K1, K2, K3, K4, K5, WHITE, SCREEN, RED, PINK } from "./_axolotl.js";
+import { bigGrid, topOf, K0, K1, K2, K3, K4, K5, WHITE, SCREEN, RED, PINK } from "./_rig.js";
+import * as body from "./_body.js";
 
 const W_D = hex("#4a2c1a"), W_M = hex("#7a4a2a"), W_L = hex("#b07a44");
 const F_R = hex("#ff7a1f"), F_O = hex("#ffb42e"), F_Y = hex("#ffe14d"), SOOT = hex("#2a2420"), BOLT = hex("#3b7bd4");
-const PAL0 = ["#3d1430", "#8a2f5c", "#e85a8a", "#f59ab4", "#ffc0cf", "#ffdbe2", "#fff4f3"];
 const clamp01 = (x) => Math.max(0, Math.min(1, x));
 const sm = (x) => {
   const u = clamp01(x);
@@ -536,22 +538,24 @@ export const STATES = {
     },
     over: (g, t, A, C) => {
       const x = Math.round(A.head[0]), y = Math.round(topOf(A));
-      ["..00..", ".0540.", "054430"].forEach((r, j) => [...r].forEach((c, i) => c !== "." && g.set(x - 3 + i, y - 2 + j, C[+c])));
+      ["..00..", ".0540.", "054430"].forEach((r, j) => [...r].forEach((c, i) => c !== "." && g.set(x - 3 + i, y - 2 + j, (body.PINCH ?? C)[+c])));
     },
   },
 };
 
 export function makeState(name) {
-  const def = STATES[name], g = bigGrid();
+  const def = STATES[name], g = bigGrid(), { layout, drawBody, NAME, CREST } = body, tweak = body.TWEAK?.[name] ?? {};
+  const pose = (t) => (tweak.pose ? tweak.pose(def.pose(t), t) : def.pose(t));
+  const desc = def.desc.replace(/\baxolotl\b/g, NAME.toLowerCase()).replace(/\bgills\b/g, CREST);
   const meta = {
-    name: `Axolotl ${name}`, desc: def.desc, tags: ["busypets", "axolotl", name, def.loop ? "loop" : "oneshot"],
+    name: `${NAME} ${name}`, desc, tags: ["busypets", NAME.toLowerCase(), name, def.loop ? "loop" : "oneshot"],
     size: def.size ?? [96, 80], origin: def.origin ?? [48, 72], duration: def.duration, loop: def.loop, fps: def.fps, bg: "ground",
-    options: { palette: PAL0, seed: 1 },
+    options: { palette: body.PAL0, seed: 1 },
     anchors: { head: [0, def.head ?? HEAD_Y], ...(def.grab ? { grab: def.grab } : {}) },
     ...(def.sheet ? { sheet: def.sheet } : {}),
   };
   const draw = (p, t, o) => {
-    const C = fit(o.palette, 7), P = def.pose(t), A = layout(P);
+    const C = fit(o.palette, 7), P = pose(t), A = layout(P);
     if (!def.hide?.(t)) {
       g.clear();
       drawBody(g, C, P);
@@ -559,7 +563,8 @@ export function makeState(name) {
       g.draw(p);
     }
     def.front?.(p, t, C, A);
+    tweak.front?.(p, t, C, A);
   };
-  const drawBack = def.back && ((p, t, o) => def.back(p, t, fit(o.palette, 7), layout(def.pose(t))));
+  const drawBack = def.back && ((p, t, o) => def.back(p, t, fit(o.palette, 7), layout(pose(t))));
   return { meta, draw, drawBack };
 }
