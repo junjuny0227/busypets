@@ -439,10 +439,10 @@ fn offloaded_idle_loop_wakes_only_for_the_next_idle_event() {
         sp.frame,
         frame_at(anims().sheet(PetAnim::Idle), now - since)
     );
-    // 12fps 경계가 아니라 다음 Idle 행동(8–20초 간격) 때 깨운다.
+    // 12fps 경계가 아니라 다음 Idle 행동(6–15초 간격) 때 깨운다.
     let wake = st.next_wake_ms().unwrap();
     assert!(wake > boundary(now, 12), "wake {wake} now {now}");
-    assert!(wake <= 20_000 + SETTLE_MS, "wake {wake}");
+    assert!(wake <= 15_000 + SETTLE_MS, "wake {wake}");
     // 그 시각에 산책이나 idle-hop을 시작한다. 깨지 않은 동안 걸은 것으로 치지 않으므로 그 자리에서 시작한다
     // (순간 이동하지 않는다).
     st.step(wake);

@@ -750,7 +750,7 @@ impl Stage {
         }
     }
 
-    /// Idle 펫은 8–20초마다 지금 자리에서 [`WANDER_MIN_PT`]–[`WANDER_PT`] 떨어진 곳(띠 안, 다른 펫에 막히지
+    /// Idle 펫은 6–15초마다 지금 자리에서 [`WANDER_MIN_PT`]–[`WANDER_PT`] 떨어진 곳(띠 안, 다른 펫에 막히지
     /// 않는 쪽)으로 걷거나 idle-hop을 한 번 한다. 양쪽 다 막혀 그만큼 갈 수 없으면 idle-hop을 한다.
     fn idle_events(&mut self, now: u64) {
         let paired: Vec<SessionKey> = self
