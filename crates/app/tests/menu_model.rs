@@ -80,6 +80,7 @@ fn ui() -> UiState {
         hidden: false,
         config_error: false,
         hotkey_ok: true,
+        jump_hotkey_ok: true,
     }
 }
 
@@ -123,6 +124,7 @@ fn menu_order_matches_spec() {
             "session",
             "session",
             "-",
+            "JumpWaiting",
             "HidePets",
             "Dnd30",
             "-",
@@ -142,6 +144,7 @@ fn menu_order_matches_spec() {
     assert_eq!(
         labels,
         [
+            "기다리는 에이전트로 가기 (⇧⌥⌘P)",
             "펫 숨기기 (⌥⌘P)",
             "방해 금지 (30분)",
             "새 버전 0.2.0 있음",
@@ -457,22 +460,19 @@ fn open_menu_defers_structural_change() {
         ..AppConfig::default()
     };
     let gone = build_menu(&Snapshot::default(), &cfg, &ui(), None, NOW, Lang::Ko);
-    let dnd = |m: &MenuModel| {
-        m.items
-            .iter()
-            .position(|i| {
-                matches!(
-                    i,
-                    MenuItem::Toggle {
-                        id: MenuId::Dnd30,
-                        ..
-                    }
-                )
-            })
-            .expect("방해 금지 행")
+    let row = |m: &MenuModel, want: MenuId| {
+        let at = m.items.iter().position(|i| match i {
+            MenuItem::Toggle { id, .. } | MenuItem::Action { id, .. } => *id == want,
+            _ => false,
+        });
+        vec![at.expect("동작 행")]
     };
+    let pair = |id: MenuId| (row(&shown, id.clone()), row(&gone, id));
     match plan(&shown, &gone, true) {
-        MenuPlan::Defer(pairs) => assert_eq!(pairs, [(vec![dnd(&shown)], vec![dnd(&gone)])]),
+        // 기다리는 세션이 사라졌으니 "기다리는 에이전트로 가기"도 누를 수 없게 바뀐다.
+        MenuPlan::Defer(pairs) => {
+            assert_eq!(pairs, [pair(MenuId::JumpWaiting), pair(MenuId::Dnd30)]);
+        }
         other => panic!("열린 메뉴를 바꾼다: {other:?}"),
     }
 }
@@ -540,6 +540,7 @@ fn toggles_and_dnd_reflect_state() {
     let ui = UiState {
         hidden: true,
         hotkey_ok: false,
+        jump_hotkey_ok: false,
         config_error: true,
     };
     let model = build_menu(&Snapshot::default(), &cfg, &ui, None, NOW, Lang::Ko);
@@ -566,9 +567,42 @@ fn toggles_and_dnd_reflect_state() {
     );
 }
 
+/// "기다리는 에이전트로 가기"는 갈 곳이 있을 때만 누를 수 있고, 등록된 단축키만 보인다.
+#[test]
+fn jump_row_follows_waiting_sessions() {
+    let row = |snap: &Snapshot, jump_hotkey_ok| {
+        let ui = UiState {
+            jump_hotkey_ok,
+            ..ui()
+        };
+        build_menu(snap, &AppConfig::default(), &ui, None, NOW, Lang::Ko)
+            .items
+            .into_iter()
+            .find_map(|i| match i {
+                MenuItem::Action {
+                    id: MenuId::JumpWaiting,
+                    label,
+                    enabled,
+                } => Some((label, enabled)),
+                _ => None,
+            })
+            .unwrap()
+    };
+    let mut snap = conflict_snapshot();
+    let hotkey = "기다리는 에이전트로 가기 (⇧⌥⌘P)".to_string();
+    assert_eq!(row(&snap, true), (hotkey.clone(), false));
+    snap.sessions[0].info.waiting_since_ms = Some(NOW);
+    assert_eq!(row(&snap, true), (hotkey, true));
+    assert_eq!(
+        row(&snap, false),
+        ("기다리는 에이전트로 가기".to_string(), true)
+    );
+}
+
 #[test]
 fn menu_ids_round_trip_through_keys() {
     let ids = [
+        MenuId::JumpWaiting,
         MenuId::HidePets,
         MenuId::Dnd30,
         MenuId::OpenSettings,

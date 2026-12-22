@@ -95,7 +95,7 @@
       }
     },
     "when": "When",
-    "menu": "The menu bar icon has the session list, conflicts, Hide pets (⌥⌘P), Do not disturb and Settings…. Pet size, text size, name tags and agent connections live in the Settings window."
+    "menu": "The menu bar icon has the session list, conflicts, Go to waiting agent (⇧⌥⌘P), Hide pets (⌥⌘P), Do not disturb and Settings…. Pet size, text size, name tags, sounds (off by default) and agent connections live in the Settings window."
   },
   "conflicts": {
     "title": "A fight when two agents touch the same code",

@@ -182,8 +182,9 @@ mod macos {
         duplicate_launch_message, engine_config_changed, menu_dot_colors, overlay_pet,
         startup_order,
     };
+    use crate::attention::{Chime, ChimeWatch, jump_target};
     use crate::brand::{APP_NAME, REPO};
-    use crate::hotkey::{HideHotkey, expire_dnd, pets_hidden, toggle_dnd};
+    use crate::hotkey::{HotkeyAction, Hotkeys, dnd_active, expire_dnd, pets_hidden, toggle_dnd};
     use crate::l10n::{Lang, Msg, agent_note, fill, tr};
     use crate::login_item::{LoginItem, toggle, turn_on_first_run};
     use crate::onboarding::{
@@ -198,6 +199,7 @@ mod macos {
     use crate::platform::macos::login::MainAppLogin;
     use crate::platform::macos::overlay::WakeTimer;
     use crate::platform::macos::settings_window::SettingsWindow;
+    use crate::platform::macos::sound;
     use crate::settings_watch::{self, reload_if_changed};
     use crate::ui::menu_model::{
         AgentRow, LoginState, MenuId, UiState, UpdateInfo, build_menu, menubar_title,
@@ -226,7 +228,7 @@ mod macos {
         MenuOpened,
         /// 메뉴가 닫혔다. 열려 있는 동안 미룬 구조 변경을 넣는다.
         MenuClosed,
-        Hotkey,
+        Hotkey(HotkeyAction),
         Update(UpdateInfo),
         /// 시작의 남은 단계([`after_first_wait`]). 첫 `about_to_wait`가 보낸다.
         Startup,
@@ -262,10 +264,11 @@ mod macos {
         shown_tags: Option<(bool, bool)>,
         /// 오버레이에 마지막으로 준 (펫 배율, 글자 배율).
         shown_sizes: Option<(u32, u32)>,
-        hotkey: Option<HideHotkey>,
+        hotkeys: Option<Hotkeys>,
+        /// 새 승인 대기·완료 → 소리(설정 `sounds`).
+        chimes: ChimeWatch,
         /// 앞 앱 바뀜 → 완료 확인(스펙 6.3 "완료 확인" ③).
         app_switch: Option<AppSwitchWatch>,
-        hotkey_ok: bool,
         /// 펫 숨기기(⌥⌘P, 메뉴). 방해 금지와 따로다.
         hidden: bool,
         /// 로그인 항목 상태. 설정 창에만 보이므로 창을 열 때와 탭을 바꿀 때 읽는다(`SMAppService` XPC라
@@ -399,9 +402,9 @@ mod macos {
             shown_hidden: None,
             shown_tags: None,
             shown_sizes: None,
-            hotkey: None,
+            hotkeys: None,
+            chimes: ChimeWatch::new(now_ms()),
             app_switch: None,
-            hotkey_ok: true,
             hidden: false,
             login: LoginState::Off,
             settings: None,
@@ -584,19 +587,26 @@ mod macos {
         }
 
         fn start_hotkey(&mut self) {
-            match HideHotkey::register() {
-                Ok(hotkey) => {
-                    let proxy = self.proxy.clone();
-                    hotkey.set_handler(move || {
-                        let _ = proxy.send_event(UserEvent::Hotkey);
-                    });
-                    self.hotkey = Some(hotkey);
-                    self.hotkey_ok = true;
-                }
-                Err(e) => {
-                    eprintln!("{APP_NAME}: hotkey ⌥⌘P: {e}");
-                    self.hotkey_ok = false;
-                }
+            let hotkeys = Hotkeys::register();
+            let proxy = self.proxy.clone();
+            hotkeys.set_handler(move |action| {
+                let _ = proxy.send_event(UserEvent::Hotkey(action));
+            });
+            self.hotkeys = Some(hotkeys);
+        }
+
+        /// 기다리는 에이전트로 가기(⇧⌥⌘P, 메뉴): 펫 클릭처럼 창을 앞으로 가져오고 완료를 확인한다.
+        fn jump_to_waiting(&mut self) {
+            let Some(target) = jump_target(&self.snap) else {
+                return;
+            };
+            if let Some(view) = &mut self.view {
+                view.focus_session(target, now_ms());
+            }
+            if target.info.done_since_ms.is_some()
+                && let Some(h) = &self.engine
+            {
+                h.engine().acknowledge(&target.info.key);
             }
         }
 
@@ -623,11 +633,17 @@ mod macos {
             }
         }
 
+        /// 메뉴에 단축키를 보일지. 아직 등록하기 전(시작 중)이면 될 것으로 본다.
+        fn has_hotkey(&self, action: HotkeyAction) -> bool {
+            self.hotkeys.as_ref().is_none_or(|h| h.has(action))
+        }
+
         fn ui_state(&self) -> UiState {
             UiState {
                 hidden: self.hidden,
                 config_error: self.config_error,
-                hotkey_ok: self.hotkey_ok,
+                hotkey_ok: self.has_hotkey(HotkeyAction::HidePets),
+                jump_hotkey_ok: self.has_hotkey(HotkeyAction::JumpWaiting),
             }
         }
 
@@ -786,6 +802,7 @@ mod macos {
             let now = now_ms();
             let old = self.cfg.clone();
             match id {
+                MenuId::JumpWaiting => self.jump_to_waiting(),
                 MenuId::HidePets => self.hidden = !self.hidden,
                 MenuId::Dnd30 => {
                     toggle_dnd(&mut self.cfg, now);
@@ -822,6 +839,10 @@ mod macos {
                 Applied::Config(cfg) => {
                     self.cfg = cfg;
                     self.save_config();
+                    // 켜는 순간 어떤 소리인지 들려준다.
+                    if action == SettingsAction::Sounds(true) {
+                        sound::play(Chime::Waiting);
+                    }
                 }
                 Applied::Unchanged | Applied::Invalid(..) => {}
                 Applied::External => match action {
@@ -1011,7 +1032,7 @@ mod macos {
         }
 
         fn shutdown(&mut self) {
-            self.hotkey = None;
+            self.hotkeys = None;
             self.app_switch = None;
             self.settings = None;
             self.view = None;
@@ -1035,8 +1056,13 @@ mod macos {
         fn user_event(&mut self, el: &ActiveEventLoop, event: UserEvent) {
             match event {
                 UserEvent::Snapshot(snap) => {
+                    let now = now_ms();
                     if let Some(view) = &mut self.view {
-                        view.update(&snap, now_ms());
+                        view.update(&snap, now);
+                    }
+                    let silent = !self.cfg.sounds || dnd_active(&self.cfg, now);
+                    if let Some(chime) = self.chimes.on_snapshot(&snap, silent, sound::front_app) {
+                        sound::play(chime);
                     }
                     self.snap = snap;
                     self.refresh_menu(now_ms());
@@ -1057,7 +1083,8 @@ mod macos {
                 UserEvent::Settings(action) => self.on_settings(action),
                 UserEvent::MenuOpened => self.refresh_menu(now_ms()),
                 UserEvent::MenuClosed => self.refresh_menu(now_ms()),
-                UserEvent::Hotkey => {
+                UserEvent::Hotkey(HotkeyAction::JumpWaiting) => self.jump_to_waiting(),
+                UserEvent::Hotkey(HotkeyAction::HidePets) => {
                     self.hidden = !self.hidden;
                     let now = now_ms();
                     self.apply_view(now);

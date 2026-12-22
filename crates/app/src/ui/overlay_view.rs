@@ -587,7 +587,7 @@ mod view {
         pet_sheet_plan, sheet_rect,
     };
     use crate::brand::APP_NAME;
-    use crate::focus::{FocusOutcome, FocusWorker};
+    use crate::focus::{FocusOutcome, FocusTarget, FocusWorker};
     use crate::platform::macos::focus::activate::{self, ActivationInbox};
     use crate::platform::macos::focus::run_chain;
     use crate::platform::macos::layers::LayerPresenter;
@@ -649,6 +649,10 @@ mod view {
         scale_factor: 1.0,
     };
 
+    /// 단축키로 창을 가져오는 동안 깨는 간격과 가장 오래 기다리는 시간(ms).
+    const FOCUS_POLL_MS: u64 = 50;
+    const FOCUS_WAIT_MS: u64 = 3_000;
+
     /// 오버레이 창 + 레이어 + 무대. 메인 스레드에서만 쓴다.
     pub struct OverlayView {
         mtm: MainThreadMarker,
@@ -679,6 +683,8 @@ mod view {
         focus: FocusWorker,
         /// 작업 스레드가 맡긴 앱 활성화(메인 스레드에서 한다).
         activations: ActivationInbox,
+        /// 창 가져오기 결과를 기다리는 마지막 시각([`FOCUS_POLL_MS`]마다 깬다).
+        focus_until: Option<u64>,
         any_waiting: bool,
         accepts: bool,
         next_draw: Option<u64>,
@@ -759,6 +765,7 @@ mod view {
                 views: HashMap::new(),
                 focus,
                 activations,
+                focus_until: None,
                 any_waiting: false,
                 accepts: false,
                 next_draw: None,
@@ -856,6 +863,7 @@ mod view {
         pub fn tick(&mut self, now_ms: u64) -> Option<Wake> {
             self.activations.serve(self.mtm);
             while let Some((key, out)) = self.focus.try_done() {
+                self.focus_until = None;
                 eprintln!(
                     "{APP_NAME}: focus {}:{} -> {}",
                     key.agent.as_str(),
@@ -879,8 +887,12 @@ mod view {
             if draw || now_ms >= self.next_poll {
                 self.poll_cursor(now_ms);
             }
+            self.focus_until = self.focus_until.filter(|&t| now_ms < t);
+            let focusing = self
+                .focus_until
+                .map(|_| Wake::exact(now_ms + FOCUS_POLL_MS));
             if self.idle() {
-                return None;
+                return focusing;
             }
             let poll = if self.poll_near {
                 Wake::exact(self.next_poll)
@@ -888,7 +900,16 @@ mod view {
                 Wake::lazy(self.next_poll)
             };
             let exact = self.next_draw.map_or(Wake::default(), Wake::exact);
-            Some(exact.merge(poll).merge(Wake::lazy(self.next_band)))
+            let wake = exact.merge(poll).merge(Wake::lazy(self.next_band));
+            Some(wake.merge(focusing.unwrap_or_default()))
+        }
+
+        /// 펫 클릭 없이 그 세션의 창을 앞으로 가져온다(기다리는 에이전트로 가기). 펫이 숨겨져 있으면 `tick`이
+        /// 드물게 돌아 앱 활성화가 늦으므로, 결과가 올 때까지 잠깐 자주 깨운다.
+        pub fn focus_session(&mut self, view: &SessionView, now_ms: u64) {
+            self.focus
+                .request(view.info.key.clone(), FocusTarget::from_view(view));
+            self.focus_until = Some(now_ms + FOCUS_WAIT_MS);
         }
 
         /// 오버레이 마우스 이벤트(누르기·끌기·떼기, [`on_pet_mouse`]). 끌지 않고 뗀 클릭이면 누른 펫의 창

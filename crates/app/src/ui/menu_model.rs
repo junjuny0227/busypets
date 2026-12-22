@@ -10,6 +10,7 @@ use pet_core::view::{SessionView, Snapshot, TAG_SEPARATOR};
 use pet_core::warning::ConflictView;
 use pet_engine::AppConfig;
 
+use crate::attention::jump_target;
 use crate::l10n::{Lang, Msg, fill, state_msg, tr};
 use crate::ui::overlay_view::tag_with_branch;
 
@@ -24,6 +25,8 @@ pub struct UiState {
     pub config_error: bool,
     /// 단축키(⌥⌘P) 등록에 성공했는가. 실패하면 메뉴에서 단축키 표시를 뺀다.
     pub hotkey_ok: bool,
+    /// 단축키(⇧⌥⌘P) 등록에 성공했는가.
+    pub jump_hotkey_ok: bool,
 }
 
 /// 로그인 항목 상태(Task 10). 설정 창이 보여 준다.
@@ -62,6 +65,8 @@ pub struct AgentRow {
 /// 메뉴 행이 보내는 동작.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum MenuId {
+    /// 기다리는 에이전트로 가기(⇧⌥⌘P).
+    JumpWaiting,
     HidePets,
     Dnd30,
     /// 설정 창을 연다(⌘,).
@@ -76,6 +81,7 @@ impl MenuId {
     /// 메뉴 라이브러리에 넘기는 문자열 id.
     pub fn key(&self) -> String {
         match self {
+            MenuId::JumpWaiting => "jump-waiting".into(),
             MenuId::HidePets => "hide-pets".into(),
             MenuId::Dnd30 => "dnd30".into(),
             MenuId::OpenSettings => "open-settings".into(),
@@ -88,6 +94,7 @@ impl MenuId {
     /// [`MenuId::key`]의 반대. 모르는 id(정보 행 등)는 None.
     pub fn from_key(key: &str) -> Option<MenuId> {
         Some(match key {
+            "jump-waiting" => MenuId::JumpWaiting,
             "hide-pets" => MenuId::HidePets,
             "dnd30" => MenuId::Dnd30,
             "open-settings" => MenuId::OpenSettings,
@@ -227,7 +234,7 @@ pub fn menubar_title(snap: &Snapshot) -> String {
     }
 }
 
-/// 메뉴 모델(스펙 5.5 순서): 설정 파일 오류, 충돌 카드, 세션, 펫 숨기기·방해 금지, 새 버전·설정…·종료.
+/// 메뉴 모델(스펙 5.5 순서): 설정 파일 오류, 충돌 카드, 세션, 기다리는 에이전트로 가기·펫 숨기기·방해 금지, 새 버전·설정…·종료.
 /// 순수 함수다.
 pub fn build_menu(
     snap: &Snapshot,
@@ -267,7 +274,17 @@ pub fn build_menu(
         items.push(MenuItem::Separator);
     }
 
-    // 3. 펫 숨기기, 방해 금지
+    // 3. 기다리는 에이전트로 가기, 펫 숨기기, 방해 금지
+    let jump = if ui.jump_hotkey_ok {
+        Msg::JumpWaitingHotkey
+    } else {
+        Msg::JumpWaiting
+    };
+    items.push(MenuItem::Action {
+        id: MenuId::JumpWaiting,
+        label: t(jump).to_string(),
+        enabled: jump_target(snap).is_some(),
+    });
     let hide = if ui.hotkey_ok {
         Msg::HidePetsHotkey
     } else {

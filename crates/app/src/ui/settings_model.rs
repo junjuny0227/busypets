@@ -131,6 +131,8 @@ pub enum SettingsAction {
     /// 이름표에 브랜치 표시(`tag_branch`).
     TagBranch(bool),
     ConflictWarnings(bool),
+    /// 승인 대기와 완료를 소리로 알리기(`sounds`).
+    Sounds(bool),
     UpdateCheck(bool),
     /// 로그인 시 실행(`SMAppService`, 설정 파일 밖).
     LoginItem(bool),
@@ -256,6 +258,7 @@ pub struct SettingsView {
     pub tag_branch: bool,
     pub tag_branch_enabled: bool,
     pub conflict_warnings: bool,
+    pub sounds: bool,
     pub update_check: bool,
     pub login_on: bool,
     /// 응용 프로그램 폴더 밖에서는 로그인 항목을 등록하지 않는다(누를 수 없다).
@@ -367,6 +370,7 @@ pub fn settings_view(
         tag_branch: cfg.tag_branch,
         tag_branch_enabled: cfg.name_tags,
         conflict_warnings: cfg.conflict_warnings,
+        sounds: cfg.sounds,
         update_check: cfg.update_check,
         login_on: ui.login == LoginState::On,
         login_enabled: ui.can_connect,
@@ -536,6 +540,7 @@ pub fn apply(cfg: &AppConfig, action: &SettingsAction) -> Applied {
         SettingsAction::NameTags(on) => new.name_tags = *on,
         SettingsAction::TagBranch(on) => new.tag_branch = *on,
         SettingsAction::ConflictWarnings(on) => new.conflict_warnings = *on,
+        SettingsAction::Sounds(on) => new.sounds = *on,
         SettingsAction::UpdateCheck(on) => new.update_check = *on,
         SettingsAction::SetList(field, text) => match parse_list(*field, text) {
             Ok(value) => *list_value_mut(&mut new, *field) = value,

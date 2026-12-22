@@ -110,4 +110,5 @@
 - 브랜치는 계획마다 정해져 있다: 1 `spike/feasibility`, 2 `feat/core`, 3 `feat/art`, 4 `feat/app`, 5 `ci/release`. 모두 그때의 `main`에서 만든다.
 - 문서는 한국어, 커밋 메시지는 영어 Conventional Commits(`chore(spike): …`, `docs: …`)로 쓴다.
 - push, 태그, 릴리스, 원격 저장소 생성은 실행 전에 사용자에게 확인을 받는다.
+- 버전(2026-12-22 사용자 결정): 새 기능이나 새 펫처럼 새로 할 수 있는 일이 생기면 마이너를, 버그 수정이나 있던 것을 다듬는 변경만 있으면 패치를 올린다.
 <!-- omh:agent-instructions:end -->

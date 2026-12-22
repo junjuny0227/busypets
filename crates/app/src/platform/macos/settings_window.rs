@@ -49,6 +49,7 @@ const TAG_TAG_BRANCH: isize = 15;
 const TAG_CONFLICT: isize = 12;
 const TAG_LOGIN: isize = 13;
 const TAG_UPDATE: isize = 14;
+const TAG_SOUNDS: isize = 16;
 const TAG_DISCONNECT_ALL: isize = 21;
 const TAG_RESET_BUILD: isize = 22;
 const TAG_RESET_IGNORE: isize = 23;
@@ -169,6 +170,7 @@ define_class!(
                 TAG_NAME_TAGS => SettingsAction::NameTags(on),
                 TAG_TAG_BRANCH => SettingsAction::TagBranch(on),
                 TAG_CONFLICT => SettingsAction::ConflictWarnings(on),
+                TAG_SOUNDS => SettingsAction::Sounds(on),
                 TAG_LOGIN => SettingsAction::LoginItem(on),
                 TAG_UPDATE => SettingsAction::UpdateCheck(on),
                 _ => return,
@@ -303,6 +305,7 @@ pub struct SettingsWindow {
     name_tags: Retained<NSButton>,
     tag_branch: Retained<NSButton>,
     conflict: Retained<NSButton>,
+    sounds: Retained<NSButton>,
     login: Retained<NSButton>,
     login_note: Retained<NSTextField>,
     update_check: Retained<NSButton>,
@@ -417,6 +420,8 @@ impl SettingsWindow {
         let tag_branch = check(Msg::TagBranch, TAG_TAG_BRANCH, CONTROL_X + 20.0, y);
         y += 28.0;
         let conflict = check(Msg::ConflictWarnings, TAG_CONFLICT, CONTROL_X, y);
+        y += 28.0;
+        let sounds = check(Msg::Sounds, TAG_SOUNDS, CONTROL_X, y);
         y += 40.0;
         let login = check(Msg::LoginItem, TAG_LOGIN, CONTROL_X, y);
         y += 22.0;
@@ -564,6 +569,7 @@ impl SettingsWindow {
             name_tags,
             tag_branch,
             conflict,
+            sounds,
             login,
             login_note,
             update_check,
@@ -614,6 +620,7 @@ impl SettingsWindow {
         set_check(&self.tag_branch, view.tag_branch);
         self.tag_branch.setEnabled(view.tag_branch_enabled);
         set_check(&self.conflict, view.conflict_warnings);
+        set_check(&self.sounds, view.sounds);
         set_check(&self.login, view.login_on);
         self.login.setEnabled(view.login_enabled);
         set_error(&self.login_note, view.login_note.as_deref());

@@ -59,7 +59,7 @@
       "error": { "name": "错误", "when": "工具调用失败时", "does": "被压扁，头顶冒星星(约 3 秒)" }
     },
     "when": "何时",
-    "menu": "菜单栏图标中有会话列表、冲突、Hide pets(⌥⌘P)、Do not disturb 和 Settings…。宠物大小、文字大小、名牌和代理连接都在设置窗口中。"
+    "menu": "菜单栏图标中有会话列表、冲突、Go to waiting agent(⇧⌥⌘P)、Hide pets(⌥⌘P)、Do not disturb 和 Settings…。宠物大小、文字大小、名牌、声音提醒(默认关闭)和代理连接都在设置窗口中。"
   },
   "conflicts": {
     "title": "碰到同一段代码就打架",

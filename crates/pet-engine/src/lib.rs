@@ -17,7 +17,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use pet_agents::Connector;
 use pet_ipc::{HookReply, Server, ServerHandle, socket_path};
 
-pub use ack::{ActiveApp, app_ack_target};
+pub use ack::{ActiveApp, app_ack_target, runs_in};
 pub use config::{AppConfig, ConfigError, SizeStep, load_config, save_config, try_load_config};
 pub use engine::{Engine, EngineConfig, ProcInfo, default_proc_info};
 

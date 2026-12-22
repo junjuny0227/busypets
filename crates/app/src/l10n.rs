@@ -84,6 +84,8 @@ pub enum Msg {
     NotInstalled,
     DisconnectAll,
     MoveToApplications,
+    JumpWaiting,
+    JumpWaitingHotkey,
     HidePets,
     HidePetsHotkey,
     Dnd30,
@@ -91,6 +93,7 @@ pub enum Msg {
     NameTags,
     TagBranch,
     ConflictWarnings,
+    Sounds,
     LoginItem,
     UpdateAvailable,
     UpdateInstall,
@@ -137,7 +140,7 @@ pub enum Msg {
 
 impl Msg {
     /// 모든 문구(테스트가 두 언어를 함께 확인한다).
-    pub const ALL: [Msg; 83] = [
+    pub const ALL: [Msg; 86] = [
         Msg::ConfigError,
         Msg::WarnedAgo,
         Msg::WarnedJustNow,
@@ -172,6 +175,8 @@ impl Msg {
         Msg::NotInstalled,
         Msg::DisconnectAll,
         Msg::MoveToApplications,
+        Msg::JumpWaiting,
+        Msg::JumpWaitingHotkey,
         Msg::HidePets,
         Msg::HidePetsHotkey,
         Msg::Dnd30,
@@ -179,6 +184,7 @@ impl Msg {
         Msg::NameTags,
         Msg::TagBranch,
         Msg::ConflictWarnings,
+        Msg::Sounds,
         Msg::LoginItem,
         Msg::UpdateAvailable,
         Msg::UpdateInstall,
@@ -267,6 +273,11 @@ pub fn tr(msg: Msg, lang: Lang) -> &'static str {
             "응용 프로그램 폴더로 옮긴 뒤 다시 열어 주세요",
             "Move the app to the Applications folder, then open it again",
         ),
+        Msg::JumpWaiting => ("기다리는 에이전트로 가기", "Go to waiting agent"),
+        Msg::JumpWaitingHotkey => (
+            "기다리는 에이전트로 가기 (⇧⌥⌘P)",
+            "Go to waiting agent (⇧⌥⌘P)",
+        ),
         Msg::HidePets => ("펫 숨기기", "Hide pets"),
         Msg::HidePetsHotkey => ("펫 숨기기 (⌥⌘P)", "Hide pets (⌥⌘P)"),
         Msg::Dnd30 => ("방해 금지 (30분)", "Do not disturb (30 min)"),
@@ -279,6 +290,10 @@ pub fn tr(msg: Msg, lang: Lang) -> &'static str {
         Msg::ConflictWarnings => (
             "에이전트에게 충돌 경고 보내기",
             "Send conflict warnings to agents",
+        ),
+        Msg::Sounds => (
+            "승인 대기와 완료를 소리로 알리기",
+            "Play a sound when an agent waits or finishes",
         ),
         Msg::LoginItem => ("로그인 시 실행", "Open at login"),
         Msg::UpdateAvailable => ("새 버전 {version} 있음", "New version {version} available"),
