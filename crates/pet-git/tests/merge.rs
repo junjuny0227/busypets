@@ -244,3 +244,28 @@ fn concurrent_checks_use_distinct_index_files() {
     assert_eq!((state(&a), state(&b)), before);
     assert!(leftover_temp_indexes(&[&a, &b]).is_empty());
 }
+
+/// index를 쓴 바로 그 초에 같은 크기로 고친 파일도, 초가 바뀐 뒤 확인하면 찾는다. 임시 index 복사본의 수정
+/// 시각이 새로 찍히면(Linux) git이 그 파일을 안 바뀐 것으로 본다(2026-12-22 CI 실패).
+#[test]
+fn same_size_edit_in_the_index_second_is_found() {
+    let (_tmp, a, b) = setup();
+    let into_second = || {
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap();
+        std::time::Duration::from_nanos(now.subsec_nanos().into())
+    };
+    let next_second = || {
+        let rest = std::time::Duration::from_millis(1_020).saturating_sub(into_second());
+        std::thread::sleep(rest);
+    };
+    next_second();
+    for (wt, text) in [(&a, "AAAAA\n"), (&b, "BBBBB\n")] {
+        std::fs::write(wt.join("other.txt"), "other\n").unwrap();
+        git(wt, &["add", "other.txt"]);
+        std::fs::write(wt.join("other.txt"), text).unwrap();
+    }
+    next_second();
+    assert_eq!(merge_conflict_files(&a, &b).unwrap(), ["other.txt"]);
+}
