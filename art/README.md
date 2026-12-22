@@ -17,7 +17,7 @@
 | `art/fx/pets/<pet>/<state>.js` | 펫 상태 소스. `bake.mjs`가 `art/.pixelfx/src/fx/busypets-<pet>/<state>.js`에 복사한다(pixelfx id `busypets-<pet>/<state>`) |
 | `art/fx/effects/<name>.js` | 공용 이펙트 소스. `art/.pixelfx/src/fx/busypets/<name>.js`에 복사한다(pixelfx id `busypets/<name>`) |
 | `art/fx/…/_*.js` | 같은 폴더의 도우미. 소스와 함께 복사된다 |
-| `art/fx/pets/_*.js` | 펫끼리 같이 쓰는 도우미. `bake.mjs`가 모든 펫 폴더에 함께 복사한다(펫 폴더의 같은 이름 파일이 이긴다). 지금은 없다: 고양이·강아지용이던 `_animal.js`(네 발 몸)·`_states.js`(상태 연출)는 두 펫과 함께 뺐다(커밋 `5b70010`에 있다) |
+| `art/fx/pets/_*.js` | 펫끼리 같이 쓰는 도우미. `bake.mjs`가 모든 펫 폴더에 함께 복사한다(펫 폴더의 같은 이름 파일이 이긴다). 지금은 두 발 펫용 `_rig.js`·`_states.js`가 있다. 고양이·강아지용이던 `_animal.js`(네 발 몸)·`_states.js`(상태 연출)는 두 펫과 함께 뺐다(커밋 `5b70010`에 있다) |
 | `art/lib/common.mjs` | 세 스크립트가 같이 쓰는 것(toml·PNG 읽기, 앱과 같은 층 합성 `compositeLayers`, premultiplied 얹기) |
 | `art/fixtures/composite/` | 층 합성 fixture(계획 4 Task 2). `make.mjs`가 만들고 비교한다 |
 | `assets/pets/<pet>/pet.toml` | 펫 목록: 팔레트, 소품 색, `[states]`, `[fallback]` |
@@ -63,7 +63,7 @@ node art/icons.mjs [--review]           # 아이콘(idle을 다시 구운 뒤). 
 - `held`(마우스로 집어 든 동안, 2026-12-17 사용자 결정)는 `meta.anchors.grab`(pivot 기준 [x, y])에 마우스가 집은 점(정수리)을 더 적는다. 이 점은 모든 프레임에서 같은 자리이고, 몸은 그 아래에 매달려 흔들린다. 첫 프레임의 몸 가장 아래 줄(슬라임은 몸 끝)이 다른 상태처럼 pivot에 있다. `slime/held`는 승인 전 초안이다.
 - 첫 프레임의 발이 바닥에 없는 상태(예: 위에서 떨어지는 `enter`)는 `meta.sheet.feet_frame`에 발이 바닥에 닿은 프레임 번호를 적는다. `validate.mjs`가 그 프레임으로 발 위치를 본다.
 - 머리 주석에 연출 한 줄(Task 3–7 표)과, pixelfx 코드를 가져왔으면 출처(`pixelfx src/fx/…`, MIT)를 적는다. 슬라임 웅덩이는 Sprite Fusion(Hugo Duprez, MIT) 각색이다.
-- 내장 펫은 슬라임과 우파루파(`axolotl`)다(2026-12-22 사용자 결정). 우파루파의 상태 파일은 `_states.js`의 `makeState`를 부르기만 하고, 몸은 `_axolotl.js`가 그린다. Idle의 head는 `[0, -45]`(아가미 끝 위)다. 2026-12-17에 만든 고양이·강아지 초안(`assets/pets/{cat,dog}`, `art/fx/pets/{cat,dog}`, `art/fx/pets/_animal.js`·`_states.js`)은 승인 전에 뺐다. 되살릴 때는 `git checkout 5b70010 -- <그 경로들>`로 가져오고 `settings_model::PETS`·`l10n`의 이름 문구를 다시 더한다.
+- 내장 펫은 슬라임, 우파루파(`axolotl`), 레서판다(`redpanda`), 목도리 펭귄(`penguin`), 꼬마 용(`dragon`)이다(2026-12-22 사용자 결정). 슬라임 밖의 넷은 두 발 펫 공용 도우미를 쓴다: 상태 파일은 `art/fx/pets/_states.js`의 `makeState`를 부르기만 하고, 자세의 자리·얼굴은 `_rig.js`, 몸과 그 펫만의 연출(`TWEAK`)은 `<pet>/_body.js`가 맡는다. Idle의 head는 `[0, -45]`다. 레서판다와 펭귄은 털색이 고정(`prop_colors`)이고 에이전트 색은 스카프·목도리와 외곽선에만 쓴다. 2026-12-17에 만든 고양이·강아지 초안(`assets/pets/{cat,dog}`, `art/fx/pets/{cat,dog}`, `art/fx/pets/_animal.js`·`_states.js`)은 승인 전에 뺐다. 되살릴 때는 `git checkout 5b70010 -- <그 경로들>`로 가져오고 `settings_model::PETS`·`l10n`의 이름 문구를 다시 더한다.
 - 이 폴더와 `assets/`에는 MIT로 낼 수 있는 그림만 둔다. © 캐릭터 팬 그림(헬로키티·쿠로미)은 2026-12-17 사용자 결정으로 저장소 밖에 두고, 구운 팩은 사용자 펫 폴더(`<데이터 폴더>/pets/<id>/`)로만 쓴다(스펙 5.1, 6.5). 그런 팩을 저장소 안에서 굽지 않는다.
 
 ### review.mjs

@@ -25,9 +25,9 @@ pub struct PetKind {
 }
 
 /// 내장 펫(설정 창 목록 앞쪽 순서). 내장 펫 목록은 이것 하나다: 팩을 더하면 여기 한 줄과 이름 문구(`Msg`)를
-/// 더한다(`assets/pets/`의 폴더와 같은지 테스트가 본다). 슬라임과 우파루파 둘이다(2026-12-22 사용자 결정).
+/// 더한다(`assets/pets/`의 폴더와 같은지 테스트가 본다). 슬라임, 우파루파, 레서판다, 목도리 펭귄, 꼬마 용이다(2026-12-22 사용자 결정).
 /// MIT로 낼 수 없는 팩은 넣지 않고 사용자 펫 폴더([`user_pets`])로 쓴다(2026-12-17 사용자 결정).
-pub const PETS: [PetKind; 2] = [
+pub const PETS: [PetKind; 5] = [
     PetKind {
         id: "slime",
         label: Msg::PetSlime,
@@ -35,6 +35,18 @@ pub const PETS: [PetKind; 2] = [
     PetKind {
         id: "axolotl",
         label: Msg::PetAxolotl,
+    },
+    PetKind {
+        id: "redpanda",
+        label: Msg::PetRedPanda,
+    },
+    PetKind {
+        id: "penguin",
+        label: Msg::PetPenguin,
+    },
+    PetKind {
+        id: "dragon",
+        label: Msg::PetDragon,
     },
 ];
 
