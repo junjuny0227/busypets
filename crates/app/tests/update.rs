@@ -6,20 +6,22 @@ use std::io::{BufRead, BufReader, Write};
 use std::net::TcpListener;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::{Arc, Mutex};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, mpsc};
 use std::thread;
 use std::time::Duration;
 
 use busypets::brand::BUNDLE_ID;
+use busypets::ui::menu_model::UpdateInfo;
 use busypets::update::install::{
     self, Finish, MARKER, Outcome, Refuse, System, check_bundle, clean_updates_dir,
     confirm_started, regex_escape, rollback, swap, target_bundle,
 };
 use busypets::update::{
-    ALLOWED_HOSTS, CHECK_INTERVAL_MS, CheckContext, FIRST_CHECK_DELAY_MS, PUBLIC_KEY, UpdateTimer,
-    allowed_archive_url, allowed_url, check_and_prepare, download_page, expected_comment,
-    fetch_text, is_newer, is_release_page, manifest_url, parse_manifest, platform_key_for,
-    verify_file, verify_signature,
+    ALLOWED_HOSTS, CHECK_INTERVAL_MS, CheckContext, FIRST_CHECK_DELAY_MS, PUBLIC_KEY,
+    RETRY_PREPARE_MS, UpdateTimer, allowed_archive_url, allowed_url, check_and_prepare,
+    download_page, expected_comment, fetch_text, is_newer, is_release_page, manifest_url,
+    parse_manifest, platform_key_for, spawn_checker, verify_file, verify_signature,
 };
 use minisign::{KeyAlgorithm, KeyPair};
 use semver::Version;
@@ -682,10 +684,12 @@ fn check_and_prepare_downloads_verifies_and_unpacks() {
     };
 
     // 같은 버전: 없음.
-    assert_eq!(check_and_prepare(&ctx("same.json", "d0")), None);
+    assert_eq!(check_and_prepare(&ctx("same.json", "d0")), Ok(None));
+    // 확인 실패는 "새 버전 없음"과 다르다.
+    assert!(check_and_prepare(&ctx("missing.json", "d0")).is_err());
 
     // 좋은 서명: 풀어서 검사한 번들.
-    let info = check_and_prepare(&ctx("good.json", "d1")).unwrap();
+    let info = check_and_prepare(&ctx("good.json", "d1")).unwrap().unwrap();
     assert_eq!(info.version, "0.2.0");
     assert_eq!(
         info.url,
@@ -699,11 +703,11 @@ fn check_and_prepare_downloads_verifies_and_unpacks() {
     assert_eq!(version_of(&staged), "0.2.0");
     assert!(!dir.path().join("d1/updates/0.2.0/update.tar.gz").exists());
     // 같은 버전을 다시 확인하면 받은 것을 그대로 쓴다.
-    let again = check_and_prepare(&ctx("good.json", "d1")).unwrap();
+    let again = check_and_prepare(&ctx("good.json", "d1")).unwrap().unwrap();
     assert_eq!(again.staged, Some(staged));
 
     // 다른 키의 서명: 알림만(풀지 않고 받은 파일도 지운다).
-    let info = check_and_prepare(&ctx("bad.json", "d2")).unwrap();
+    let info = check_and_prepare(&ctx("bad.json", "d2")).unwrap().unwrap();
     assert_eq!(info.staged, None);
     assert!(!dir.path().join("d2/updates/0.2.0/unpacked").exists());
     assert!(!dir.path().join("d2/updates/0.2.0/update.tar.gz").exists());
@@ -711,7 +715,7 @@ fn check_and_prepare_downloads_verifies_and_unpacks() {
     // 개발 빌드(.app 밖)는 받지 않고 알림만.
     let mut dev = ctx("good.json", "d3");
     dev.exe = dir.path().join("target/debug/busypets");
-    let info = check_and_prepare(&dev).unwrap();
+    let info = check_and_prepare(&dev).unwrap().unwrap();
     assert_eq!(info.staged, None);
     assert!(!dir.path().join("d3/updates").exists());
 }
@@ -719,20 +723,87 @@ fn check_and_prepare_downloads_verifies_and_unpacks() {
 // ---------- 시각 ----------
 
 #[test]
-fn update_check_once_a_day() {
+fn update_check_every_hour() {
     const START: u64 = 1_765_000_000_000;
     assert_eq!(FIRST_CHECK_DELAY_MS, 60_000);
-    assert_eq!(CHECK_INTERVAL_MS, 86_400_000);
+    assert_eq!(CHECK_INTERVAL_MS, 3_600_000);
     let mut t = UpdateTimer::new(START);
     // 시작 1분 뒤 한 번.
     assert!(!t.due(START + 59_999, true));
     assert!(t.due(START + 60_000, true));
-    t.mark_checked(START + 60_000);
+    t.mark_checked(START + 60_000, false);
     assert!(!t.due(START + 60_001, true));
     assert_eq!(t.next_ms(), START + 60_000 + CHECK_INTERVAL_MS);
-    // 그 뒤 24시간마다.
+    // 그 뒤 1시간마다.
     assert!(!t.due(START + 60_000 + CHECK_INTERVAL_MS - 1, true));
     assert!(t.due(START + 60_000 + CHECK_INTERVAL_MS, true));
+    // 새 버전을 준비하지 못했으면 수십 MB를 매시간 다시 받지 않게 하루 뒤에 본다.
+    assert_eq!(RETRY_PREPARE_MS, 86_400_000);
+    t.mark_checked(START, true);
+    assert_eq!(t.next_ms(), START + RETRY_PREPARE_MS);
+}
+
+/// 메뉴 "업데이트 확인": 자동 확인이 꺼져 있어도 바로 확인하고, 새 버전이 없거나 실패해도 결과를 알린다.
+#[test]
+fn manual_check_runs_now_and_always_reports() {
+    let (ask, asked) = mpsc::channel();
+    let (out, reports) = mpsc::channel();
+    let n = AtomicUsize::new(0);
+    spawn_checker(
+        u64::MAX / 2,
+        || false,
+        asked,
+        move || match n.fetch_add(1, Ordering::Relaxed) {
+            0 => Ok(None),
+            _ => Err("offline".into()),
+        },
+        move |r| out.send(r).unwrap(),
+    )
+    .unwrap();
+    let wait = Duration::from_secs(5);
+    ask.send(()).unwrap();
+    let r = reports.recv_timeout(wait).unwrap();
+    assert!(r.manual);
+    assert_eq!(r.result, Ok(None));
+    ask.send(()).unwrap();
+    let r = reports.recv_timeout(wait).unwrap();
+    assert!(r.manual);
+    assert_eq!(r.result, Err("offline".into()));
+}
+
+/// 자동 확인은 새 버전이 있을 때만 알린다. 앱이 끝나(보내는 쪽이 사라져) 채널이 닫히면 스레드도 끝난다.
+#[test]
+fn automatic_check_reports_only_new_versions() {
+    let run = |found: Option<UpdateInfo>| {
+        let (ask, asked) = mpsc::channel();
+        let (out, reports) = mpsc::channel();
+        let (did, checked) = mpsc::channel();
+        let thread = spawn_checker(
+            0,
+            || true,
+            asked,
+            move || {
+                did.send(()).unwrap();
+                Ok(found.clone())
+            },
+            move |r| out.send(r).unwrap(),
+        )
+        .unwrap();
+        checked.recv_timeout(Duration::from_secs(5)).unwrap();
+        drop(ask);
+        thread.join().unwrap();
+        reports.try_iter().collect::<Vec<_>>()
+    };
+    assert_eq!(run(None), []);
+    let info = UpdateInfo {
+        version: "0.3.0".into(),
+        url: "u".into(),
+        staged: None,
+    };
+    let got = run(Some(info.clone()));
+    assert_eq!(got.len(), 1);
+    assert!(!got[0].manual);
+    assert_eq!(got[0].result, Ok(Some(info)));
 }
 
 #[test]

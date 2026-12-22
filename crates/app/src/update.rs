@@ -2,8 +2,8 @@
 //!
 //! 릴리스마다 GitHub Release에 `latest.json`(버전, 플랫폼별 업데이트 파일 URL과 minisign 서명)을 올린다.
 //! 앱은 `https://github.com/<repo>/releases/latest/download/latest.json`만 읽는다. 보내는 것은 요청 줄과
-//! `User-Agent`뿐이고 사용자 코드나 대화는 보내지 않는다(Global Constraints). 시작 1분 뒤 한 번, 그 뒤 24시간마다
-//! 확인하고, 설정 `update_check = false`이면 하지 않는다. 확인은 메인 스레드가 아닌 스레드(`spawn_checker`)에서 한다.
+//! `User-Agent`뿐이고 사용자 코드나 대화는 보내지 않는다(Global Constraints). 시작 1분 뒤 한 번, 그 뒤 1시간마다
+//! 확인하고, 설정 `update_check = false`이면 하지 않는다. 메뉴 "업데이트 확인"은 설정과 관계없이 바로 확인한다. 확인은 메인 스레드가 아닌 스레드(`spawn_checker`)에서 한다.
 //!
 //! 새 버전이 있고 앱이 스스로 바꿀 수 있는 자리에 있으면(쓰기 가능한 폴더의 `.app`, translocation 아님,
 //! [`install::target_bundle`]) 같은 스레드에서 업데이트 파일을 받아 **풀기 전에** 앱에 넣은 공개 키
@@ -20,6 +20,7 @@ pub mod install;
 
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
+use std::sync::mpsc::{Receiver, RecvTimeoutError};
 use std::time::Duration;
 
 use semver::Version;
@@ -30,8 +31,10 @@ use crate::ui::menu_model::UpdateInfo;
 
 /// 앱 시작 뒤 첫 확인까지.
 pub const FIRST_CHECK_DELAY_MS: u64 = 60_000;
-/// 그 뒤 확인 간격(하루).
-pub const CHECK_INTERVAL_MS: u64 = 86_400_000;
+/// 그 뒤 확인 간격(1시간, 2026-12-22 사용자 결정). 1KB쯤의 `latest.json`만 읽는다.
+pub const CHECK_INTERVAL_MS: u64 = 3_600_000;
+/// 새 버전을 찾았지만 준비하지 못했을 때 다음 자동 확인까지(하루). 수십 MB를 매시간 다시 받지 않는다.
+pub const RETRY_PREPARE_MS: u64 = 86_400_000;
 /// `latest.json` 요청 전체 시간 제한.
 const MANIFEST_TIMEOUT: Duration = Duration::from_secs(10);
 /// 업데이트 파일 요청 전체 시간 제한(느린 회선에서 수십 MB).
@@ -340,26 +343,14 @@ impl CheckContext {
     }
 }
 
-/// 새 버전을 확인하고, 스스로 바꿀 수 있으면 받아서 검증·풀기·검사까지 한다. 새 버전이 없거나 확인이 실패하면
-/// None. 받기·검증이 실패하면 `staged: None`(릴리스 페이지 안내만).
-pub fn check_and_prepare(ctx: &CheckContext) -> Option<UpdateInfo> {
-    let platform = platform_key()?;
-    let json = match fetch_text(&ctx.manifest_url, ctx.allow_local) {
-        Ok(j) => j,
-        Err(e) => {
-            eprintln!("{APP_NAME}: update check: {e}");
-            return None;
-        }
-    };
-    let manifest = match parse_manifest(&json, platform) {
-        Ok(m) => m,
-        Err(e) => {
-            eprintln!("{APP_NAME}: update check: {e}");
-            return None;
-        }
-    };
+/// 새 버전을 확인하고, 스스로 바꿀 수 있으면 받아서 검증·풀기·검사까지 한다. 새 버전이 없으면 `Ok(None)`, 확인이
+/// 실패하면 Err. 받기·검증이 실패하면 `staged: None`(릴리스 페이지 안내만).
+pub fn check_and_prepare(ctx: &CheckContext) -> Result<Option<UpdateInfo>, String> {
+    let platform = platform_key().ok_or("no update for this platform")?;
+    let json = fetch_text(&ctx.manifest_url, ctx.allow_local)?;
+    let manifest = parse_manifest(&json, platform)?;
     if !is_newer(&manifest.version, &ctx.current_version) {
-        return None;
+        return Ok(None);
     }
     let version = manifest.version.to_string();
     let mut info = UpdateInfo {
@@ -377,7 +368,7 @@ pub fn check_and_prepare(ctx: &CheckContext) -> Option<UpdateInfo> {
         },
         Err(why) => eprintln!("{APP_NAME}: update {version} found; cannot self-update: {why}"),
     }
-    Some(info)
+    Ok(Some(info))
 }
 
 /// 받기 → 서명 확인(풀기 전) → `updates/<버전>/unpacked`에 풀기 → 번들 검사. 검사한 `.app` 경로를 돌려준다.
@@ -437,9 +428,14 @@ impl UpdateTimer {
         enabled && now_ms >= self.next_ms
     }
 
-    /// 확인했다(성공·실패와 상관없이). 다음 확인은 24시간 뒤.
-    pub fn mark_checked(&mut self, now_ms: u64) {
-        self.next_ms = now_ms + CHECK_INTERVAL_MS;
+    /// 확인했다(성공·실패와 상관없이). 다음 확인은 1시간 뒤, 새 버전을 준비하지 못했으면(`unprepared`) 하루 뒤.
+    pub fn mark_checked(&mut self, now_ms: u64, unprepared: bool) {
+        self.next_ms = now_ms
+            + if unprepared {
+                RETRY_PREPARE_MS
+            } else {
+                CHECK_INTERVAL_MS
+            };
     }
 
     /// 다음 확인 시각.
@@ -448,40 +444,63 @@ impl UpdateTimer {
     }
 }
 
+/// 확인 한 번의 결과([`spawn_checker`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CheckReport {
+    /// 사용자가 메뉴에서 눌러 한 확인인가. 그러면 새 버전이 없거나 실패해도 알려야 한다.
+    pub manual: bool,
+    /// [`check_and_prepare`]의 결과.
+    pub result: Result<Option<UpdateInfo>, String>,
+}
+
 /// 확인 스레드를 띄운다. `enabled`는 확인할 때마다 다시 부르므로 설정을 바꾸면 곧바로 듣는다.
-/// 새 버전을 찾으면 `on_found`를 이 스레드에서 부른다(조립 쪽이 이벤트 루프로 넘긴다).
-/// `check`는 보통 `move || check_and_prepare(&ctx)`이다.
+/// `asked`로 요청이 오면 `enabled`와 관계없이 바로 확인하고 결과를 늘 `on_report`로 알린다. 자동 확인은 새 버전이
+/// 있을 때만 알린다. `on_report`는 이 스레드에서 부른다(조립 쪽이 이벤트 루프로 넘긴다). 보내는 쪽이 사라지면
+/// 스레드도 끝난다. `check`는 보통 `move || check_and_prepare(&ctx)`이다.
 pub fn spawn_checker<E, C, F>(
     first_delay_ms: u64,
     enabled: E,
+    asked: Receiver<()>,
     check: C,
-    on_found: F,
+    on_report: F,
 ) -> std::io::Result<std::thread::JoinHandle<()>>
 where
     E: Fn() -> bool + Send + 'static,
-    C: Fn() -> Option<UpdateInfo> + Send + 'static,
-    F: Fn(UpdateInfo) + Send + 'static,
+    C: Fn() -> Result<Option<UpdateInfo>, String> + Send + 'static,
+    F: Fn(CheckReport) + Send + 'static,
 {
     std::thread::Builder::new()
         .name(concat!(env!("CARGO_PKG_NAME"), "-update").into())
         .spawn(move || {
             let mut timer = UpdateTimer::with_delay(now_ms(), first_delay_ms);
+            let mut manual = false;
             loop {
-                let now = now_ms();
                 let on = enabled();
-                if timer.due(now, on) {
-                    timer.mark_checked(now);
-                    if let Some(info) = check() {
-                        on_found(info);
+                if manual || timer.due(now_ms(), on) {
+                    let result = check();
+                    if let Err(e) = &result {
+                        eprintln!("{APP_NAME}: update check: {e}");
+                    }
+                    let found = result.as_ref().ok().and_then(Option::as_ref);
+                    timer.mark_checked(now_ms(), found.is_some_and(|i| i.staged.is_none()));
+                    if manual || found.is_some() {
+                        on_report(CheckReport { manual, result });
                     }
                 }
                 // 설정이 바뀌어도 늦어도 1분 안에 다시 본다(깨어 있는 비용은 거의 없다).
                 let wait = if on {
-                    timer.next_ms().saturating_sub(now).clamp(1_000, 60_000)
+                    timer
+                        .next_ms()
+                        .saturating_sub(now_ms())
+                        .clamp(1_000, 60_000)
                 } else {
                     60_000
                 };
-                std::thread::sleep(Duration::from_millis(wait));
+                manual = match asked.recv_timeout(Duration::from_millis(wait)) {
+                    Ok(()) => true,
+                    Err(RecvTimeoutError::Timeout) => false,
+                    Err(RecvTimeoutError::Disconnected) => return,
+                };
             }
         })
 }

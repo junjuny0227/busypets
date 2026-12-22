@@ -67,7 +67,7 @@ busypets はコード署名も公証もしていません。作者は Apple Deve
 
 ## プライバシー
 
-- ネットワーク通信は 1 日 1 回 GitHub Releases で新しいバージョンを確認することと、新しいバージョンがあるときにそれをダウンロードすることだけです。Settings… › General › Check for updates automatically でオフにできます。
+- ネットワーク通信は 1 時間に 1 回(またはメニューの Check for updates を選んだとき)、GitHub Releases で新しいバージョンを確認することと、新しいバージョンがあるときにそれをダウンロードすることだけです。Settings… › General › Check for updates automatically でオフにできます。
 - コードと会話が Mac の外に出ることはありません。フックのイベントはローカルソケットでエージェントからアプリへ送られるだけです。
 
 ## アンインストール

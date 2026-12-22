@@ -81,6 +81,7 @@ fn ui() -> UiState {
         config_error: false,
         hotkey_ok: true,
         jump_hotkey_ok: true,
+        checking_update: false,
     }
 }
 
@@ -129,6 +130,7 @@ fn menu_order_matches_spec() {
             "Dnd30",
             "-",
             "OpenUpdate",
+            "CheckUpdate",
             "OpenSettings",
             "Quit",
         ]
@@ -148,6 +150,7 @@ fn menu_order_matches_spec() {
             "펫 숨기기 (⌥⌘P)",
             "방해 금지 (30분)",
             "새 버전 0.2.0 있음",
+            "업데이트 확인",
             "설정…",
             "종료",
         ]
@@ -541,6 +544,7 @@ fn toggles_and_dnd_reflect_state() {
         hidden: true,
         hotkey_ok: false,
         jump_hotkey_ok: false,
+        checking_update: false,
         config_error: true,
     };
     let model = build_menu(&Snapshot::default(), &cfg, &ui, None, NOW, Lang::Ko);
@@ -599,6 +603,37 @@ fn jump_row_follows_waiting_sessions() {
     );
 }
 
+/// "업데이트 확인"은 확인하는 동안 누를 수 없고, 설치할 새 버전이 준비되면 "설치 후 다시 시작"에 자리를 내준다.
+#[test]
+fn check_update_row_shows_progress_and_gives_way_to_install() {
+    let row = |checking_update, update: Option<&UpdateInfo>| {
+        let ui = UiState {
+            checking_update,
+            ..ui()
+        };
+        let cfg = AppConfig::default();
+        build_menu(&Snapshot::default(), &cfg, &ui, update, NOW, Lang::Ko)
+            .items
+            .into_iter()
+            .find_map(|i| match i {
+                MenuItem::Action {
+                    id: MenuId::CheckUpdate,
+                    label,
+                    enabled,
+                } => Some((label, enabled)),
+                _ => None,
+            })
+    };
+    assert_eq!(row(false, None), Some(("업데이트 확인".into(), true)));
+    assert_eq!(row(true, None), Some(("업데이트 확인 중…".into(), false)));
+    let ready = UpdateInfo {
+        version: "0.3.0".into(),
+        url: "u".into(),
+        staged: Some("/tmp/busypets.app".into()),
+    };
+    assert_eq!(row(false, Some(&ready)), None);
+}
+
 #[test]
 fn menu_ids_round_trip_through_keys() {
     let ids = [
@@ -607,6 +642,7 @@ fn menu_ids_round_trip_through_keys() {
         MenuId::Dnd30,
         MenuId::OpenSettings,
         MenuId::OpenUpdate,
+        MenuId::CheckUpdate,
         MenuId::InstallUpdate,
         MenuId::Quit,
     ];

@@ -67,7 +67,7 @@ busypets is not code-signed or notarized: the author has no Apple Developer acco
 
 ## Privacy
 
-- The only network requests are the update check against GitHub Releases, once a day, and downloading a new version when there is one. Turn it off in Settings… › General › Check for updates automatically.
+- The only network requests are the update check against GitHub Releases, once an hour or when you choose Check for updates in the menu, and downloading a new version when there is one. Turn the automatic check off in Settings… › General › Check for updates automatically.
 - Your code and your conversations never leave your Mac. Hook events go from the agent to the app over a local socket.
 
 ## Uninstall

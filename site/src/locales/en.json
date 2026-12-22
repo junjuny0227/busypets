@@ -176,7 +176,7 @@
       },
       "network": {
         "title": "Only update checks",
-        "text": "The only network requests are the update check against GitHub Releases, once a day, and downloading a new version when there is one. Turn it off in Settings… › General."
+        "text": "The only network requests are the update check against GitHub Releases, once an hour or when you choose Check for updates in the menu, and downloading a new version when there is one. Turn it off in Settings… › General."
       },
       "warn": {
         "title": "Warns, never blocks",

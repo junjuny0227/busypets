@@ -115,7 +115,7 @@ const G = {
     '...######...',
     '............',
   ],
-  // Arrows going round: the daily update check.
+  // Arrows going round: the update check.
   network: [
     '...######...',
     '..#......#..',

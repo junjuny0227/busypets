@@ -163,8 +163,8 @@ pub use macos::run;
 mod macos {
     use std::path::{Path, PathBuf};
     use std::process::ExitCode;
-    use std::sync::Arc;
     use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc, mpsc};
     use std::time::{Duration, Instant, SystemTime};
 
     use objc2::MainThreadMarker;
@@ -211,7 +211,7 @@ mod macos {
         apply as apply_settings, settings_view, user_pets,
     };
     use crate::update::{
-        CheckContext, FIRST_CHECK_DELAY_MS, check_and_prepare, debug_auto_install,
+        CheckContext, CheckReport, FIRST_CHECK_DELAY_MS, check_and_prepare, debug_auto_install,
         debug_manifest_override, download_page, install, spawn_checker,
     };
 
@@ -229,7 +229,7 @@ mod macos {
         /// 메뉴가 닫혔다. 열려 있는 동안 미룬 구조 변경을 넣는다.
         MenuClosed,
         Hotkey(HotkeyAction),
-        Update(UpdateInfo),
+        Update(CheckReport),
         /// 시작의 남은 단계([`after_first_wait`]). 첫 `about_to_wait`가 보낸다.
         Startup,
     }
@@ -284,6 +284,10 @@ mod macos {
         user_pets: Vec<UserPet>,
         update: Option<UpdateInfo>,
         update_enabled: Arc<AtomicBool>,
+        /// 확인 스레드에 "지금 확인"을 보낸다. 스레드가 없으면 None.
+        update_ask: Option<mpsc::Sender<()>>,
+        /// 메뉴에서 누른 확인의 결과를 기다리는 중인가.
+        checking_update: bool,
         next_menu: u64,
         next_config: u64,
         /// 이벤트 루프를 깨우는 타이머. 만들지 못하면 winit `WaitUntil`을 쓴다.
@@ -392,6 +396,8 @@ mod macos {
             config_mtime,
             config_error,
             update_enabled: Arc::new(AtomicBool::new(cfg.update_check)),
+            update_ask: None,
+            checking_update: false,
             cfg,
             engine,
             duplicate,
@@ -620,16 +626,19 @@ mod macos {
             } else {
                 FIRST_CHECK_DELAY_MS
             };
+            let (ask, asked) = mpsc::channel();
             let spawned = spawn_checker(
                 delay,
                 move || enabled.load(Ordering::Relaxed),
+                asked,
                 move || check_and_prepare(&ctx),
-                move |info| {
-                    let _ = proxy.send_event(UserEvent::Update(info));
+                move |report| {
+                    let _ = proxy.send_event(UserEvent::Update(report));
                 },
             );
-            if let Err(e) = spawned {
-                eprintln!("{APP_NAME}: update thread: {e}");
+            match spawned {
+                Ok(_) => self.update_ask = Some(ask),
+                Err(e) => eprintln!("{APP_NAME}: update thread: {e}"),
             }
         }
 
@@ -644,6 +653,7 @@ mod macos {
                 config_error: self.config_error,
                 hotkey_ok: self.has_hotkey(HotkeyAction::HidePets),
                 jump_hotkey_ok: self.has_hotkey(HotkeyAction::JumpWaiting),
+                checking_update: self.checking_update,
             }
         }
 
@@ -810,6 +820,12 @@ mod macos {
                 }
                 MenuId::OpenSettings => self.open_settings(),
                 MenuId::OpenUpdate => self.open_update(),
+                MenuId::CheckUpdate => {
+                    self.checking_update = self
+                        .update_ask
+                        .as_ref()
+                        .is_some_and(|ask| ask.send(()).is_ok());
+                }
                 MenuId::InstallUpdate => {
                     if self.install_update(el) {
                         return;
@@ -999,6 +1015,43 @@ mod macos {
             }
         }
 
+        /// 업데이트 확인 결과. 메뉴에서 누른 확인이면 결과를 알림창으로도 알린다.
+        fn on_update(&mut self, el: &ActiveEventLoop, report: CheckReport) {
+            if report.manual {
+                self.checking_update = false;
+            }
+            if let Ok(Some(info)) = &report.result {
+                self.update = Some(info.clone());
+            }
+            self.refresh_menu(now_ms());
+            let ready = matches!(&report.result, Ok(Some(i)) if i.staged.is_some());
+            // 디버그 빌드 확인용(`BUSYPETS_UPDATE_AUTO_INSTALL=1`): 메뉴를 누르지 않고 설치한다.
+            if ready && debug_auto_install() {
+                self.install_update(el);
+                return;
+            }
+            if !report.manual {
+                return;
+            }
+            let t = |m| tr(m, self.lang);
+            match &report.result {
+                Ok(Some(info)) if ready => {
+                    let title = fill(t(Msg::UpdateReady), &[("version", &info.version)]);
+                    let buttons = [t(Msg::InstallNowButton), t(Msg::LaterButton)];
+                    if alert::ask(&title, t(Msg::UpdateReadyBody), &buttons) == 0 {
+                        self.install_update(el);
+                    }
+                }
+                // 앱이 스스로 바꿀 수 없다: 손으로 설치하는 안내.
+                Ok(Some(_)) => self.open_update(),
+                Ok(None) => {
+                    let version = [("version", env!("CARGO_PKG_VERSION"))];
+                    alert::inform(t(Msg::UpToDate), &fill(t(Msg::UpToDateBody), &version));
+                }
+                Err(e) => alert::inform(t(Msg::UpdateCheckFailed), e),
+            }
+        }
+
         /// "새 버전 X 설치 후 다시 시작": 도우미(`__finish-update`)를 띄우고 끝난다. 도우미가 앱을 바꾸고 다시
         /// 연다. 시작하지 못하면 알리고 릴리스 페이지 안내로 돌아간다. 끝내기로 했으면 true.
         fn install_update(&mut self, el: &ActiveEventLoop) -> bool {
@@ -1090,15 +1143,7 @@ mod macos {
                     self.apply_view(now);
                     self.refresh_menu(now);
                 }
-                UserEvent::Update(info) => {
-                    let ready = info.staged.is_some();
-                    self.update = Some(info);
-                    self.refresh_menu(now_ms());
-                    // 디버그 빌드 확인용(`BUSYPETS_UPDATE_AUTO_INSTALL=1`): 메뉴를 누르지 않고 설치한다.
-                    if ready && debug_auto_install() {
-                        self.install_update(el);
-                    }
-                }
+                UserEvent::Update(report) => self.on_update(el, report),
                 UserEvent::Startup => self.finish_startup(el),
             }
         }
