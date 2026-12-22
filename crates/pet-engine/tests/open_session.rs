@@ -532,3 +532,155 @@ fn codex_hook_before_open_still_tracks_tui() {
     ticks(&e, T0 + 2_000, 2);
     assert!(keys(&e).is_empty());
 }
+
+// 앱을 다시 켜도(업데이트, 종료 뒤 실행) 열려 있는 세션의 펫은 남는다.
+
+fn started(t: &Table, data: &Path) -> pet_engine::EngineHandle {
+    let ps = t.clone();
+    let alive = t.clone();
+    let e = Engine::new(
+        EngineConfig::new(data.to_path_buf(), "busypets".into(), AppConfig::default()),
+        all_connectors(),
+    )
+    .with_repo_info(|_| None)
+    .with_proc_info(move |pid| {
+        ps.lock().unwrap().get(&pid).map(|(_, args)| ProcInfo {
+            ppid: 1,
+            tty: None,
+            args: args.clone(),
+        })
+    })
+    .with_alive(move |pid| alive.lock().unwrap().get(&pid).map(|(s, _)| *s));
+    pet_engine::start_with(e).unwrap()
+}
+
+/// 세션이 `n`개가 될 때까지(최대 3초) 기다린다. 큐에 넣은 일은 다른 스레드가 한다.
+fn wait_sessions(h: &pet_engine::EngineHandle, n: usize) -> Vec<pet_core::view::SessionView> {
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(3);
+    loop {
+        let s = h.engine().snapshot().sessions;
+        if s.len() == n || std::time::Instant::now() > until {
+            return s;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+}
+
+fn claude_event(cwd: &Path, session: &str, pid: u32, mut extra: serde_json::Value) -> HookRequest {
+    let mut req = claude_start(cwd, session, pid);
+    let p = req.payload.as_object_mut().unwrap();
+    p.remove("source");
+    p.append(extra.as_object_mut().unwrap());
+    req
+}
+
+#[test]
+fn open_sessions_survive_an_app_restart() {
+    let data = tempfile::tempdir().unwrap();
+    let cwd = Path::new("/work/api");
+    let t = table(&[(500, 7, "claude"), (600, 8, "claude"), (700, 9, "claude")]);
+    let now = pet_engine::now_ms();
+    let h = started(&t, data.path());
+    for (id, pid) in [("a", 500), ("b", 600), ("c", 700)] {
+        h.engine().handle(claude_start(cwd, id, pid), now);
+    }
+    h.engine().handle(
+        claude_event(cwd, "b", 600, json!({"hook_event_name": "Stop"})),
+        now + 1,
+    );
+    h.engine().flush();
+    let before = h.engine().snapshot().sessions;
+    assert_eq!(before.len(), 3);
+    h.shutdown();
+
+    // 앱이 꺼진 사이 a는 끝났고, c의 pid는 다른 프로세스가 다시 쓴다.
+    t.lock().unwrap().remove(&500);
+    t.lock().unwrap().insert(700, (99, "vim".into()));
+    let h = started(&t, data.path());
+    let after = wait_sessions(&h, 1);
+    assert_eq!(after.len(), 1, "{after:?}");
+    let old = before.iter().find(|s| s.info.key.id == "b").unwrap();
+    assert_eq!(after[0].info.key, old.info.key);
+    assert_eq!(after[0].info.color, old.info.color, "same color");
+    assert_eq!(after[0].info.state, PetState::Done, "not confirmed yet");
+    assert!(after[0].info.visible);
+
+    // 되살린 펫도 프로세스가 끝나면 나간다.
+    t.lock().unwrap().remove(&600);
+    assert_eq!(wait_sessions(&h, 0).len(), 0);
+    h.shutdown();
+}
+
+#[test]
+fn cleared_session_stays_one_pet_after_restart() {
+    let data = tempfile::tempdir().unwrap();
+    let cwd = Path::new("/work/api");
+    let t = table(&[(500, 7, "claude")]);
+    let now = pet_engine::now_ms();
+    let h = started(&t, data.path());
+    let e = h.engine();
+    e.handle(claude_start(cwd, "old", 500), now);
+    e.handle(
+        claude_event(
+            cwd,
+            "old",
+            500,
+            json!({"hook_event_name": "SessionEnd", "reason": "clear"}),
+        ),
+        now + 1,
+    );
+    let clear = json!({"source": "clear"});
+    e.handle(claude_event(cwd, "new", 500, clear), now + 2);
+    e.flush();
+    assert_eq!(e.snapshot().sessions.len(), 1);
+    drop(e);
+    h.shutdown();
+
+    let h = started(&t, data.path());
+    let prompt = json!({"hook_event_name": "UserPromptSubmit", "prompt": "hi"});
+    h.engine()
+        .handle(claude_event(cwd, "new", 500, prompt), now + 10);
+    h.engine().flush();
+    let s = h.engine().snapshot().sessions;
+    assert_eq!(s.len(), 1, "{s:?}");
+    assert_eq!(s[0].info.key.id, "old");
+    assert_eq!(s[0].info.state, PetState::Thinking);
+    h.shutdown();
+}
+
+#[test]
+fn saved_sessions_are_private_and_used_once() {
+    use std::os::unix::fs::PermissionsExt;
+    let data = tempfile::tempdir().unwrap();
+    let file = data.path().join("sessions.json");
+    let cwd = Path::new("/work/api");
+    let t = table(&[(500, 7, "claude")]);
+    let now = pet_engine::now_ms();
+    let h = started(&t, data.path());
+    h.engine().handle(claude_start(cwd, "a", 500), now);
+    let bash = json!({
+        "hook_event_name": "PreToolUse",
+        "tool_name": "Bash",
+        "tool_input": {"command": "deploy --token s3cret"},
+    });
+    h.engine()
+        .handle(claude_event(cwd, "a", 500, bash), now + 1);
+    h.engine().flush();
+    h.shutdown();
+    let text = std::fs::read_to_string(&file).unwrap();
+    assert!(!text.contains("s3cret"), "{text}");
+    let mode = std::fs::metadata(&file).unwrap().permissions().mode();
+    assert_eq!(mode & 0o777, 0o600);
+
+    let h = started(&t, data.path());
+    assert_eq!(wait_sessions(&h, 1).len(), 1);
+    assert!(!file.exists());
+    h.shutdown();
+
+    // 깨진 파일은 무시하고 뜬다.
+    std::fs::write(&file, "{ broken").unwrap();
+    let h = started(&t, data.path());
+    h.engine().flush();
+    assert!(h.engine().snapshot().sessions.is_empty());
+    h.shutdown();
+}

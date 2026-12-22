@@ -109,7 +109,7 @@ impl Engine {
     }
 
     /// cwd의 레포 정보. 5초 캐시이고, git은 캐시 잠금 밖에서 실행한다(같은 cwd를 겹쳐 조회할 수는 있다).
-    fn repo_lookup(&self, cwd: &Path, now_ms: u64) -> Option<RepoInfo> {
+    pub(super) fn repo_lookup(&self, cwd: &Path, now_ms: u64) -> Option<RepoInfo> {
         if let Some((at, info)) = lock(&self.repos).get(cwd)
             && now_ms.saturating_sub(*at) < REPO_CACHE_MS
         {
@@ -175,6 +175,10 @@ impl Engine {
         let (canonical, headless, edit, ignore, own_warm, worktrees) = {
             let mut st = lock(&self.state);
             let canonical = st.apply(&ev);
+            // 큐에서 기다리는 동안 앞 이벤트의 `prune`이 아직 없는 세션의 pid를 지웠을 수 있다.
+            if let (Some(_), Some(p)) = (&canonical, pid) {
+                st.agent_pid.entry(ev.key.clone()).or_insert(p);
+            }
             if let Some(k) = &canonical {
                 st.session_repo.insert(k.clone(), repo.clone());
             }
