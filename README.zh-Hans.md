@@ -67,7 +67,7 @@ busypets 没有代码签名，也没有公证: 作者没有 Apple Developer 账�
 
 ## 隐私
 
-- 唯一的网络请求是每天一次在 GitHub Releases 上检查新版本，以及有新版本时下载它。可在 Settings… › General › Check for updates automatically 中关闭。
+- 唯一的网络请求是每小时一次(或在菜单中选择 Check for updates 时)在 GitHub Releases 上检查新版本，以及有新版本时下载它。可在 Settings… › General › Check for updates automatically 中关闭。
 - 你的代码和对话永远不会离开你的 Mac。钩子事件只通过本地套接字从代理发送到应用。
 
 ## 卸载

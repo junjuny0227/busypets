@@ -97,7 +97,7 @@
     "title": "从设计上保护隐私",
     "items": {
       "local": { "title": "只在你的 Mac 上", "text": "你的代码和对话永远不会离开你的 Mac。钩子事件只通过本地套接字从代理发送到应用。" },
-      "network": { "title": "只联网检查更新", "text": "唯一的网络请求是每天一次在 GitHub Releases 上检查新版本，以及有新版本时下载它。可在 Settings… › General 中关闭。" },
+      "network": { "title": "只联网检查更新", "text": "唯一的网络请求是每小时一次(或在菜单中选择 Check for updates 时)在 GitHub Releases 上检查新版本，以及有新版本时下载它。可在 Settings… › General 中关闭。" },
       "warn": { "title": "只警告，不阻止", "text": "代理之间发生重叠时，即将编辑的代理会在上下文中收到警告。busypets 从不阻止编辑。" },
       "backup": { "title": "配置文件有备份", "text": "busypets 在合并条目之前，会把每个代理的配置文件备份到同一文件夹(`.busypets.bak`)。用 Settings… › Agents › Disconnect all 可以再移除。" }
     }
