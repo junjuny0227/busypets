@@ -1,0 +1,59 @@
+# 레서판다 펫 목록. 형식은 assets/pets/slime/pet.toml과 같다.
+id = "redpanda"
+name = "Red Panda"
+authors = ["junjuny0227", "pixelfx critters kit (Patch, MIT)"]
+license = "MIT"
+scale = 2
+base_palette = ["#0d3340", "#1f6b7c", "#2389a0", "#2fb4c4", "#7ed4dc", "#aeeaee", "#f0fdfc"]
+
+# 에이전트 색 0–7(0 = base_palette)
+agent_palettes = [
+  ["#0d3340", "#1f6b7c", "#2389a0", "#2fb4c4", "#7ed4dc", "#aeeaee", "#f0fdfc"],
+  ["#14204a", "#2f4f94", "#3a6bc4", "#4f8fe8", "#92bcf5", "#bcd8ff", "#f2f8ff"],
+  ["#26144a", "#57348f", "#7548ba", "#9562e0", "#b99af0", "#d6c2ff", "#f8f4ff"],
+  ["#1c3312", "#3b6b22", "#4f8f2e", "#6db83e", "#a4dc7c", "#ccf0b0", "#f6fdf0"],
+  ["#3f0f3a", "#8c2a80", "#b53aa2", "#dc4fc4", "#ee92dc", "#fbbcee", "#fff3fd"],
+  ["#20242c", "#4c5566", "#69748a", "#8c98b0", "#bac4d6", "#dbe2ee", "#f8fafd"],
+  ["#40300a", "#8a6a18", "#b88a1c", "#e0ac22", "#f0cc68", "#fbe39a", "#fffaea"],
+  ["#420d14", "#92222e", "#b82a38", "#de3a48", "#ec7a7e", "#f8a8a6", "#fff0ee"],
+]
+
+# 소품과 몸 밖 표시의 색. 치환하지 않는다. base_palette와 겹치지 않는다(validate.mjs palette_purity가 검사).
+# 털 색은 고정이고 에이전트 색은 스카프와 외곽선에만 쓴다. 빛은 glow()로 light 버퍼에만 넣는다.
+prop_colors = [
+  "#3a1712", "#5e281d", "#7d3a28", "#a9441f", "#d0602c", "#ee8c4c", "#efc9a0", "#fff3e2",   # 털(에이전트 색과 상관없이 고정)
+  "#14151b", "#2b2d38", "#4a4e5e", "#7d8296", "#b9bdcb", "#eceef4",            # 무채색: 노트북·망치 머리·생각 거품·뼈
+  "#ffffff",   # pixelfx sparkle()의 가운데 점(WHITE 고정). 계획 1 슬라임 color 층의 팔레트 밖 4픽셀이 이것이었다
+  "#bfe6ff",                                                                     # 노트북 화면
+  "#3b7bd4",                                                                     # 감전 전기의 진한 그림자(밝은 배경용, Task 8)
+  "#4a2c1a", "#7a4a2a", "#b07a44",                                               # 나무: 망치 자루·블록·지휘봉
+  "#ff7a1f", "#ffb42e", "#ffe14d",                                               # 불꽃·별
+  "#d62f45", "#ff6b7d",                                                          # 화난 표시·느낌표
+  "#2a2420",                                                                     # 그을음
+]
+
+[states]   # 상태 이름 → 시트 파일 이름(확장자 없음)
+idle = "idle"
+idle-hop = "idle-hop"
+walk = "walk"
+enter = "enter"
+exit = "exit"
+thinking = "thinking"
+typing = "typing"
+building = "building"
+juggling = "juggling"
+conducting = "conducting"
+mini = "mini"           # Conducting에서 서브에이전트 수만큼 그리는 작은 슬라임
+waiting = "waiting"
+done = "done"
+error = "error"
+glare = "glare"
+fight = "fight"
+shocked = "shocked"
+held = "held"           # 마우스로 집어 든 동안(드래그). 초안, 사용자 승인 전(2026-12-17)
+
+[fallback]   # 시트가 없는 상태는 base 시트에 이펙트를 얹는다(다른 펫을 쉽게 추가하기 위한 규칙)
+thinking = { base = "idle", overlay = "think-bubble" }
+waiting  = { base = "idle", overlay = "exclaim" }
+done     = { base = "idle-hop", overlay = "sparkle" }
+error    = { base = "idle", overlay = "dizzy" }
