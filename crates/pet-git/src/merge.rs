@@ -196,6 +196,13 @@ fn snapshot(wt: &Path, odb: &TempObjects) -> Result<(String, String), GitError> 
     let name = format!("busypets-index-{}-{seq}", std::process::id());
     let temp = TempIndex(index.with_file_name(name));
     std::fs::copy(&index, &temp.0)?;
+    // 원본의 수정 시각을 지킨다(Linux의 복사는 새로 찍는다). git은 index보다 먼저 고친 파일만 크기와 시각으로
+    // 비교하므로, 복사본이 더 새것이면 index를 쓴 바로 그 초에 같은 크기로 고친 파일을 놓친다.
+    let written = std::fs::metadata(&index)?.modified()?;
+    std::fs::File::options()
+        .write(true)
+        .open(&temp.0)?
+        .set_modified(written)?;
 
     stdout(run(wt, &["add", "-A"], Some(&temp.0), odb)?)?;
     let tree = stdout(run(wt, &["write-tree"], Some(&temp.0), odb)?)?;
