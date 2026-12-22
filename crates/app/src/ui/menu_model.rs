@@ -27,6 +27,8 @@ pub struct UiState {
     pub hotkey_ok: bool,
     /// 단축키(⇧⌥⌘P) 등록에 성공했는가.
     pub jump_hotkey_ok: bool,
+    /// 메뉴에서 누른 업데이트 확인이 도는 중인가.
+    pub checking_update: bool,
 }
 
 /// 로그인 항목 상태(Task 10). 설정 창이 보여 준다.
@@ -72,6 +74,8 @@ pub enum MenuId {
     /// 설정 창을 연다(⌘,).
     OpenSettings,
     OpenUpdate,
+    /// 지금 업데이트를 확인한다.
+    CheckUpdate,
     /// 준비한 새 버전을 설치하고 다시 시작한다.
     InstallUpdate,
     Quit,
@@ -86,6 +90,7 @@ impl MenuId {
             MenuId::Dnd30 => "dnd30".into(),
             MenuId::OpenSettings => "open-settings".into(),
             MenuId::OpenUpdate => "open-update".into(),
+            MenuId::CheckUpdate => "check-update".into(),
             MenuId::InstallUpdate => "install-update".into(),
             MenuId::Quit => "quit".into(),
         }
@@ -99,6 +104,7 @@ impl MenuId {
             "dnd30" => MenuId::Dnd30,
             "open-settings" => MenuId::OpenSettings,
             "open-update" => MenuId::OpenUpdate,
+            "check-update" => MenuId::CheckUpdate,
             "install-update" => MenuId::InstallUpdate,
             "quit" => MenuId::Quit,
             _ => return None,
@@ -234,7 +240,7 @@ pub fn menubar_title(snap: &Snapshot) -> String {
     }
 }
 
-/// 메뉴 모델(스펙 5.5 순서): 설정 파일 오류, 충돌 카드, 세션, 기다리는 에이전트로 가기·펫 숨기기·방해 금지, 새 버전·설정…·종료.
+/// 메뉴 모델(스펙 5.5 순서): 설정 파일 오류, 충돌 카드, 세션, 기다리는 에이전트로 가기·펫 숨기기·방해 금지, 새 버전·업데이트 확인·설정…·종료.
 /// 순수 함수다.
 pub fn build_menu(
     snap: &Snapshot,
@@ -322,6 +328,19 @@ pub fn build_menu(
             id,
             label: fill(t(msg), &[("version", &u.version)]),
             enabled: true,
+        });
+    }
+    // 설치할 새 버전이 준비됐으면 위의 "설치 후 다시 시작"만 보인다.
+    if update.is_none_or(|u| u.staged.is_none()) {
+        let label = if ui.checking_update {
+            Msg::CheckingUpdate
+        } else {
+            Msg::CheckUpdate
+        };
+        items.push(MenuItem::Action {
+            id: MenuId::CheckUpdate,
+            label: t(label).to_string(),
+            enabled: !ui.checking_update,
         });
     }
     items.push(MenuItem::Action {

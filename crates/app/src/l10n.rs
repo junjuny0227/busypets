@@ -98,6 +98,14 @@ pub enum Msg {
     UpdateAvailable,
     UpdateInstall,
     UpdateInstallFailed,
+    CheckUpdate,
+    CheckingUpdate,
+    UpToDate,
+    UpToDateBody,
+    UpdateCheckFailed,
+    UpdateReady,
+    UpdateReadyBody,
+    InstallNowButton,
     Settings,
     Quit,
     NoteCodex,
@@ -140,7 +148,7 @@ pub enum Msg {
 
 impl Msg {
     /// 모든 문구(테스트가 두 언어를 함께 확인한다).
-    pub const ALL: [Msg; 86] = [
+    pub const ALL: [Msg; 94] = [
         Msg::ConfigError,
         Msg::WarnedAgo,
         Msg::WarnedJustNow,
@@ -189,6 +197,14 @@ impl Msg {
         Msg::UpdateAvailable,
         Msg::UpdateInstall,
         Msg::UpdateInstallFailed,
+        Msg::CheckUpdate,
+        Msg::CheckingUpdate,
+        Msg::UpToDate,
+        Msg::UpToDateBody,
+        Msg::UpdateCheckFailed,
+        Msg::UpdateReady,
+        Msg::UpdateReadyBody,
+        Msg::InstallNowButton,
         Msg::Settings,
         Msg::Quit,
         Msg::NoteCodex,
@@ -305,6 +321,26 @@ pub fn tr(msg: Msg, lang: Lang) -> &'static str {
             "새 버전을 설치하지 못했습니다",
             "Couldn't install the new version",
         ),
+        Msg::CheckUpdate => ("업데이트 확인", "Check for updates"),
+        Msg::CheckingUpdate => ("업데이트 확인 중…", "Checking for updates…"),
+        Msg::UpToDate => ("최신 버전입니다", "You're up to date"),
+        Msg::UpToDateBody => (
+            "지금 쓰는 버전은 {version}입니다.",
+            "You have version {version}.",
+        ),
+        Msg::UpdateCheckFailed => (
+            "업데이트를 확인하지 못했습니다",
+            "Couldn't check for updates",
+        ),
+        Msg::UpdateReady => (
+            "새 버전 {version} 설치 준비 완료",
+            "Version {version} is ready",
+        ),
+        Msg::UpdateReadyBody => (
+            "설치하면 앱이 다시 시작됩니다. 나중에 메뉴에서 설치할 수도 있습니다.",
+            "Installing restarts the app. You can also install it later from the menu.",
+        ),
+        Msg::InstallNowButton => ("설치 후 다시 시작", "Install and restart"),
         Msg::Settings => ("설정…", "Settings…"),
         Msg::Quit => ("종료", "Quit"),
         Msg::NoteCodex => (
