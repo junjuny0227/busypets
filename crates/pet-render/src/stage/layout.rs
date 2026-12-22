@@ -75,22 +75,22 @@ impl TagMetrics {
 /// 배치한 이름표: (글자, 가운데 x, 아래 y).
 pub(crate) type PlacedTag = (String, f64, f64);
 
-/// 이름표를 배치한다. `items`는 (펫 x, 측정값)이고 결과는 같은 순서다.
-/// 1) 왼쪽 펫부터 가장 낮은 줄 중 왼쪽 이름표와 겹치지 않는 줄에 온전히 둔다(겹치면 한 줄 위로).
-/// 2) 그렇게 모두 들어가지 않으면(펫이 많아 띠가 좁으면) 줄을 차례로 돌려 쓰고, 같은 줄 이웃 펫과의 중간까지를
+/// 이름표를 배치한다. `items`는 (펫 x, 머리 바로 위 이름표 아래 y, 측정값)이고 결과는 같은 순서다.
+/// 1) 왼쪽 펫부터 자기 머리 위에서 가장 낮은 줄 중 앞서 둔 이름표와 겹치지 않는 줄에 온전히 둔다(겹치면 한 줄 위로).
+/// 2) 그렇게 모두 들어가지 않으면(펫이 많아 띠가 좁으면) 가장 큰 펫의 머리에 맞춘 줄을 차례로 돌려 쓰고, 같은 줄 이웃 펫과의 중간까지를
 ///    그 이름표 칸으로 삼아 칸보다 긴 이름표를 말줄임(`…`)으로 자른다. 칸끼리 겹치지 않으므로 이름표도 겹치지 않는다.
 ///    `…`조차 칸에 안 들어가면 그 이름표는 None이다.
 pub(crate) fn layout_tags(
-    items: &[(f64, &TagMetrics)],
+    items: &[(f64, f64, &TagMetrics)],
     band_w: f64,
-    base_bottom: f64,
     scale: f64,
 ) -> Vec<Option<PlacedTag>> {
     let mut out = vec![None; items.len()];
-    let Some(tag_h) = items.iter().map(|(_, m)| m.h).max() else {
+    let Some(tag_h) = items.iter().map(|(_, _, m)| m.h).max() else {
         return out;
     };
     let row_h = tag_h as f64 * scale + TAG_ROW_GAP_PT;
+    let base_bottom = items.iter().map(|i| i.1).fold(f64::INFINITY, f64::min);
     // 띠 위로 넘치지 않는 줄만 쓴다(최소 1줄).
     let rows = (1..=TAG_MAX_ROWS)
         .take_while(|r| base_bottom - (*r - 1) as f64 * row_h - tag_h as f64 * scale >= 0.0)
@@ -99,29 +99,32 @@ pub(crate) fn layout_tags(
     let bottom = |r: usize| base_bottom - r as f64 * row_h;
 
     let mut order: Vec<usize> = (0..items.len())
-        .filter(|&i| !items[i].1.chars.is_empty())
+        .filter(|&i| !items[i].2.chars.is_empty())
         .collect();
     order.sort_by(|&a, &b| items[a].0.total_cmp(&items[b].0).then(a.cmp(&b)));
 
     // 1) 온전히 넣기.
-    let mut row_right = vec![f64::NEG_INFINITY; rows];
+    // 둔 이름표의 (왼쪽, 오른쪽, 아래).
+    let mut taken: Vec<(f64, f64, f64)> = Vec::with_capacity(order.len());
     let mut whole = Vec::with_capacity(order.len());
     for &i in &order {
-        let (cx, m) = items[i];
+        let (cx, base, m) = items[i];
         let w = m.full_w as f64 * scale;
         let left = (cx - w / 2.0).clamp(0.0, (band_w - w).max(0.0));
-        let row = (0..rows).find(|&r| w <= band_w && left >= row_right[r] + TAG_GAP_PT);
-        let Some(r) = row else {
+        let free = (0..rows).map(|r| base - r as f64 * row_h).find(|&b| {
+            w <= band_w
+                && taken.iter().all(|&(l, right, tb)| {
+                    left >= right + TAG_GAP_PT
+                        || l >= left + w + TAG_GAP_PT
+                        || (tb - b).abs() >= row_h - 1e-6
+                })
+        });
+        let Some(b) = free else {
             whole.clear();
             break;
         };
-        row_right[r] = left + w;
-        whole.push((
-            i,
-            m.chars.iter().collect::<String>(),
-            left + w / 2.0,
-            bottom(r),
-        ));
+        taken.push((left, left + w, b));
+        whole.push((i, m.chars.iter().collect::<String>(), left + w / 2.0, b));
     }
     if whole.len() == order.len() {
         for (i, text, cx, b) in whole {
@@ -133,7 +136,7 @@ pub(crate) fn layout_tags(
     // 2) 줄을 돌려 쓰고 칸 안으로 자르기.
     for (n, &i) in order.iter().enumerate() {
         let r = n % rows;
-        let (cx, m) = items[i];
+        let (cx, _, m) = items[i];
         let cx = cx.clamp(0.0, band_w);
         let lo = match n.checked_sub(rows) {
             Some(p) => (items[order[p]].0.clamp(0.0, band_w) + cx) / 2.0 + TAG_GAP_PT / 2.0,

@@ -121,12 +121,16 @@ fn held_pet_follows_cursor_with_grip_offset() {
     st.step(now + 3_000);
     let still = sprite(&st, "a");
     assert_eq!((still.x, still.y), (sp.x, sp.y));
-    // 이름표가 펫을 따라 올라간다.
+    // 이름표가 펫을 따라 올라간다. 잡힌 모습은 idle보다 길어 그만큼 더 위다.
+    let pack = load_pack(&assets().join("pets/slime")).unwrap();
+    let head = |a| pack.resolve(a).0.meta.anchors["head"].1 as f64;
+    let taller = (head(PetAnim::Idle) - head(HELD_ANIM)) * SCALE as f64;
+    assert!(taller > 0.0);
     let rest_tag = rest.tag.clone().expect("이름표");
     let tag = still.tag.clone().expect("잡힌 펫도 이름표");
     assert!((tag.1 - still.x).abs() < 1e-9);
     assert!(
-        (tag.2 - (rest_tag.2 - 60.0)).abs() < 1e-9,
+        (tag.2 - (rest_tag.2 - 60.0 - taller)).abs() < 1e-9,
         "{tag:?} vs {rest_tag:?}"
     );
     // 띠 밖으로 끌어도 띠 안에 남는다: 바닥 아래로, 띠 옆으로, 이름표가 잘릴 만큼 위로 나가지 않는다.
