@@ -21,7 +21,7 @@ If you can't see the menu bar icon, click `≪` on the right side of the menu ba
 
 ## Updating
 
-From this version on, busypets updates itself. Once a day it reads `latest.json` from the latest GitHub release, downloads the new app in the background, and checks its signature with the public key built into the app before unpacking it. When the update is ready, the menu shows **Install version x.y.z and restart**. Nothing is replaced until you click it. Turn the check off in Settings… › General › Check for updates automatically.
+From this version on, busypets updates itself. Once an hour, or when you choose **Check for updates** in the menu, it reads `latest.json` from the latest GitHub release, downloads the new app in the background, and checks its signature with the public key built into the app before unpacking it. When the update is ready, the menu shows **Install version x.y.z and restart**. Nothing is replaced until you click it. Turn the automatic check off in Settings… › General › Check for updates automatically.
 
 If busypets can't replace itself (it runs from the disk image or from a folder you can't write to), the menu shows **New version x.y.z available** instead, and you update by hand:
 
