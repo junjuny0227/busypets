@@ -474,7 +474,7 @@ fn conflict_resolution_stays_where_the_scene_was() {
 }
 
 /// 산책(2026-12-17 사용자 결정): Idle 펫은 띠 안에서, 서로 겹치지 않게, 지금 자리에서 가까운 곳으로 가끔 걷는다.
-/// 산책과 idle-hop 사이는 8–20초이고, 무대 난수는 세션 키로 시드해 같은 입력이면 같은 길을 걷는다.
+/// 산책과 idle-hop 사이는 6–15초이고, 무대 난수는 세션 키로 시드해 같은 입력이면 같은 길을 걷는다.
 #[test]
 fn idle_pets_wander_inside_band_with_gaps_and_deterministically() {
     let band = 800u32;
