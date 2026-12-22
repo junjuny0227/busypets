@@ -519,11 +519,11 @@ impl Stage {
         Self::air_y(pet.air, self.ground_y(), self.scale, self.now)
     }
 
-    /// 잡은 펫을 들어 올릴 수 있는 가장 높은 pivot y: 머리(idle 시트의 `head`)가, 이름표가 있으면 그 위 끝이
+    /// 잡은 펫을 들어 올릴 수 있는 가장 높은 pivot y: 머리(잡힌 모습 시트의 `head`)가, 이름표가 있으면 그 위 끝이
     /// 띠 위 끝(0) 아래에 남는 자리. 프레임 위쪽 빈자리(이펙트 여유)는 띠 밖으로 나가도 된다.
     fn lift_top(&self, key: &SessionKey) -> f64 {
         let s = self.s();
-        let head = -(Self::head(self.anims.sheet(PetAnim::Idle)).1 as f64) * s;
+        let head = -(self.tag_head(HELD_ANIM) as f64) * s;
         let tag = self
             .pets
             .get(key)
@@ -533,6 +533,13 @@ impl Stage {
                 TAG_HEAD_GAP_PT + m.h as f64 * self.text_scale as f64
             });
         head + tag
+    }
+
+    /// 이름표를 얹을 머리 높이(pivot 기준 1배율 px): 그 자세의 머리. 웅크린 자세에서는 머리 위 이펙트를
+    /// 가리지 않게 idle 머리보다 낮추지 않는다.
+    fn tag_head(&self, anim: PetAnim) -> i32 {
+        let head = |a| Self::head(self.anims.sheet(a)).1;
+        head(anim).min(head(PetAnim::Idle))
     }
 
     fn head(meta: &SheetMeta) -> (i32, i32) {
@@ -902,24 +909,24 @@ impl Stage {
                 self.tag_cache.insert(text.clone(), m);
             }
         }
-        let idle = self.anims.sheet(PetAnim::Idle);
-        let base_bottom = self.ground_y() + Self::head(idle).1 as f64 * self.s() - TAG_HEAD_GAP_PT;
-        let items: Vec<(f64, &TagMetrics)> = shown
+        let above_head = |k: &SessionKey, p: &Pet| {
+            self.pet_y(p) + self.tag_head(self.shown(k, p).0) as f64 * self.s() - TAG_HEAD_GAP_PT
+        };
+        let items: Vec<(f64, f64, &TagMetrics)> = shown
             .iter()
             .map(|k| {
                 let p = &self.pets[k];
-                (p.x, &self.tag_cache[&p.tag_text])
+                (p.x, above_head(k, p), &self.tag_cache[&p.tag_text])
             })
             .collect();
-        let placed = layout_tags(&items, self.band_w, base_bottom, self.text_scale as f64);
+        let placed = layout_tags(&items, self.band_w, self.text_scale as f64);
         let mut placed: HashMap<SessionKey, Option<PlacedTag>> =
             shown.into_iter().zip(placed).collect();
-        let head = Self::head(idle).1 as f64 * self.s() - TAG_HEAD_GAP_PT;
         for key in aloft {
             let pet = &self.pets[&key];
             let w = self.tag_cache[&pet.tag_text].full_w as f64 * self.text_scale as f64;
             let cx = clamp_x(pet.x, self.band_w, w / 2.0);
-            let bottom = self.pet_y(pet) + head;
+            let bottom = above_head(&key, pet);
             placed.insert(key, Some((pet.tag_text.clone(), cx, bottom)));
         }
         for (key, pet) in &mut self.pets {

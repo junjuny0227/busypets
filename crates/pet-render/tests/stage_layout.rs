@@ -744,3 +744,69 @@ fn resize_keeps_pets_inside_band() {
     check(&st);
     run(&mut st, now, now + 5_000, |st, _| check(st));
 }
+
+/// 자세마다 머리 높이(`anchors.head`)가 다른 팩의 무대.
+fn stage_with_heads(band_w: u32, band_h: u32, heads: &[(PetAnim, i32)]) -> Stage {
+    let mut pack = load_pack(&assets().join("pets/slime")).unwrap();
+    for (anim, y) in heads {
+        let sheet = pack.sheets.get_mut(anim).unwrap();
+        sheet.meta.anchors.insert("head".into(), (0, *y));
+    }
+    let effects = load_effects(&assets().join("effects")).unwrap();
+    let mut st = Stage::new(band_w, band_h, 2, AnimSet::new(&pack, &effects));
+    st.set_tag_measure(galmuri_like);
+    st
+}
+
+fn tag_bottom(st: &Stage, id: &str) -> f64 {
+    let sprites = st.sprites();
+    let sp = sprites.iter().find(|s| s.key == key(id)).unwrap();
+    sp.tag.as_ref().unwrap().2
+}
+
+#[test]
+fn name_tag_follows_the_height_of_the_pose() {
+    let mut st = stage_with_heads(1512, 300, &[(PetAnim::Idle, -31), (PetAnim::Typing, -50)]);
+    st.update(&snap(vec![view("a", PetState::Idle)], vec![]), 0);
+    let t = run(&mut st, 0, SETTLE_MS, |_, _| {});
+    let idle = tag_bottom(&st, "a");
+    st.update(&snap(vec![view("a", PetState::Typing)], vec![]), t);
+    run(&mut st, t, t + 100, |_, _| {});
+    // 19px 더 큰 자세, 2배율.
+    assert_eq!(idle - tag_bottom(&st, "a"), 38.0);
+}
+
+#[test]
+fn name_tag_does_not_sink_below_the_idle_height() {
+    let mut st = stage_with_heads(1512, 300, &[(PetAnim::Idle, -31), (PetAnim::Error, -19)]);
+    st.update(&snap(vec![view("a", PetState::Idle)], vec![]), 0);
+    let t = run(&mut st, 0, SETTLE_MS, |_, _| {});
+    let idle = tag_bottom(&st, "a");
+    st.update(&snap(vec![view("a", PetState::Error)], vec![]), t);
+    run(&mut st, t, t + 100, |_, _| {});
+    assert_eq!(st.sprites()[0].anim, PetAnim::Error);
+    assert_eq!(tag_bottom(&st, "a"), idle);
+}
+
+#[test]
+fn tags_of_different_heights_do_not_overlap() {
+    for (band, n) in [(1512u32, 7usize), (1512, 12), (800, 20)] {
+        let heads = [(PetAnim::Idle, -31), (PetAnim::Typing, -50)];
+        let mut st = stage_with_heads(band, 300, &heads);
+        let views: Vec<SessionView> = (0..n)
+            .map(|i| {
+                let state = [PetState::Idle, PetState::Typing][i % 2];
+                tagged(
+                    &format!("s{i:02}"),
+                    state,
+                    &format!("repo-{i:02} › feat-login"),
+                )
+            })
+            .collect();
+        st.update(&snap(views, vec![]), 0);
+        run(&mut st, 0, SETTLE_MS, |st, _| {
+            assert_no_overlap(&tag_rects(st, galmuri_like), band as f64);
+        });
+        assert!(st.sprites().iter().all(|s| s.tag.is_some()), "{band}/{n}");
+    }
+}

@@ -8,7 +8,7 @@
 
 ## 내장 펫
 
-내장 펫은 슬라임 하나다(2026-12-17 사용자 결정). 고양이·강아지 초안은 승인 전에 뺐고 커밋 `5b70010`에서 되살릴 수 있다.
+내장 펫은 슬라임과 우파루파(`axolotl`)다(2026-12-22 사용자 결정). 우파루파는 이 저장소에서 새로 디자인한 캐릭터다. 고양이·강아지 초안은 승인 전에 뺐고 커밋 `5b70010`에서 되살릴 수 있다.
 
 - 이 저장소와 배포본에는 MIT로 낼 수 없는 캐릭터 그림을 넣지 않는다. 헬로키티·쿠로미(© Sanrio) 팬 그림은 2026-12-17 사용자 결정으로 저장소와 릴리스에서 뺐다. 앱은 사용자 펫 폴더(`~/Library/Application Support/busypets/pets/<id>/`)의 팩도 읽지만, 그 팩은 이 저장소의 일부가 아니고 그 라이선스는 팩을 넣은 사람이 책임진다.
 
@@ -18,10 +18,10 @@
 
 - `src/fx/critters/slime.js` → 슬라임 몸·얼굴(`art/fx/pets/slime/*.js`)
 - `src/fx/spawn/poof.js` → `poof`
-- `src/fx/ui/exclamation.js` → `exclaim`, `slime/waiting`의 느낌표
+- `src/fx/ui/exclamation.js` → `exclaim`, `slime/waiting`·`axolotl/waiting`의 느낌표
 - `src/fx/pickups/collect-burst.js` → `sparkle`(`slime/done`의 반짝임은 같은 박자로 `src/core/sim.js`의 `sparkle`·`flare`를 쓴다)
-- `src/fx/status/stunned.js` → `dizzy`, `slime/error`의 별 고리
-- `src/fx/status/rage.js` → `vein`, `slime/glare`의 화난 표시
+- `src/fx/status/stunned.js` → `dizzy`, `slime/error`·`axolotl/error`의 별 고리
+- `src/fx/status/rage.js` → `vein`, `slime/glare`·`axolotl/glare`의 화난 표시
 - `src/fx/explosions/cartoon-pow.js` → `fight-cloud`
 - `src/fx/lightning/_lib.js` → `lightning`(`slime/shocked`는 몸만 `critters/slime.js` 각색이다)
 

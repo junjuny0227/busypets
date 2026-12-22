@@ -1,0 +1,58 @@
+# 우파루파 펫 목록. 형식은 assets/pets/slime/pet.toml과 같다.
+id = "axolotl"
+name = "Axolotl"
+authors = ["junjuny0227", "pixelfx critters kit (Patch, MIT)"]
+license = "MIT"
+scale = 2
+base_palette = ["#3d1430", "#8a2f5c", "#e85a8a", "#f59ab4", "#ffc0cf", "#ffdbe2", "#fff4f3"]
+
+# 에이전트 색 0–7(0 = base_palette)
+agent_palettes = [
+  ["#3d1430", "#8a2f5c", "#e85a8a", "#f59ab4", "#ffc0cf", "#ffdbe2", "#fff4f3"],
+  ["#14204a", "#2f4f94", "#4f8fe8", "#92bcf5", "#bcd8ff", "#d8e8ff", "#f2f8ff"],
+  ["#26144a", "#57348f", "#9562e0", "#b99af0", "#d6c2ff", "#e6daff", "#f8f4ff"],
+  ["#42200f", "#8f4a1f", "#f08a3c", "#f7b27a", "#ffd2a8", "#ffe4c9", "#fff7ec"],
+  ["#3f0f3a", "#8c2a80", "#dc4fc4", "#ee92dc", "#fbbcee", "#fdd8f5", "#fff3fd"],
+  ["#0d3340", "#1f6b7c", "#2fb4c4", "#7ed4dc", "#aeeaee", "#cff4f5", "#f0fdfc"],
+  ["#40300a", "#8a6a18", "#e0ac22", "#f0cc68", "#fbe39a", "#fdefc0", "#fffaea"],
+  ["#420d14", "#92222e", "#de3a48", "#ec7a7e", "#f8a8a6", "#fcc8c4", "#fff0ee"],
+]
+
+# 소품과 몸 밖 표시의 색. 치환하지 않는다. base_palette와 겹치지 않는다(validate.mjs palette_purity가 검사).
+# 몸 색은 options.palette에서만 가져오고, 빛은 glow()로 light 버퍼에만 넣는다.
+prop_colors = [
+  "#14151b", "#2b2d38", "#4a4e5e", "#7d8296", "#b9bdcb", "#eceef4",            # 무채색: 노트북·망치 머리·생각 거품·뼈
+  "#ffffff",   # pixelfx sparkle()의 가운데 점(WHITE 고정). 계획 1 슬라임 color 층의 팔레트 밖 4픽셀이 이것이었다
+  "#bfe6ff",                                                                     # 노트북 화면
+  "#3b7bd4",                                                                     # 감전 전기의 진한 그림자(밝은 배경용, Task 8)
+  "#4a2c1a", "#7a4a2a", "#b07a44",                                               # 나무: 망치 자루·블록·지휘봉
+  "#ff7a1f", "#ffb42e", "#ffe14d",                                               # 불꽃·별
+  "#d62f45", "#ff6b7d",                                                          # 화난 표시·느낌표
+  "#2a2420",                                                                     # 그을음
+]
+
+[states]   # 상태 이름 → 시트 파일 이름(확장자 없음)
+idle = "idle"
+idle-hop = "idle-hop"
+walk = "walk"
+enter = "enter"
+exit = "exit"
+thinking = "thinking"
+typing = "typing"
+building = "building"
+juggling = "juggling"
+conducting = "conducting"
+mini = "mini"           # Conducting에서 서브에이전트 수만큼 그리는 작은 슬라임
+waiting = "waiting"
+done = "done"
+error = "error"
+glare = "glare"
+fight = "fight"
+shocked = "shocked"
+held = "held"           # 마우스로 집어 든 동안(드래그). 초안, 사용자 승인 전(2026-12-17)
+
+[fallback]   # 시트가 없는 상태는 base 시트에 이펙트를 얹는다(다른 펫을 쉽게 추가하기 위한 규칙)
+thinking = { base = "idle", overlay = "think-bubble" }
+waiting  = { base = "idle", overlay = "exclaim" }
+done     = { base = "idle-hop", overlay = "sparkle" }
+error    = { base = "idle", overlay = "dizzy" }
