@@ -3,6 +3,7 @@
 //! 부분에 있다.
 
 pub mod app;
+pub mod attention;
 pub mod brand;
 pub mod focus;
 pub mod hotkey;

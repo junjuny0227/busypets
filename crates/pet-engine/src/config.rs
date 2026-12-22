@@ -16,6 +16,8 @@ pub struct AppConfig {
     /// 효과가 없다.
     pub tag_branch: bool,
     pub conflict_warnings: bool,
+    /// 승인 대기와 완료를 소리로 알린다(2026-12-22 사용자 결정, 기본 꺼짐).
+    pub sounds: bool,
     /// 방해 금지 끝 시각(UNIX epoch 밀리초).
     pub dnd_until_ms: Option<u64>,
     pub pet: String,
@@ -95,6 +97,7 @@ impl Default for AppConfig {
             name_tags: true,
             tag_branch: true,
             conflict_warnings: true,
+            sounds: false,
             dnd_until_ms: None,
             pet: "slime".to_string(),
             build_patterns: None,
@@ -172,6 +175,7 @@ pub fn save_config(path: &Path, cfg: &AppConfig) -> io::Result<()> {
     doc["name_tags"] = value(cfg.name_tags);
     doc["tag_branch"] = value(cfg.tag_branch);
     doc["conflict_warnings"] = value(cfg.conflict_warnings);
+    doc["sounds"] = value(cfg.sounds);
     match cfg.dnd_until_ms {
         // TOML 정수는 i64다. 넘치는 값은 가장 큰 값으로 둔다.
         Some(ms) => doc["dnd_until_ms"] = value(i64::try_from(ms).unwrap_or(i64::MAX)),

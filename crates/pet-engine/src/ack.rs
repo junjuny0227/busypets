@@ -12,7 +12,7 @@ pub struct ActiveApp {
 
 /// 세션이 그 앱에서 도는지. `WindowHint.gui_app`(pid 또는 번들 ID)을 먼저 보고, 없으면 hook 환경의
 /// `__CFBundleIdentifier`를 본다(Orca처럼 부모 사슬이 GUI 앱에 닿지 않는 터미널).
-fn runs_in(info: &SessionInfo, app: &ActiveApp) -> bool {
+pub fn runs_in(info: &SessionInfo, app: &ActiveApp) -> bool {
     let Some(w) = &info.window else {
         return false;
     };

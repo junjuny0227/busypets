@@ -95,6 +95,18 @@ fn general_values_come_from_config() {
     assert_eq!(v.login_note, None);
 }
 
+/// 소리 알림은 기본으로 꺼져 있고(놀라지 않게) 설정 파일에 남는다.
+#[test]
+fn sounds_are_off_by_default_and_saved() {
+    assert!(!ko(&AppConfig::default()).sounds);
+    let on = config(apply(&AppConfig::default(), &SettingsAction::Sounds(true)));
+    assert!(ko(&on).sounds);
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("config.toml");
+    pet_engine::save_config(&path, &on).unwrap();
+    assert!(pet_engine::load_config(&path).sounds);
+}
+
 /// 이름표에 브랜치 표시(2026-12-17 사용자 결정): 기본은 켜짐, 이름표를 끄면 누를 수 없다(값은 남는다).
 #[test]
 fn tag_branch_follows_name_tags() {
@@ -259,6 +271,7 @@ fn each_action_updates_its_key() {
             SettingsAction::ConflictWarnings(false),
             Box::new(|c| !c.conflict_warnings),
         ),
+        (SettingsAction::Sounds(true), Box::new(|c| c.sounds)),
         (
             SettingsAction::UpdateCheck(false),
             Box::new(|c| !c.update_check),
@@ -274,6 +287,7 @@ fn each_action_updates_its_key() {
         back.name_tags = base.name_tags;
         back.tag_branch = base.tag_branch;
         back.conflict_warnings = base.conflict_warnings;
+        back.sounds = base.sounds;
         back.update_check = base.update_check;
         assert_eq!(back, base, "{action:?}");
     }

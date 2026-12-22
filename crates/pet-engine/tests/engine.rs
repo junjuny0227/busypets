@@ -959,6 +959,7 @@ fn config_round_trip() {
         name_tags: false,
         tag_branch: false,
         conflict_warnings: false,
+        sounds: true,
         dnd_until_ms: Some(1_797_311_498_499),
         pet: "slime".into(),
         build_patterns: Some(vec!["just build".into()]),
