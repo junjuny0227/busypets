@@ -75,7 +75,7 @@ fn general_values_come_from_config() {
         .iter()
         .map(|(id, l)| (id.as_str(), l.as_str()))
         .collect();
-    assert_eq!(names, [("slime", "슬라임")]);
+    assert_eq!(names, [("slime", "슬라임"), ("axolotl", "우파루파")]);
     assert_eq!(v.pet_size, SizeStep::Large);
     assert_eq!(v.text_size, SizeStep::Small);
     assert!(!v.name_tags);
@@ -460,7 +460,7 @@ fn english_view_has_no_hangul() {
 fn pet_list_has_english_names_and_switches_pet() {
     let v = settings_view(&AppConfig::default(), &ui(), &agents(), Lang::En);
     let labels: Vec<&str> = v.pet_options.iter().map(|(_, l)| l.as_str()).collect();
-    assert_eq!(labels, ["Slime"]);
+    assert_eq!(labels, ["Slime", "Axolotl"]);
     let base = AppConfig::default();
     for pet in ["my-pet", "other-pet", "slime"] {
         let from = if pet == "slime" {
@@ -521,7 +521,7 @@ fn popups_map_index_through_view_options() {
         text_size: SizeStep::Large,
         ..AppConfig::default()
     };
-    // 팝업 줄이 여럿이도록 사용자 펫 둘을 더한다(내장 펫은 슬라임 하나).
+    // 팝업 에 사용자 펫 둘을 더한다.
     let with_user_pets = SettingsUi {
         user_pets: vec![
             UserPet {
@@ -549,13 +549,16 @@ fn popups_map_index_through_view_options() {
             (SizeStep::Large, "크게")
         ]
     );
-    assert_eq!(v.popup_items(Popup::Pet), ["슬라임", "My Pet", "Other Pet"]);
+    assert_eq!(
+        v.popup_items(Popup::Pet),
+        ["슬라임", "우파루파", "My Pet", "Other Pet"]
+    );
     assert_eq!(v.popup_items(Popup::TextSize), ["작게", "보통", "크게"]);
-    assert_eq!(v.popup_index(Popup::Pet), Some(2));
+    assert_eq!(v.popup_index(Popup::Pet), Some(3));
     assert_eq!(v.popup_index(Popup::PetSize), Some(0));
     assert_eq!(v.popup_index(Popup::TextSize), Some(2));
     assert_eq!(
-        v.popup_action(Popup::Pet, 1),
+        v.popup_action(Popup::Pet, 2),
         Some(SettingsAction::PetType("my-pet".into()))
     );
     assert_eq!(
@@ -566,7 +569,7 @@ fn popups_map_index_through_view_options() {
         v.popup_action(Popup::TextSize, 0),
         Some(SettingsAction::TextSize(SizeStep::Small))
     );
-    assert_eq!(v.popup_action(Popup::Pet, 3), None);
+    assert_eq!(v.popup_action(Popup::Pet, 4), None);
     // 목록에 없는 펫(손으로 고친 설정)은 고른 줄이 없다.
     let odd = ko(&AppConfig {
         pet: "custom".into(),
@@ -713,9 +716,9 @@ fn user_pets_follow_built_ins_in_the_popup() {
         ..AppConfig::default()
     };
     let v = settings_view(&cfg, &ui, &agents(), Lang::En);
-    assert_eq!(v.popup_items(Popup::Pet), ["Slime", "My Pet"]);
-    assert_eq!(v.popup_index(Popup::Pet), Some(1));
-    let action = v.popup_action(Popup::Pet, 1).unwrap();
+    assert_eq!(v.popup_items(Popup::Pet), ["Slime", "Axolotl", "My Pet"]);
+    assert_eq!(v.popup_index(Popup::Pet), Some(2));
+    let action = v.popup_action(Popup::Pet, 2).unwrap();
     assert_eq!(action, SettingsAction::PetType("my-pet".into()));
     let new = config(apply(&AppConfig::default(), &action));
     assert_eq!(new.pet, "my-pet");

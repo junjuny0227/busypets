@@ -63,7 +63,7 @@ node art/icons.mjs [--review]           # 아이콘(idle을 다시 구운 뒤). 
 - `held`(마우스로 집어 든 동안, 2026-12-17 사용자 결정)는 `meta.anchors.grab`(pivot 기준 [x, y])에 마우스가 집은 점(정수리)을 더 적는다. 이 점은 모든 프레임에서 같은 자리이고, 몸은 그 아래에 매달려 흔들린다. 첫 프레임의 몸 가장 아래 줄(슬라임은 몸 끝)이 다른 상태처럼 pivot에 있다. `slime/held`는 승인 전 초안이다.
 - 첫 프레임의 발이 바닥에 없는 상태(예: 위에서 떨어지는 `enter`)는 `meta.sheet.feet_frame`에 발이 바닥에 닿은 프레임 번호를 적는다. `validate.mjs`가 그 프레임으로 발 위치를 본다.
 - 머리 주석에 연출 한 줄(Task 3–7 표)과, pixelfx 코드를 가져왔으면 출처(`pixelfx src/fx/…`, MIT)를 적는다. 슬라임 웅덩이는 Sprite Fusion(Hugo Duprez, MIT) 각색이다.
-- 내장 펫은 슬라임 하나다(2026-12-17 사용자 결정). 2026-12-17에 만든 고양이·강아지 초안(`assets/pets/{cat,dog}`, `art/fx/pets/{cat,dog}`, `art/fx/pets/_animal.js`·`_states.js`)은 승인 전에 뺐다. 되살릴 때는 `git checkout 5b70010 -- <그 경로들>`로 가져오고 `settings_model::PETS`·`l10n`의 이름 문구를 다시 더한다.
+- 내장 펫은 슬라임과 우파루파(`axolotl`)다(2026-12-22 사용자 결정). 우파루파의 상태 파일은 `_states.js`의 `makeState`를 부르기만 하고, 몸은 `_axolotl.js`가 그린다. Idle의 head는 `[0, -45]`(아가미 끝 위)다. 2026-12-17에 만든 고양이·강아지 초안(`assets/pets/{cat,dog}`, `art/fx/pets/{cat,dog}`, `art/fx/pets/_animal.js`·`_states.js`)은 승인 전에 뺐다. 되살릴 때는 `git checkout 5b70010 -- <그 경로들>`로 가져오고 `settings_model::PETS`·`l10n`의 이름 문구를 다시 더한다.
 - 이 폴더와 `assets/`에는 MIT로 낼 수 있는 그림만 둔다. © 캐릭터 팬 그림(헬로키티·쿠로미)은 2026-12-17 사용자 결정으로 저장소 밖에 두고, 구운 팩은 사용자 펫 폴더(`<데이터 폴더>/pets/<id>/`)로만 쓴다(스펙 5.1, 6.5). 그런 팩을 저장소 안에서 굽지 않는다.
 
 ### review.mjs

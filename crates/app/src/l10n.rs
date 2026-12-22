@@ -67,6 +67,7 @@ pub enum Msg {
     StateConflictLevel,
     PetType,
     PetSlime,
+    PetAxolotl,
     PetSize,
     TextSize,
     SizeSmall,
@@ -133,7 +134,7 @@ pub enum Msg {
 
 impl Msg {
     /// 모든 문구(테스트가 두 언어를 함께 확인한다).
-    pub const ALL: [Msg; 79] = [
+    pub const ALL: [Msg; 80] = [
         Msg::ConfigError,
         Msg::WarnedAgo,
         Msg::WarnedJustNow,
@@ -151,6 +152,7 @@ impl Msg {
         Msg::StateConflictLevel,
         Msg::PetType,
         Msg::PetSlime,
+        Msg::PetAxolotl,
         Msg::PetSize,
         Msg::TextSize,
         Msg::SizeSmall,
@@ -239,6 +241,7 @@ pub fn tr(msg: Msg, lang: Lang) -> &'static str {
         Msg::StateConflictLevel => ("충돌 ({level}단계)", "Conflict (level {level})"),
         Msg::PetType => ("펫 종류", "Pet type"),
         Msg::PetSlime => ("슬라임", "Slime"),
+        Msg::PetAxolotl => ("우파루파", "Axolotl"),
         Msg::PetSize => ("펫 크기", "Pet size"),
         Msg::TextSize => ("글자 크기", "Text size"),
         Msg::SizeSmall => ("작게", "Small"),
