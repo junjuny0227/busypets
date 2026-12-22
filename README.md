@@ -41,7 +41,7 @@ busypets is a small macOS menu bar app. Every Claude Code, Codex CLI, Copilot CL
 
   The agent about to make the edit also gets a warning in its context. busypets never blocks an edit.
 - **Click a pet** to bring that agent's terminal tab or editor window to the front. Its name tag shows the folder and git branch, and the menu bar lists each session's state and last tool.
-- **Menu bar icon** with the session list, conflicts, Hide pets (⌥⌘P), Do not disturb and Settings…. Pet type (slime or axolotl), pet size, text size, name tags and agent connections live in the Settings window.
+- **Menu bar icon** with the session list, conflicts, Hide pets (⌥⌘P), Do not disturb and Settings…. Pet type (slime, axolotl, red panda, penguin or dragon), pet size, text size, name tags and agent connections live in the Settings window.
 
 ## Supported agents
 
