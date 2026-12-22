@@ -2,10 +2,12 @@
 
 use std::fmt;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Output};
+use std::time::Duration;
 
 pub mod edit;
 pub mod enclosing;
+pub mod exec;
 pub mod merge;
 pub mod repo;
 
@@ -13,8 +15,20 @@ pub use edit::locate_lines;
 pub use enclosing::{
     Enclosing, FunctionSpan, enclosing_function, function_spans, innermost_function,
 };
+pub use exec::run_with_deadline;
 pub use merge::{merge_conflict_files, merge_supported};
-pub use repo::{RepoCache, RepoInfo, file_matches_head, is_ignored, relative_path, repo_info};
+pub use repo::{
+    RepoCache, RepoInfo, file_matches_head, head_commit, head_contains, is_ignored, relative_path,
+    repo_info,
+};
+
+/// 조회 명령(`rev-parse`, `ls-tree` 등) 하나의 마감.
+const QUERY_LIMIT: Duration = Duration::from_secs(5);
+
+/// 조회 명령을 [`QUERY_LIMIT`] 안에서 실행한다.
+pub(crate) fn query(cmd: Command) -> std::io::Result<Output> {
+    run_with_deadline(cmd, QUERY_LIMIT)
+}
 
 /// git 호출 오류. 충돌과 구별되는 "판단 못 함"이다.
 #[derive(Debug)]

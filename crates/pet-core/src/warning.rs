@@ -107,6 +107,11 @@ impl WarnPolicy {
         None
     }
 
+    /// `keep`이 false인 세션이 낀 기록을 지운다(끝난 세션).
+    pub fn retain_sessions(&mut self, keep: impl Fn(&SessionKey) -> bool) {
+        self.sent.retain(|(a, b, _), _| keep(a) && keep(b));
+    }
+
     /// 이 쌍·파일에 마지막으로 경고를 보낸 시각(함수와 상관없이 가장 최근). 쌍의 순서는 상관없다.
     pub fn last_warned(&self, a: &SessionKey, b: &SessionKey, file: &str) -> Option<u64> {
         let (a, b) = ordered(a, b);

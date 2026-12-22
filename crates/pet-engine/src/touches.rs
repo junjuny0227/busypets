@@ -45,6 +45,21 @@ impl TouchStore {
         self.touches.retain(|t| keep(t));
     }
 
+    /// `checked`의 `merged_into`를 옮긴다. 그 사이 다시 기록된 Touch(시각이 다르다)는 그대로 둔다.
+    pub fn set_merged(&mut self, checked: &[Touch]) {
+        for t in &mut self.touches {
+            if let Some(c) = checked.iter().find(|c| {
+                c.at_ms == t.at_ms
+                    && c.key == t.key
+                    && c.worktree == t.worktree
+                    && c.file == t.file
+                    && c.function == t.function
+            }) {
+                t.merged_into.clone_from(&c.merged_into);
+            }
+        }
+    }
+
     /// 이 레포에서 수정된 파일(레포 루트 기준 상대 경로).
     pub fn files_in_repo(&self, repo_id: &str) -> BTreeSet<String> {
         self.touches

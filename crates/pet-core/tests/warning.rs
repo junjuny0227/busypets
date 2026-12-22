@@ -29,6 +29,7 @@ fn touch(k: &SessionKey, wt: &str, function: Option<&str>) -> Touch {
         lines: Some((10, 20)),
         function: function.map(str::to_string),
         at_ms: 0,
+        merged_into: Vec::new(),
     }
 }
 
@@ -95,6 +96,18 @@ fn warn_dedupes_for_10_minutes() {
         p.last_warned(&editor(), &other(), "src/auth.rs"),
         Some(600_000)
     );
+}
+
+#[test]
+fn ended_sessions_are_forgotten() {
+    let mut p = WarnPolicy::new();
+    let target = touch(&editor(), "/wt1", Some("verify_token"));
+    let others = [touch(&other(), "/wt2", Some("verify_token"))];
+    assert!(p.decide(&editor(), &target, &others, &tags(), 0).is_some());
+    p.retain_sessions(|_| true);
+    assert_eq!(p.last_warned(&editor(), &other(), "src/auth.rs"), Some(0));
+    p.retain_sessions(|k| *k != other());
+    assert_eq!(p.last_warned(&editor(), &other(), "src/auth.rs"), None);
 }
 
 #[test]

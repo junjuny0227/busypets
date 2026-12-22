@@ -1457,3 +1457,163 @@ fn post_edit_warning_respects_dedupe() {
     let (_, third) = agy_edits(&e, &lab.b, AGY_B, v2, v3, T0 + 31 + 600_000);
     assert!(overwrite_result(&third).contains("`greet()`"), "{third}");
 }
+
+#[test]
+fn merged_branches_clear_conflict() {
+    let _g = serial();
+    // 서로 떨어진 줄을 고쳐 git이 스스로 머지할 수 있게 한다(같은 함수라 2단계).
+    let lab = lab_with(LONG);
+    let e = engine(AppConfig::default());
+    claude_start(&e, &lab.a, CLAUDE_A, "cli", T0);
+    claude_edits(&e, &lab.a, CLAUDE_A, "cli", LONG_TOP, LONG_TOP_A, T0 + 10);
+    codex_prompt(&e, &lab, &lab.b, CODEX_B, T0 + 20);
+    codex_pre(&e, &lab, &lab.b, CODEX_B, LONG_END, LONG_END_B, T0 + 30);
+    codex_post(&e, &lab, &lab.b, CODEX_B, LONG_END, LONG_END_B, T0 + 40);
+    git(&lab.a, &["commit", "-q", "-am", "a"]);
+    git(&lab.b, &["commit", "-q", "-am", "b"]);
+    e.recompute(T0 + 50);
+    assert_eq!(levels(&e.snapshot()), vec![2], "committed but not merged");
+
+    // B가 A의 브랜치를 머지했다. A의 작업은 B에 들어 있고, A에는 아직 B의 작업이 없다.
+    git(&lab.b, &["merge", "-q", "--no-edit", "main"]);
+    e.recompute(T0 + 60);
+    let snap = e.snapshot();
+    assert!(snap.conflicts.is_empty(), "{:?}", snap.conflicts);
+    assert_eq!(snap.sessions.len(), 2);
+
+    // B가 그 위에서 더 고쳐도 A의 끝난 작업과는 겹치지 않는다.
+    let at = T0 + 700_000;
+    let out = codex_pre(&e, &lab, &lab.b, CODEX_B, LONG_END_B, LONG_END, at);
+    assert_eq!(out, "", "merged work is not warned about");
+    codex_post(&e, &lab, &lab.b, CODEX_B, LONG_END_B, LONG_END, at + 1);
+    e.recompute(at + 2);
+    assert!(e.snapshot().conflicts.is_empty());
+
+    // A가 다시 고치면 B의 작업(A에 없다)과 다시 겹친다.
+    let out = claude_edits(
+        &e,
+        &lab.a,
+        CLAUDE_A,
+        "cli",
+        LONG_TOP_A,
+        LONG_TOP,
+        at + 700_000,
+    );
+    assert!(context(&out).contains("`long()`"), "{out}");
+    e.recompute(at + 700_010);
+    assert_eq!(levels(&e.snapshot()), vec![2]);
+}
+
+const LONG_TOP: &str = "    let a = 1;\n";
+const LONG_TOP_A: &str = "    let a = 10;\n";
+const LONG_END: &str = "    let f = 6;\n";
+const LONG_END_B: &str = "    let f = 60;\n";
+const LONG: &str = "pub fn long() {
+    let a = 1;
+    let b = 2;
+    let c = 3;
+    let d = 4;
+    let e = 5;
+    let f = 6;
+}
+";
+
+#[test]
+fn squash_merged_work_clears_conflict() {
+    let _g = serial();
+    let lab = lab();
+    let e = both_edited_add_level_3(&lab);
+    // B는 자기 수정을 버리고 A와 같은 내용을 다른 커밋으로 받았다(스쿼시 머지, 체리픽).
+    git(&lab.a, &["commit", "-q", "-am", "a"]);
+    std::fs::copy(lab.a.join("src/lib.rs"), lab.b.join("src/lib.rs")).unwrap();
+    git(&lab.b, &["commit", "-q", "-am", "squash"]);
+    e.recompute(T0 + 60);
+    let snap = e.snapshot();
+    assert!(snap.conflicts.is_empty(), "{:?}", snap.conflicts);
+}
+
+#[test]
+fn commit_in_shared_folder_clears_conflict() {
+    let _g = serial();
+    let lab = lab();
+    let e = engine(AppConfig::default());
+    claude_start(&e, &lab.a, CLAUDE_A, "cli", T0);
+    claude_edits(&e, &lab.a, CLAUDE_A, "cli", ADD_BODY, ADD_A, T0 + 10);
+    codex_prompt(&e, &lab, &lab.a, CODEX_B, T0 + 20);
+    codex_pre(&e, &lab, &lab.a, CODEX_B, MUL_BODY, MUL_B, T0 + 30);
+    codex_post(&e, &lab, &lab.a, CODEX_B, MUL_BODY, MUL_B, T0 + 40);
+    e.recompute(T0 + 50);
+    assert_eq!(levels(&e.snapshot()), vec![2], "both edits uncommitted");
+
+    git(&lab.a, &["commit", "-q", "-am", "both"]);
+    e.recompute(T0 + 60);
+    assert!(e.snapshot().conflicts.is_empty());
+}
+
+#[test]
+fn uncommitted_work_after_merge_keeps_conflict() {
+    let _g = serial();
+    let lab = lab();
+    let e = both_edited_add_level_3(&lab);
+    // 두 HEAD는 같지만 두 수정 모두 커밋하지 않았다.
+    git(&lab.b, &["commit", "-q", "--allow-empty", "-m", "empty"]);
+    git(&lab.a, &["merge", "-q", "--ff-only", "feat-b"]);
+    e.recompute(T0 + 60);
+    assert_eq!(levels(&e.snapshot()), vec![3]);
+}
+
+#[test]
+fn warned_time_is_forgotten_when_session_ends() {
+    let _g = serial();
+    let lab = lab();
+    let e = engine(AppConfig::default());
+    a_edited_add_b_prompted(&e, &lab);
+    codex_pre(&e, &lab, &lab.b, CODEX_B, ADD_BODY, ADD_B, T0 + 30);
+    codex_post(&e, &lab, &lab.b, CODEX_B, ADD_BODY, ADD_B, T0 + 40);
+    assert_eq!(e.snapshot().conflicts[0].warned_at_ms, Some(T0 + 30));
+
+    e.handle(
+        claude("SessionEnd.json", &lab.a, CLAUDE_A, "cli", |_| {}),
+        T0 + 50,
+    );
+    claude_start(&e, &lab.a, CLAUDE_A, "cli", T0 + 60);
+    // 수정이 끝난 이벤트만 보내 새 경고 없이 충돌을 만든다.
+    e.handle(
+        claude_edit("PostToolUse.json", &lab.a, CLAUDE_A, "cli", ADD_BODY, ADD_A),
+        T0 + 70,
+    );
+    let snap = e.snapshot();
+    assert_eq!(levels(&snap), vec![2]);
+    assert_eq!(snap.conflicts[0].warned_at_ms, None);
+}
+
+#[test]
+fn shutdown_does_not_wait_for_a_stuck_git() {
+    let _g = serial();
+    let lab = lab();
+    let data = tempfile::tempdir().unwrap();
+    let (entered_tx, entered) = std::sync::mpsc::channel();
+    let e = Engine::new(
+        EngineConfig::new(
+            data.path().to_path_buf(),
+            "busypets".into(),
+            AppConfig::default(),
+        ),
+        all_connectors(),
+    )
+    .with_proc_info(|_| None)
+    .with_repo_info(move |_| {
+        let _ = entered_tx.send(());
+        std::thread::sleep(Duration::from_secs(20));
+        None
+    });
+    let handle = pet_engine::start_with(e).unwrap();
+    let socket = handle.socket_path().to_path_buf();
+    claude_start(&handle.engine(), &lab.a, CLAUDE_A, "cli", T0);
+    entered.recv_timeout(Duration::from_secs(5)).unwrap();
+    let started = Instant::now();
+    handle.shutdown();
+    let took = started.elapsed();
+    assert!(took < Duration::from_secs(5), "shutdown took {took:?}");
+    assert!(!socket.exists());
+}
