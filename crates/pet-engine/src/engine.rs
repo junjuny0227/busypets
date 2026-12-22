@@ -330,6 +330,7 @@ impl State {
         self.session_repo.retain(|k, _| live.contains(k));
         self.pending_edit.retain(|k, _| live.contains(k));
         self.track.retain(|k, _| live.contains(k));
+        self.policy.retain_sessions(|k| live.contains(k));
         let pids: HashSet<u32> = self.agent_pid.values().copied().collect();
         self.procs.retain(|p, _| pids.contains(p));
         self.prune_edit_heads();

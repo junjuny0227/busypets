@@ -1561,3 +1561,28 @@ fn uncommitted_work_after_merge_keeps_conflict() {
     e.recompute(T0 + 60);
     assert_eq!(levels(&e.snapshot()), vec![3]);
 }
+
+#[test]
+fn warned_time_is_forgotten_when_session_ends() {
+    let _g = serial();
+    let lab = lab();
+    let e = engine(AppConfig::default());
+    a_edited_add_b_prompted(&e, &lab);
+    codex_pre(&e, &lab, &lab.b, CODEX_B, ADD_BODY, ADD_B, T0 + 30);
+    codex_post(&e, &lab, &lab.b, CODEX_B, ADD_BODY, ADD_B, T0 + 40);
+    assert_eq!(e.snapshot().conflicts[0].warned_at_ms, Some(T0 + 30));
+
+    e.handle(
+        claude("SessionEnd.json", &lab.a, CLAUDE_A, "cli", |_| {}),
+        T0 + 50,
+    );
+    claude_start(&e, &lab.a, CLAUDE_A, "cli", T0 + 60);
+    // 수정이 끝난 이벤트만 보내 새 경고 없이 충돌을 만든다.
+    e.handle(
+        claude_edit("PostToolUse.json", &lab.a, CLAUDE_A, "cli", ADD_BODY, ADD_A),
+        T0 + 70,
+    );
+    let snap = e.snapshot();
+    assert_eq!(levels(&snap), vec![2]);
+    assert_eq!(snap.conflicts[0].warned_at_ms, None);
+}
