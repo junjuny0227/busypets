@@ -21,6 +21,9 @@ pub struct Touch {
     pub lines: Option<(u32, u32)>,
     pub function: Option<String>,
     pub at_ms: u64,
+    /// 이 수정이 이미 HEAD에 들어간 worktree. 그 worktree의 수정과는 겹치지 않는다(스펙 6.4 "해제").
+    #[serde(default)]
+    pub merged_into: Vec<PathBuf>,
 }
 
 /// 기본 무시 목록. 어느 폴더에 있든 파일 이름으로 맞는다.
@@ -125,9 +128,13 @@ pub(crate) fn pair_level(x: &Touch, y: &Touch) -> (u8, Option<String>, bool) {
     (level, shared, same_worktree)
 }
 
-/// 두 Touch가 같은 범위를 비교할 대상인가(다른 세션, 같은 레포, 같은 파일).
-pub(crate) fn comparable(x: &Touch, y: &Touch) -> bool {
-    x.key != y.key && x.repo_id == y.repo_id && x.file == y.file
+/// 두 Touch가 같은 범위를 비교할 대상인가(다른 세션, 같은 레포, 같은 파일, 아직 머지되지 않음).
+pub fn comparable(x: &Touch, y: &Touch) -> bool {
+    x.key != y.key
+        && x.repo_id == y.repo_id
+        && x.file == y.file
+        && !x.merged_into.contains(&y.worktree)
+        && !y.merged_into.contains(&x.worktree)
 }
 
 /// 모든 Touch 쌍을 비교해 (세션 쌍, 파일)마다 충돌 하나를 만든다. 결과는 (a, b, file) 순.

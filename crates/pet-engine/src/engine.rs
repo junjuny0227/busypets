@@ -27,14 +27,15 @@ use std::time::{Duration, Instant};
 
 use pet_agents::{Capability, Connector};
 use pet_core::classify::BuildPatterns;
-use pet_core::conflict::{Conflict, IgnoreRules, Touch, detect, levels_by_session};
+use pet_core::conflict::{Conflict, IgnoreRules, Touch, comparable, detect, levels_by_session};
 use pet_core::event::{AgentId, CommonEvent, EventKind, SessionKey, ToolInfo, ToolKind};
 use pet_core::session::{GuiApp, SessionInfo, Tracker, TrackerConfig};
 use pet_core::view::{RepoLabel, SessionView, Snapshot, name_tags};
 use pet_core::warning::{ConflictView, WarnPolicy, warning_text};
 use pet_git::{
-    GitError, RepoInfo, file_matches_head, function_spans, head_commit, innermost_function,
-    locate_lines, merge_conflict_files, merge_supported, relative_path, repo_info,
+    GitError, RepoInfo, file_matches_head, function_spans, head_commit, head_contains,
+    innermost_function, locate_lines, merge_conflict_files, merge_supported, relative_path,
+    repo_info,
 };
 use pet_ipc::{HookReply, HookRequest, TERMINAL_ENV};
 
@@ -965,7 +966,7 @@ impl Engine {
     }
 
     /// 충돌을 다시 계산한다. 먼저 에이전트 밖에서 되돌린 수정(파일이 다시 HEAD와 같고 HEAD는 그대로)의
-    /// Touch를 지운다. 서로 다른 브랜치(detached HEAD면 서로 다른 HEAD 커밋)의 겹친 쌍만
+    /// Touch를 지우고, 이미 상대 worktree에 머지된 수정을 겹침에서 뺀다. 서로 다른 브랜치(detached HEAD면 서로 다른 HEAD 커밋)의 겹친 쌍만
     /// 머지 확인으로 3단계를 확인한다. git이 머지 확인을 지원하지 않으면 2단계까지만 낸다.
     pub fn recompute(&self, now_ms: u64) {
         let _gate = lock(&self.recompute_gate);
@@ -986,6 +987,7 @@ impl Engine {
         let mut heads: HashMap<PathBuf, Option<String>> = HashMap::new();
         let reverted = Self::reverted_touches(&touches, &edit_heads, &mut heads);
         touches.retain(|t| !reverted.contains(t));
+        Self::mark_merged(&mut touches, &ignore, &mut heads);
 
         // (a, b, a의 worktree, b의 worktree) → 레포, 겹친 파일
         let mut pairs: BTreeMap<PairWorktrees, (String, BTreeSet<String>)> = BTreeMap::new();
@@ -1057,6 +1059,7 @@ impl Engine {
             let mut st = lock(&self.state);
             // 되돌린 Touch를 지운다. 그 사이 다시 기록된 Touch(시각이 다르다)는 남는다.
             st.touches.retain(|t| !reverted.contains(t));
+            st.touches.set_merged(&touches);
             st.confirmed.retain(|(a, b, f)| {
                 !reverted
                     .iter()
@@ -1104,6 +1107,67 @@ impl Engine {
             }
         }
         reverted
+    }
+
+    /// 겹친 Touch마다 상대 worktree의 HEAD에 이미 들어갔는지 정한다(`Touch::merged_into`, 잠금 없이 git을 부른다).
+    /// 파일에 커밋하지 않은 변경이 없고, 그 HEAD의 작업이 상대 HEAD에 있어야 한다(`head_contains`).
+    /// 판단하지 못하면(git 오류, HEAD를 모름) 앞의 결과를 그대로 둔다.
+    fn mark_merged(
+        touches: &mut [Touch],
+        ignore: &IgnoreRules,
+        heads: &mut HashMap<PathBuf, Option<String>>,
+    ) {
+        let before: Vec<Vec<PathBuf>> = touches
+            .iter_mut()
+            .map(|t| std::mem::take(&mut t.merged_into))
+            .collect();
+        // (수정한 worktree, 상대 worktree, 파일) → 들어갔는가
+        let mut known: HashMap<(PathBuf, PathBuf, String), Option<bool>> = HashMap::new();
+        let mut after: Vec<Vec<PathBuf>> = Vec::with_capacity(touches.len());
+        for (t, before) in touches.iter().zip(before) {
+            let others: BTreeSet<&PathBuf> = touches
+                .iter()
+                .filter(|o| comparable(t, o))
+                .map(|o| &o.worktree)
+                .collect();
+            if others.is_empty() || ignore.is_ignored(&t.file) {
+                after.push(before);
+                continue;
+            }
+            let mut merged = Vec::new();
+            for other in others {
+                let found = *known
+                    .entry((t.worktree.clone(), other.clone(), t.file.clone()))
+                    .or_insert_with(|| Self::merged_into(&t.worktree, other, &t.file, heads));
+                if found.unwrap_or_else(|| before.contains(other)) {
+                    merged.push(other.clone());
+                }
+            }
+            after.push(merged);
+        }
+        for (t, merged) in touches.iter_mut().zip(after) {
+            t.merged_into = merged;
+        }
+    }
+
+    /// `worktree`의 `file` 작업이 모두 커밋되어 `other`의 HEAD에 들어갔는가. 모르면 None.
+    fn merged_into(
+        worktree: &Path,
+        other: &Path,
+        file: &str,
+        heads: &mut HashMap<PathBuf, Option<String>>,
+    ) -> Option<bool> {
+        let mut head = |w: &Path| {
+            heads
+                .entry(w.to_path_buf())
+                .or_insert_with(|| head_commit(w))
+                .clone()
+        };
+        let (from, into) = (head(worktree)?, head(other)?);
+        if from != into && !head_contains(worktree, &from, &into, file).ok()? {
+            return Some(false);
+        }
+        file_matches_head(worktree, file).ok()
     }
 
     pub fn snapshot(&self) -> Snapshot {
@@ -1495,6 +1559,7 @@ impl Engine {
             lines,
             function,
             at_ms: now_ms,
+            merged_into: Vec::new(),
         })
     }
 
@@ -1656,6 +1721,7 @@ impl Engine {
                 lines,
                 function,
                 at_ms: now_ms,
+                merged_into: Vec::new(),
             });
         }
 

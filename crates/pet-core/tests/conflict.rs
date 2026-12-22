@@ -21,6 +21,7 @@ fn touch(k: &SessionKey, repo: &str, wt: &str, file: &str, function: Option<&str
         lines: Some((1, 5)),
         function: function.map(str::to_string),
         at_ms: 0,
+        merged_into: Vec::new(),
     }
 }
 
@@ -175,4 +176,19 @@ fn pair_reported_once_per_file() {
     let levels = levels_by_session(&c);
     assert_eq!(levels[&a()], 2);
     assert_eq!(levels[&b()], 2);
+}
+
+/// 한쪽 수정이 이미 다른 쪽 worktree에 들어갔으면 그 둘은 겹치지 않는다. 다른 worktree와는 그대로 겹친다.
+#[test]
+fn merged_touch_conflicts_only_elsewhere() {
+    let c = key(AgentId::Copilot, "c");
+    let mut merged = touch(&a(), "r", "/wt1", "src/auth.rs", Some("login"));
+    merged.merged_into = vec![PathBuf::from("/wt2")];
+    let found = run(&[
+        merged,
+        touch(&b(), "r", "/wt2", "src/auth.rs", Some("login")),
+        touch(&c, "r", "/wt3", "src/auth.rs", Some("login")),
+    ]);
+    let pairs: Vec<_> = found.into_iter().map(|c| (c.a, c.b)).collect();
+    assert_eq!(pairs, vec![(a(), c.clone()), (b(), c)]);
 }

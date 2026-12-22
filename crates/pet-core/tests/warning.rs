@@ -29,6 +29,7 @@ fn touch(k: &SessionKey, wt: &str, function: Option<&str>) -> Touch {
         lines: Some((10, 20)),
         function: function.map(str::to_string),
         at_ms: 0,
+        merged_into: Vec::new(),
     }
 }
 
